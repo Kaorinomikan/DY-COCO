@@ -34,7 +34,7 @@
 
 // 反馈节点固定在弹窗最底部(三个分组框之外),
 // 这样无论哪个开关拨动、无论调试提示是否隐藏,反馈都出现在同一位置。
-/* 「读取本页」类入口的页面闸门（导出当前页结构 / 复制诊断报告共用）。
+/* 「读取本页」类入口的页面闸门（「复制诊断信息」= 诊断报告 + 页面结构，2026-11-30 合并）。
  *
  * ★ 判据必须与 manifest 的 content_scripts / host_permissions 对齐 ★
  *   宽一格只是多给一句人话；**窄一格就会变成「页面里明明注入了调试面板，
@@ -75,6 +75,14 @@ const flagsRoot = document.getElementById('flags-root');
 const FLAG_META_BY_KEY = {};
 DYC_FLAGS_META.forEach((m) => { if (m.key) FLAG_META_BY_KEY[m.key] = m; });
 
+/* 分组直达链接按 group 索引（2026-12-01）。
+ * 一张卡可能挂多枚（带货助手：主页 + 视频号中控台），所以值是数组。
+ * typeof 保护是给自测用的：部分用例只切片 DYC_FLAG_GROUPS。 */
+const ENTRY_BY_GROUP = {};
+(typeof DYC_PLATFORM_ENTRIES !== 'undefined' ? DYC_PLATFORM_ENTRIES : []).forEach((e) => {
+  (ENTRY_BY_GROUP[e.group] = ENTRY_BY_GROUP[e.group] || []).push(e);
+});
+
 function flash(text) {
   note.textContent = text;
   // 几秒后自动清空,避免堆积文字
@@ -88,7 +96,7 @@ function flash(text) {
  * navigator.clipboard → execCommand → 展开只读文本域。
  * 本机实际环境是 360 极速浏览器X(国产老内核),clipboard API 不保证存在,
  * 所以后两级是必需项,不是锦上添花。
- * 「导出当前页结构」与「复制诊断报告」共用这一份实现。
+ * 「复制诊断信息」用它一次复制两段（诊断报告 + 页面结构）。
  */
 function legacyCopy(text) {
   try {
@@ -153,6 +161,50 @@ function reportApplied(pageKeys, enabled) {
 }
 
 /* ---- 渲染 ---- */
+
+/**
+ * 分组标题右侧的「打开后台」小按钮（2026-12-01 用户令）。
+ *
+ * 背景：这些后台在百度上搜不到，用户平时靠翻收藏夹找页面。
+ * 落点不是另开一张卡，而是**每张卡标题行最右边一枚图标钮** —— 与商品行里
+ * 那枚「直播回放」链接同一形态，点一下跳到该分组对应的后台。
+ *
+ * 地址一律来自 flags.js 的 DYC_PLATFORM_ENTRIES，本文件不认识任何具体后台
+ * （「加一条链接只改一张表」）。
+ *
+ * 为什么用 <a> 而不是 div + onclick：
+ *   右键「复制链接地址」照样能用，Tab 也能聚焦；拦掉默认跳转是为了
+ *   先新开标签、再关弹窗 —— 直接跳转会把当前标签页顶掉，用户正在看的后台就没了。
+ * 提示语走 title + aria-label（按钮上只有图标，不放文字）。
+ */
+function buildGroupLink(entry) {
+  const link = document.createElement('a');
+  link.className = 'group-link';
+  link.href = entry.url;
+  // 与「直播回放」那枚同一个写法：真链接 + 新标签打开，右键照样能复制地址。
+  link.target = '_blank';
+  link.rel = 'noopener noreferrer';
+  link.title = entry.label;
+  link.setAttribute('aria-label', entry.label + '（新标签页）');
+  // ★ 图标与「直播回放」逐字节一致（16px / viewBox 24 / stroke 1.8）——
+  //   用户认的是那一枚的样子，换个箭头画法就是「设计不一样」。
+  link.innerHTML = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 5H5v15h15v-5M14 3h7v7M21 3 11 13"/></svg>';
+  link.addEventListener('click', (e) => {
+    e.preventDefault();
+    openEntry(entry.url);
+  });
+  return link;
+}
+
+/** 新标签打开入口地址，然后关掉弹窗（与「项目地址」两个链接同一口径）。 */
+function openEntry(url) {
+  try {
+    chrome.tabs.create({ url });
+  } catch (e) {
+    window.open(url, '_blank');
+  }
+  window.close();
+}
 
 /**
  * 问号徽章工厂（2026-10-18 从 buildToggleRow 里提出来，供**任意行**复用）。
@@ -364,31 +416,27 @@ function buildHostRow(meta) {
 }
 
 /**
- * 「调试模式」的子菜单面板 —— 一张按需挑选的调试功能清单（2026-10-16 用户定稿）。
+ * 「调试模式」的子菜单面板 —— 一键诊断（2026-11-30 合并后只剩一项）。
  *
- * 形态：开关开着 + 点名字 → 清单展开（2026-10-18 起由名字触发）。
- * 拨开关本身**不执行任何动作**，只是给这一行开门；点名字才把清单摊开，
- * 用户挑哪项才跑哪项。
+ * 形态：开关开着 + 点名字 → 面板展开（2026-10-18 起由名字触发）。
+ * 拨开关本身**不执行任何动作**，只是给这一行开门；点名字才把面板摊开。
  *
- * 清单两项（顺序即显示顺序）：
- *   ① 导出当前页结构 —— 读**页面**的结构,写适配代码用
- *   ② 复制诊断报告   —— 读**扩展**的健康档案,纠错用;由页面侧实例跑,轨迹不丢
+ * 面板内容（2026-11-30 用户定）：
+ *   复制诊断信息 —— 诊断报告（扩展健康档案，页面侧实例跑、轨迹不丢）
+ *                   + 页面结构（读页面骨架，写适配代码用），**一次出、一次复制**。
+ * 原先的「导出当前页结构」「复制诊断报告」两枚按钮已合并，理由见 buildDiagBox 注释。
  *
  * 曾经的第三项「加参数并刷新」已按用户要求删除(2026-10-16):
  * 拨开关本身就能让页面进调试态(页面侧订阅 storage),地址参数不再是必经之路。
  *
- * 2026-10-18 用户定「备注放进问号里」：原先面板顶部那句
- * 「开启后,抖店商品列表页与中控台的左下角显示橙色标记…」整段搬进总开关的
- * 问号气泡（见 flags.js 的 desc / note）；两项功能的灰字说明也各自进问号。
+ * 2026-10-18 用户定「备注放进问号里」：说明全部收进问号气泡
+ * （flags.js 的 desc / note 与 buildDiagBox 的 attachHelpBadge），
+ * 面板里只留可操作的东西。
  */
 function buildDebugPanel() {
   const el = document.createElement('div');
   el.className = 'hide-panel';       // 复用现有面板样式(浅底 + 圆角)
-  // 2026-10-18:顶部那段灰字提示（buildDebugTip）已删 —— 内容搬进总开关的
-  // 问号气泡（flags.js 的 desc/note）。弹窗里凡是「一段说明」都收进问号，
-  // 面板里只留可操作的东西。
-  el.appendChild(buildProbeBox());
-  el.appendChild(buildReportBox());
+  el.appendChild(buildDiagBox());
 
   return {
     el: el,
@@ -893,38 +941,35 @@ function buildUpdateBox() {
 }
 
 /**
- * 「导出当前页结构」按钮(2026-10-16 新增)
+ * 「复制诊断信息」按钮（2026-11-30：原「导出当前页结构」+「复制诊断报告」合并）
  *
- * 用途:把当前页面的 DOM 结构导出成报告,交给助手写适配代码。
+ * 为什么合并：用户每次都得把两枚按钮各点一遍、分两次粘贴 —— 而这两段本来就是
+ * 同一件事的两面（扩展健康档案 + 页面骨架），分开只是多了两道操作。
+ * 现在点一次 = 页面侧 collectBundle()（debug-panel.js）并行采集、拼成一段
+ * Markdown 回传，弹窗这边只负责拿走并复制。
  *
- * 与调试面板的分工(别混):
- *   调试面板(debug-panel.js)导的是「**扩展自身**的健康档案」——
- *     它只扫 [id^="dyb-"] 这类扩展自己插进去的节点;
- *   本按钮导的是「**目标页面**的结构档案」——
- *     页面骨架 / 列表容器 / 交互元素,扩展自己的节点反而被排除。
+ * 三条前提（不满足就给中文提示，不假装成功）：
+ *   · 本页须处于调试态 —— 否则页面侧直接回「请先打开调试模式」
+ *   · 本页须有调试面板 —— 商品列表 / 中控台 / 直播明细 / 罗盘直播大屏 /
+ *     商品列表两页 / 直播回放两页 / 微信小店全域（manifest 里带 debug-panel.js 的条目）
+ *   · 页面须跑着当前版本的脚本 —— 扩展刚更新过时需刷新一次
  *
- * 实现要点:
- *   · 探针脚本 src/content/page-probe.js 用 chrome.scripting.executeScript
- *     **按需注入**,不进 manifest 的 content_scripts —— 零日常开销。
- *   · 结果不走 executeScript 的返回值(files 形式的返回值不可靠),
- *     由探针用 chrome.runtime.sendMessage 回传。
- *   · 8 秒超时兜底:探针万一没回话,不能让按钮永远卡在「正在读取」。
+ * 超时 15 秒：页面侧结构探针最坏 8 秒，再加诊断报告读取，留一倍余量；
+ * 再短会在慢页面上误报「读取超时」。
  */
-function buildProbeBox() {
+function buildDiagBox() {
   const wrap = document.createElement('div');
   wrap.className = 'probe-box';
 
   const btn = document.createElement('button');
   btn.type = 'button';
   btn.className = 'btn primary';
-  btn.textContent = '导出当前页结构';
+  btn.textContent = '复制诊断信息';
 
-  // 2026-10-18:原先按钮下面那行灰字说明（「导出本页 DOM 结构，交给助手写适配
-  // 代码」）改挂到按钮右侧的问号上 —— 面板里不再出现说明文字，只留按钮与问号。
   const titleRow = document.createElement('div');
   titleRow.className = 'probe-title';
   titleRow.appendChild(btn);
-  attachHelpBadge(titleRow, '导出当前页面结构，用于适配页面功能。');
+  attachHelpBadge(titleRow, '一次复制两段：扩展运行记录 + 当前页面结构，用于排查问题与适配页面。');
 
   const msg = document.createElement('div');
   msg.className = 'probe-msg';
@@ -939,141 +984,7 @@ function buildProbeBox() {
   wrap.appendChild(msg);
   wrap.appendChild(fallback);
 
-  const BTN_TEXT = '导出当前页结构';
-  let busy = false;
-  let timer = null;
-  let msgTimer = null;
-
-  function say(text, kind) {
-    msg.textContent = text || '';
-    msg.className = 'probe-msg' + (kind ? ' ' + kind : '');
-    msg.hidden = !text;
-    clearTimeout(msgTimer);
-    if (text && kind === 'ok') {
-      msgTimer = setTimeout(() => { msg.hidden = true; }, 4000);
-    }
-  }
-
-  // 剪贴板三级兜底已提到模块级(legacyCopy / copyText),
-  // 与「复制诊断报告」共用同一份实现。
-
-  function reset() {
-    busy = false;
-    btn.disabled = false;
-    btn.textContent = BTN_TEXT;
-  }
-
-  function onProbeResult(res) {
-    if (!res || res.type !== 'dyc:probeResult') return;
-    chrome.runtime.onMessage.removeListener(onProbeResult);
-    clearTimeout(timer);
-    reset();
-
-    if (!res.ok) {
-      say(res.error || '采集失败', 'err');
-      return;
-    }
-    copyText(res.text, (ok) => {
-      if (ok) {
-        say('已复制到剪贴板，粘贴给助手即可', 'ok');
-      } else {
-        // 复制失败不算失败 —— 展开文本框,用户手选一样能带走
-        say('剪贴板不可用，请从下方文本框手动复制', 'err');
-        fallback.value = res.text;
-        fallback.hidden = false;
-        try { fallback.focus(); fallback.select(); } catch (e) {}
-      }
-    });
-  }
-
-  btn.addEventListener('click', async () => {
-    if (busy) return;
-    busy = true;
-    btn.disabled = true;
-    btn.textContent = '正在读取页面…';
-    say('');
-    fallback.hidden = true;
-
-    try {
-      const tabs = await chrome.tabs.query({ active: true, currentWindow: true });
-      const tab = tabs && tabs[0];
-      if (!tab || tab.id === undefined) throw new Error('没有找到当前标签页');
-
-      // 与 manifest 的 host_permissions 同口径(见文件头的 onSupportedPage):
-      // 范围外的页面注入会被拦,提前判掉能给一句人话,而不是把英文报错甩给用户。
-      if (!onSupportedPage(tab.url)) {
-        throw new Error('本页不在扩展支持范围（' + supportedScopeText() + '），读不到结构');
-      }
-
-      chrome.runtime.onMessage.addListener(onProbeResult);
-
-      timer = setTimeout(() => {
-        chrome.runtime.onMessage.removeListener(onProbeResult);
-        reset();
-        say('读取超时，请刷新页面后重试', 'err');
-      }, 8000);
-
-      await chrome.scripting.executeScript({
-        target: { tabId: tab.id },
-        files: ['src/content/page-probe.js']
-      });
-    } catch (e) {
-      clearTimeout(timer);
-      chrome.runtime.onMessage.removeListener(onProbeResult);
-      reset();
-      say('读取失败：' + ((e && e.message) || e), 'err');
-    }
-  });
-
-  return wrap;
-}
-
-/**
- * 「复制诊断报告」按钮(2026-10-16 新增,弹窗里的「遥控入口」)。
- *
- * 为什么是「遥控」而不是自己采集:
- *   诊断报告的价值在**操作轨迹** —— 那是页面里累积的(你点了什么、触发了什么)。
- *   弹窗按需注入脚本去采,采到的只是「此刻」的静态快照,轨迹是空的。
- *   所以这里**不做采集**,而是请页面里常驻的调试面板(debug-panel.js)自己跑
- *   一遍 __dycDiag.report() 再回传 —— 等于页面左下角那枚按钮,只是多了个
- *   弹窗入口,轨迹一条不少。
- *
- * 三条前提(不满足就给中文提示,不假装成功):
- *   · 本页须处于调试态 —— 否则页面侧直接回「请先打开调试模式」
- *   · 本页须有调试面板 —— 现覆盖商品列表 / 中控台 / 直播明细 / 罗盘直播大屏 /
- *     商品列表两页 / 直播回放两页 / 微信小店全域（2026-10-30 起）
- *     （manifest 里带 debug-panel.js 的条目）
- *   · 页面须跑着当前版本的脚本 —— 扩展刚更新过时需刷新一次
- */
-function buildReportBox() {
-  const wrap = document.createElement('div');
-  wrap.className = 'probe-box';
-
-  const btn = document.createElement('button');
-  btn.type = 'button';
-  btn.className = 'btn';
-  btn.textContent = '复制诊断报告';
-
-  // 2026-10-18:说明文字改挂问号（与「导出当前页结构」同口径）。
-  const titleRow = document.createElement('div');
-  titleRow.className = 'probe-title';
-  titleRow.appendChild(btn);
-  attachHelpBadge(titleRow, '复制当前页面的诊断报告，用于排查问题。');
-
-  const msg = document.createElement('div');
-  msg.className = 'probe-msg';
-  msg.hidden = true;
-
-  const fallback = document.createElement('textarea');
-  fallback.className = 'probe-fallback';
-  fallback.readOnly = true;
-  fallback.hidden = true;
-
-  wrap.appendChild(titleRow);
-  wrap.appendChild(msg);
-  wrap.appendChild(fallback);
-
-  const BTN_TEXT = '复制诊断报告';
+  const BTN_TEXT = '复制诊断信息';
   let busy = false;
   let timer = null;
   let msgTimer = null;
@@ -1098,7 +1009,7 @@ function buildReportBox() {
     if (busy) return;
     busy = true;
     btn.disabled = true;
-    btn.textContent = '正在读取…';
+    btn.textContent = '正在采集…';
     say('');
     fallback.hidden = true;
 
@@ -1107,22 +1018,22 @@ function buildReportBox() {
       const tab = tabs && tabs[0];
       if (!tab || tab.id === undefined) throw new Error('没有找到当前标签页');
 
-      // 与 manifest 的 host_permissions 同口径(同「导出当前页结构」的判断)
+      // 与 manifest 的 host_permissions 同口径(见文件头的 onSupportedPage)：
+      // 范围外的页面没有 debug-panel，提前判掉能给一句人话。
       if (!onSupportedPage(tab.url)) {
         throw new Error('本页不在扩展支持范围（' + supportedScopeText() + '），没有调试面板');
       }
 
-      // 8 秒兜底:页面万一不回话,不能让按钮永远卡在「正在读取」
       timer = setTimeout(() => {
         reset();
         say('读取超时，请刷新页面后重试', 'err');
-      }, 8000);
+      }, 15000);
 
       chrome.tabs.sendMessage(tab.id, { type: 'dyc:requestReport' }, (res) => {
         clearTimeout(timer);
         reset();
 
-        // 页面里没有接收端。三种可能,分开说清楚,不把浏览器英文报错甩给用户。
+        // 页面里没有接收端。三种可能，分开说清楚，不把浏览器英文报错甩给用户。
         if (chrome.runtime.lastError) {
           say('本页读不到调试面板：请确认已打开调试模式，且页面已刷新过'
             + '（扩展刚更新时旧页面里没有接收端）', 'err');
@@ -1130,7 +1041,7 @@ function buildReportBox() {
         }
 
         if (!res || !res.ok) {
-          say((res && res.error) || '诊断报告生成失败', 'err');
+          say((res && res.error) || '诊断信息生成失败', 'err');
           return;
         }
 
@@ -1221,6 +1132,11 @@ function renderFlags() {
     dot.className = 'dot';
     head.appendChild(dot);
     head.appendChild(document.createTextNode(g.title));
+    /* 标题行最右边一枚（或几枚）「打开后台」小按钮（2026-12-01 用户令）。
+       链接表在 flags.js 的 DYC_PLATFORM_ENTRIES，本文件不认识任何后台。
+       放 head 里而不是卡底部：与标题同一行，用户扫一眼就知道这张卡
+       「管哪套后台」；卡片被平台过滤掉时按钮自然跟着一起消失。 */
+    (ENTRY_BY_GROUP[g.id] || []).forEach((entry) => head.appendChild(buildGroupLink(entry)));
 
     box.appendChild(head);
     if (g.placeholder) {

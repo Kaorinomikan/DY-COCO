@@ -129,6 +129,18 @@
     '  text-overflow: ellipsis; white-space: nowrap; }',
     '.diag-view { flex-shrink: 0; font-size: 10px; color: #ff7d00; cursor: pointer; }',
     '.diag-view:hover { text-decoration: underline; }',
+    // 问号（2026-11-30 新增）：一枚小圆点，点开/收起「会获取什么」的说明。
+    // 刻意放在 <label> 外面 —— 在 label 里点它会把勾选一起切掉（弹窗那边踩过）。
+    '.diag-help { flex-shrink: 0; width: 13px; height: 13px; border-radius: 50%; background: #c9cdd4;',
+    '  color: #fff; font-size: 9px; line-height: 13px; text-align: center; font-weight: 500;',
+    '  cursor: pointer; user-select: none; -webkit-user-select: none; }',
+    '.diag-help:hover, .diag-help.on { background: #ff7d00; }',
+    '.diag-help:focus { outline: 2px solid #ffd8a8; outline-offset: 1px; }',
+    // 说明用**内联展开**而不是浮动气泡：面板是窄浮层，气泡往上/往下都可能被
+    // 滚动容器裁掉；内联展开永远完整可见，也不用再算一次坐标。
+    '.diag-tip { margin-top: 6px; padding: 6px 8px; background: #fff; border: 1px solid #e5e6eb;',
+    '  border-radius: 5px; font-size: 10px; color: #4e5969; line-height: 1.7; }',
+    '.diag-tip[hidden] { display: none; }',
     '.diag-box { margin: 7px 0 0; max-height: 150px; overflow: auto; padding: 7px 8px;',
     '  background: #fff; border: 1px solid #e5e6eb; border-radius: 5px;',
     '  font: 10px/1.55 Consolas, "Courier New", monospace; color: #4e5969;',
@@ -192,25 +204,21 @@
       '</div>' +
       '<div class="field"><label>联系方式（可选）</label>' +
         '<input type="text" data-contact placeholder="微信号 / 手机号，方便我们回访"></div>' +
-      // 诊断信息行（2026-10-13 用户评审定：显示、默认开、可取消、可展开查看）
+      // 诊断信息行（2026-10-13 用户评审定：显示、默认开、可取消）
+      // 2026-11-30 用户定：原「附带诊断信息」+「导出页面结构」两行**合成一行** ——
+      // 反馈人看不懂两个勾选项的区别，也不需要分两次做决定。
+      // 一行一个勾（默认勾上、可取消）+ 一枚问号说明「会获取什么」。
       '<div class="diag">' +
         '<div class="diag-top">' +
           '<label class="diag-ck"><input type="checkbox" data-diag checked><span>附带诊断信息</span></label>' +
+          '<span class="diag-help" data-diag-help tabindex="0" role="button" aria-expanded="false" aria-label="查看会获取哪些信息">?</span>' +
           '<span class="diag-sum" data-diag-sum></span>' +
           '<span class="diag-view" data-diag-view>查看</span>' +
         '</div>' +
+        '<div class="diag-tip" data-diag-tip hidden>会一并发送：扩展版本、浏览器、当前页面地址（参数已打码）、开关状态、报错与操作记录，以及页面结构（只记标签与样式名，按钮文字最多 20 字；输入框里的内容不采集）。默认勾选，可随时取消。</div>' +
         '<pre class="diag-box" data-diag-box hidden></pre>' +
       '</div>' +
-      // 页面结构行（2026-10-22 新增，与诊断行同款交互：显示、默认勾选、可取消、可展开预览）
-      '<div class="diag">' +
-        '<div class="diag-top">' +
-          '<label class="diag-ck"><input type="checkbox" data-domck checked><span>导出页面结构</span></label>' +
-          '<span class="diag-sum" data-dom-sum></span>' +
-          '<span class="diag-view" data-dom-view>查看</span>' +
-        '</div>' +
-        '<pre class="diag-box" data-dom-box hidden></pre>' +
-      '</div>' +
-      '<div class="note">提交时附带扩展版本与勾选的附加信息（页面地址打码、输入内容不采集；各勾选行可展开查看实际内容）。草稿保存于扩展，重启后可恢复；保存失败会提示。</div>' +
+      '<div class="note">提交时附带扩展版本与勾选的附加信息（页面地址打码、输入内容不采集；点问号可看具体内容）。草稿保存于扩展，重启后可恢复；保存失败会提示。</div>' +
     '</div>' +
     '<div class="foot" data-foot>' +
       '<span class="msg" data-msg></span>' +
@@ -243,10 +251,8 @@
   var elDiagSum = $('[data-diag-sum]');
   var elDiagView = $('[data-diag-view]');
   var elDiagBox = $('[data-diag-box]');
-  var elDomCk = $('[data-domck]');
-  var elDomSum = $('[data-dom-sum]');
-  var elDomView = $('[data-dom-view]');
-  var elDomBox = $('[data-dom-box]');
+  var elDiagHelp = $('[data-diag-help]');
+  var elDiagTip = $('[data-diag-tip]');
 
   var state = {
     type: '功能问题',
@@ -350,14 +356,23 @@
     elMsg.className = 'msg' + (cls ? ' ' + cls : '');
   }
 
-  /* ---------- 勾选项复位（#107 · 2026-10-23） ----------
-     诊断 / 页面结构两行默认都勾上；「每次打开面板」都要回到这个默认态。
+  /* ---------- 勾选项复位（#107 · 2026-10-23；2026-11-30 合并为一行） ----------
+     诊断信息（含页面结构）默认勾上；「每次打开面板」都要回到这个默认态。
      之前只有 HTML 里的 checked 属性管第一次渲染，之后用户取消勾选的状态
      会一直留着（草稿只存类型 / 描述 / 联系方式 / 截图，不存勾选）——
-     于是「上一次没勾、这一次想勾」的人每次都得手动补勾。 */
+     于是「上一次没勾、这一次想勾」的人每次都得手动补勾。
+     说明气泡也一并收起：留着上一次展开的说明，面板会显得没复位。 */
   function resetChecks() {
     if (elDiagCk) elDiagCk.checked = true;
-    if (elDomCk) elDomCk.checked = true;
+    setTip(false);
+  }
+
+  /** 问号说明的展开/收起（2026-11-30）：内联展开，不用浮动气泡。 */
+  function setTip(on) {
+    if (!elDiagTip || !elDiagHelp) return;
+    elDiagTip.hidden = !on;
+    elDiagHelp.classList.toggle('on', !!on);
+    elDiagHelp.setAttribute('aria-expanded', on ? 'true' : 'false');
   }
 
   /* ---------- 表单复位（2026-10-13 修「成功页粘住、内容清不掉」） ----------
@@ -1024,8 +1039,11 @@
     resetChecks();         // 勾选项每次打开都恢复默认勾选（#107）——
                            // 只靠 resetForm 不够：那条路只有「成功页出现后」才走，
                            // 取消勾选→关面板→再开（不经提交）也必须回到默认。
-    refreshDiagSum();      // 诊断计数随页面状态变，每次打开刷新一行
-    refreshDomSum();       // 页面结构计数同理（2026-10-22）
+    refreshSum();          // 轨迹/报错 + 页面元素数随页面状态变，每次打开刷新一行
+    // 上一次点开过的预览也收回 —— 勾选都复位了，内容却还摊着会显得没对齐
+    elDiagBox.hidden = true;
+    elDiagView.textContent = '查看';
+    previewOn = false;
     // 双 Tab(#106 迭代):每次打开都明确落位 —— 缺省「反馈」,
     // 弹窗「更新日志」入口经 dyc:fbToggle mode:'changelog' 落在日志页。
     setTab(mode === 'changelog' ? 'changelog' : 'feedback');
@@ -1063,9 +1081,14 @@
     });
   }
 
-  function refreshDiagSum() {
+  /** 汇总行（2026-11-30 合并）：轨迹/报错 + 页面元素数，一眼知道将带上多少 */
+  function refreshSum() {
     var d = diagApi();
-    elDiagSum.textContent = d ? d.countText() : '采集内核未就绪';
+    if (!d) { elDiagSum.textContent = '采集内核未就绪'; return; }
+    var parts = [];
+    if (typeof d.countText === 'function') parts.push(d.countText());
+    if (typeof d.domCountText === 'function') parts.push(d.domCountText());
+    elDiagSum.textContent = parts.join(' · ') || '采集内核未就绪';
   }
 
   /** 采集诊断快照 → Promise<对象|null>；任何失败都 resolve(null)，绝不阻断提交 */
@@ -1096,83 +1119,70 @@
     });
   }
 
-  var diagPreviewOn = false;
+  /* ---------- 问号说明（2026-11-30 新增） ----------
+     用户定：反馈人不需要看懂两个勾选项，只需要知道「大概会获取什么」。
+     所以只留一枚问号，点开内联说明；不需要勾选、不需要二次确认。 */
+  elDiagHelp.addEventListener('click', function (e) {
+    e.preventDefault();
+    e.stopPropagation();
+    setTip(elDiagTip.hidden);
+  });
+  elDiagHelp.addEventListener('keydown', function (e) {
+    if (e.key === 'Enter' || e.key === ' ') {
+      e.preventDefault();
+      setTip(elDiagTip.hidden);
+    }
+  });
+
+  /* ---------- 合并预览（2026-11-30） ----------
+     原先是「诊断」「页面结构」两个查看按钮；合并后一个「查看」，
+     两段按「【诊断信息】/【页面结构】」分节展示，实际发送的内容一眼可查。
+     知情权是 2026-10-22 定下的口径，合并按钮不等于取消它。 */
+  var previewOn = false;
   elDiagView.addEventListener('click', function () {
-    if (diagPreviewOn) {
+    if (previewOn) {
       elDiagBox.hidden = true;
-      diagPreviewOn = false;
+      previewOn = false;
       elDiagView.textContent = '查看';
       return;
     }
-    if (!diagApi()) {
+    var d = diagApi();
+    if (!d) {
       showMsg('诊断采集内核未在当前页面生效（通常是扩展刚更新、页面还没刷新），本条将不带诊断信息', 'err');
       return;
     }
     elDiagView.textContent = '读取中…';
-    collectDiag(true).then(function (snap) {
-      if (!snap) {
+    Promise.all([collectDiag(true), collectDomStruct(true)]).then(function (got) {
+      var diagSnap = got[0];
+      var domSnap = got[1];
+      if (!diagSnap && !domSnap) {
         elDiagView.textContent = '查看';
         showMsg('诊断信息读取失败', 'err');
         return;
       }
-      elDiagBox.textContent = JSON.stringify(snap, null, 2);
+      var parts = ['【诊断信息】'];
+      parts.push(diagSnap ? JSON.stringify(diagSnap, null, 2) : '（未取到）');
+      parts.push('');
+      parts.push('【页面结构】');
+      parts.push(domSnap ? d.domTreeText(domSnap) : '（未取到）');
+      elDiagBox.textContent = parts.join('\n');
       elDiagBox.hidden = false;
-      diagPreviewOn = true;
+      previewOn = true;
       elDiagView.textContent = '收起';
     });
   });
-
-  /* ---------- 页面结构导出（2026-10-22 新增 · 反馈可选项） ----------
-     与诊断行同款交互：显示、默认勾选、可取消、可展开预览。
-     采集内核 domStructure() 也在 diag.js（window.__dycDiag）里；它不在场时
-     如实提示「本条将不带页面结构」，与诊断行同口径。 */
-
-  function domApi() { return window.__dycDiag || null; }
-
-  function refreshDomSum() {
-    var d = domApi();
-    elDomSum.textContent = (d && typeof d.domCountText === 'function')
-      ? d.domCountText() : '采集内核未就绪';
-  }
 
   /** 采集页面结构 → Promise<对象|null>；任何失败都 resolve(null)，绝不阻断提交 */
   function collectDomStruct(want) {
     return new Promise(function (resolve) {
       if (!want) return resolve(null);
-      var d = domApi();
+      var d = diagApi();
       if (!d || typeof d.domStructure !== 'function') return resolve(null);
       d.domStructure().then(function (r) {
         resolve(r && r.ok ? r : null);
       }, function () { resolve(null); });
     });
   }
-
-  var domPreviewOn = false;
-  elDomView.addEventListener('click', function () {
-    if (domPreviewOn) {
-      elDomBox.hidden = true;
-      domPreviewOn = false;
-      elDomView.textContent = '查看';
-      return;
-    }
-    var d = domApi();
-    if (!d || typeof d.domStructure !== 'function') {
-      showMsg('采集内核未在当前页面生效（通常是扩展刚更新、页面还没刷新），本条将不带页面结构', 'err');
-      return;
-    }
-    elDomView.textContent = '读取中…';
-    d.domStructure().then(function (r) {
-      if (!r) {
-        elDomView.textContent = '查看';
-        showMsg('页面结构读取失败', 'err');
-        return;
-      }
-      elDomBox.textContent = d.domTreeText(r);
-      elDomBox.hidden = false;
-      domPreviewOn = true;
-      elDomView.textContent = '收起';
-    });
-  });
 
   /* ---------- 提交（交后台转发） ---------- */
   // 2026-10-12 修：面板不再自己调云 SDK。
@@ -1206,11 +1216,13 @@
       showMsg('提交失败:' + text, 'err');
     }
 
-    // 诊断包与页面结构在这里采集：勾选才采；采不到 / 超时都不阻断提交 —— 反馈本身永远优先。
+    // 诊断包与页面结构在这里采集：**同一个勾**说了算（2026-11-30 合并）；
+    // 采不到 / 超时都不阻断提交 —— 反馈本身永远优先。
     // 两项并行采集（诊断 1.5s / 结构 3s 各有超时，总等待取最坏一项）。
+    var wantAttach = !!(elDiagCk && elDiagCk.checked);
     Promise.all([
-      collectDiag(!!(elDiagCk && elDiagCk.checked)),
-      collectDomStruct(!!(elDomCk && elDomCk.checked))
+      collectDiag(wantAttach),
+      collectDomStruct(wantAttach)
     ]).then(function (got) {
       var diagSnap = got[0];
       var domSnap = got[1];
@@ -1265,8 +1277,7 @@
   restoreDraft();
   // 首次注入走的是这条启动路径（不是 open()）：这里不刷一次，汇总行就是空白。
   // 实测踩到过 —— 用户点反馈看到的第一眼就是空的，只有二次点开才有内容。
-  refreshDiagSum();
-  refreshDomSum();
+  refreshSum();
   panel.style.display = 'flex';
 
   // 二次唤起:popup 再点「反馈」时,background 先发本消息试探;

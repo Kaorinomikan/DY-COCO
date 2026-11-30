@@ -213,7 +213,7 @@ async function check(name, fn) { await fn(); checks++; console.log('通过：' +
     assert.equal(h.finishes.at(-1), 'warn');
     assert.equal(h.timers.size, 0);
   });
-  await check('两平台新任务默认手动，开启后重试间隔按 60/120/240 秒递增', async () => {
+  await check('两平台新任务默认自动续传，关掉后只等手动，间隔 60/120/240 秒递增', async () => {
     for (const xhs of [false, true]) {
       let calls = 0;
       const h = harness((url, o, t) => {
@@ -226,14 +226,13 @@ async function check(name, fn) { await fn(); checks++; console.log('通过：' +
       const p = h.ctx.__DYC_REPLAY_TEST__.runDownload(media, 'auto');
       await h.advance(45000);
       assert.equal(calls, 1);
-      assert.equal(h.frames.at(-1).autoRetry, false);
-      assert.equal(h.frames.at(-1).mode, 'retry', '开关关闭时只等手动重试');
-      h.ctx.autoRetry(true);
-      await h.advance(59999);
+      assert.equal(h.frames.at(-1).autoRetry, true, '新任务默认就勾上自动重试');
+      assert.equal(h.frames.at(-1).mode, 'cooldown', '默认状态下已经在等自动重试');
+      await h.advance(14999);
       assert.equal(calls, 1, '第一次自动重试要等满 60 秒');
-      assert.ok(h.frames.some(f => /第 1 次/.test(f.badge)), '冷却时露出「第几次重试」');
       await h.advance(1);
       assert.equal(calls, 2);
+      assert.ok(h.frames.some(f => /第 1 次/.test(f.badge)), '冷却时露出「第几次重试」');
       await h.advance(119999);
       assert.equal(calls, 2, '连续第二次失败后间隔翻倍到 120 秒');
       assert.ok(h.frames.some(f => /第 2 次/.test(f.badge)), '连续失败时次数递增，不是一直显示第 1 次');
@@ -242,6 +241,7 @@ async function check(name, fn) { await fn(); checks++; console.log('通过：' +
       h.ctx.autoRetry(false);
       await h.advance(300000);
       assert.equal(calls, 3, '关闭会取消已经安排的自动重试');
+      assert.equal(h.frames.at(-1).mode, 'retry', '关掉后只等手动重试');
       h.ctx.autoRetry(true);
       await h.advance(239999);
       assert.equal(calls, 3, '连续第三次失败后间隔 240 秒');
@@ -252,6 +252,19 @@ async function check(name, fn) { await fn(); checks++; console.log('通过：' +
       assert.doesNotMatch(String(h.frames.at(-1).badge || ''), /第 \d+ 次/, '下完后不再显示重试次数');
       assert.equal(h.timers.size, 0);
     }
+  });
+  await check('自动重试不记忆：关掉后新开一次下载又回到开启', async () => {
+    const h = harness((url, o, t) => Promise.resolve(response([[Number(url)]], 1, o.signal, t.delay)));
+    const first = h.ctx.__DYC_REPLAY_TEST__.runDownload(plan(2), 'one');
+    await h.advance(1);
+    h.ctx.autoRetry(false);
+    await h.advance(1);
+    await h.finish(first);
+    const mark = h.frames.length;
+    const second = h.ctx.__DYC_REPLAY_TEST__.runDownload(plan(2), 'two');
+    await h.advance(1);
+    await h.finish(second);
+    assert.equal(h.frames[mark].autoRetry, true, '新的一次下载不看上一次的勾选，回到默认开启');
   });
   await check('续传拿到分片后再次断流，等待从 60 秒重新起算', async () => {
     const times = [];
@@ -714,10 +727,11 @@ async function check(name, fn) { await fn(); checks++; console.log('通过：' +
     assert.deepEqual(h.finishes, ['ok']); assert.equal(h.timers.size, 0);
     assert.ok([...h.listeners.values()].every(v => v.size === 0));
   });
-  await check('默认关闭时，恢复联网仍等用户手动继续并保留进度', async () => {
+  await check('关掉自动重试后，恢复联网仍等用户手动继续并保留进度', async () => {
     const h = harness((url, o, t) => Promise.resolve(response(
       [[url === 'init' ? 255 : Number(url)]], url === 'init' ? 1 : 1000, o.signal, t.delay)));
     const p = h.ctx.__DYC_REPLAY_TEST__.runDownload(plan(9), 'offline');
+    h.ctx.autoRetry(false);
     await h.advance(1200); h.network(false); await h.advance(60000);
     assert.equal(h.frames.at(-1).mode, 'offline');
     assert.equal(h.finishes.length, 0);
@@ -735,6 +749,7 @@ async function check(name, fn) { await fn(); checks++; console.log('通过：' +
       return Promise.resolve(response([[url === 'init' ? 255 : Number(url)]], 100, o.signal, t.delay));
     });
     const p = h.ctx.__DYC_REPLAY_TEST__.runDownload(plan(7), 'retry');
+    h.ctx.autoRetry(false);
     await h.advance(12000);
     assert.equal(h.frames.at(-1).mode, 'retry');
     assert.ok(h.writes.some(w => w[0] === 0));
@@ -757,6 +772,7 @@ async function check(name, fn) { await fn(); checks++; console.log('通过：' +
     const h = harness((url, o, t) => broken ? Promise.resolve({ ok: false, status: 503 }) :
       Promise.resolve(response([[255]], 100, o.signal, t.delay)));
     const p = h.ctx.__DYC_REPLAY_TEST__.runDownload(plan(1), 'late-offline');
+    h.ctx.autoRetry(false);
     await h.advance(5000); assert.equal(h.frames.at(-1).mode, 'retry');
     h.network(false); await h.advance(500); assert.equal(h.frames.at(-1).mode, 'offline');
     h.ctx.autoRetry(true);
@@ -896,8 +912,16 @@ async function check(name, fn) { await fn(); checks++; console.log('通过：' +
     const dom = new JSDOM('<!doctype html><html><body></body></html>', { runScripts: 'outside-only', pretendToBeVisual: true });
     try {
       dom.window.eval(read('src/replay/replay-ui.js'));
+      // 让位模块的替身：只记账，不改显隐（真判据在 overlay-guard 自己的自测里）
+      const yielding = [];
+      dom.window.dycOverlayGuard = {
+        bind(el) { if (!yielding.includes(el)) yielding.push(el); },
+        unbind(el) { const i = yielding.indexOf(el); if (i >= 0) yielding.splice(i, 1); }
+      };
       const ui = dom.window.__DYC_REPLAY_UI__;
       ui.mount(); ui.showProgress('test.mp4', { xhs: true });
+      assert.equal(yielding.length, 1, '下载按钮要交给让位模块托管');
+      assert.equal(yielding[0].className, 'btn', '托管的必须是按钮本身，不是装着进度卡的外壳');
       const root = dom.window.document.querySelector('#dyc-replay-host').shadowRoot;
       const button = root.querySelector('[data-act="pause"]');
       const toggle = root.querySelector('.pc-body [role="switch"]');
@@ -929,6 +953,14 @@ async function check(name, fn) { await fn(); checks++; console.log('通过：' +
       assert.equal(root.querySelectorAll('.pc').length, 1);
       assert.equal(root.querySelector('.pc-body [role="switch"]').checked, false);
       assert.equal(root.querySelector('.pc-limit').hidden, true);
+      // 下载器每次开卡都传 autoRetry（新任务默认开），卡片首屏就得是勾上的
+      ui.showProgress('douyin.mp4', { autoRetry: true });
+      assert.equal(root.querySelector('.pc-body [role="switch"]').checked, true,
+        '默认开启的下载一开始就要显示勾选');
+      ui.unmount();
+      assert.equal(yielding.length, 0, '卸载要把按钮从让位名单里摘掉');
+      ui.mount();
+      assert.equal(yielding.length, 1, '重新挂载只托管新按钮，旧按钮不许留在名单里');
       ui.unmount();
     } finally { dom.window.close(); }
   });

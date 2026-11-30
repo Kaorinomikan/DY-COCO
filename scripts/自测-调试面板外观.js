@@ -23,8 +23,12 @@ const root = host.shadowRoot;
 assert.ok(root, '现代内核应隔离面板样式');
 assert.equal(root.querySelector('.head .close').id, 'dyb-debug-close');
 assert.deepEqual(Array.from(root.querySelectorAll('.btns button'), b => b.id), [
-  'dyb-debug-report', 'dyb-debug-probe', 'dyb-debug-netarm', 'dyb-debug-clear'
+  'dyb-debug-report', 'dyb-debug-netarm', 'dyb-debug-clear'
 ]);
+// 2026-11-30：诊断报告与页面结构合并成一键，按钮文案换成「复制诊断信息」。
+// 按钮少了不等于能力少了 —— 合并后点一次同时带走两段（断言在按钮文案上，
+// 防止有人只删按钮、把页面结构那半条链路一起丢了还以为正常）。
+assert.equal(root.querySelector('#dyb-debug-report').textContent, '复制诊断信息');
 const log = root.querySelector('#dyb-debug-log');
 context.log = log;
 const message = '<img src=x onerror="alert(1)"> 商品\n第二行';
@@ -43,7 +47,8 @@ dom.window.document.createElement = function (tag) {
   return node;
 };
 const fallback = vm.runInContext('buildHost()', context);
-assert.equal(fallback.querySelectorAll('.btns button').length, 4);
+// 2026-11-30 合并后按钮为 3 枚（诊断信息 / 接口取样 / 清空日志）
+assert.equal(fallback.querySelectorAll('.btns button').length, 3);
 const style = fallback.querySelector('style').textContent;
 for (const selector of style.matchAll(/(?:^|\n)([^\n{}]+)\{/g)) {
   assert.ok(selector[1].trim().startsWith('#dyb-debug-panel '), '规则没有隔离：' + selector[1]);

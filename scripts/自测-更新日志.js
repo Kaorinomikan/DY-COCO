@@ -491,6 +491,26 @@ async function testChangelogList() {
     assert.equal(ctx.parseNewsMd(many).items.length, 5);
     assert.equal(ctx.clParseNotes(''), null);
   });
+  await test('一条要点封顶 48 字：优先收在句号，没句号才硬切', () => {
+    const { ctx } = makeChangelogContext();
+    const size = (item) => Array.from(item).length;
+    // ① 48 字内有句号 ⇒ 停在句号上，是完整一句
+    const titled = '短标题。' + '说明写到一半就该收住了不必再往下铺'.repeat(3);
+    assert.equal(ctx.clParseNotes('# 本版\n- ' + titled).items[0], '短标题。',
+      '应停在句号上而不是硬切');
+    // ② 48 字内一个句号都没有 ⇒ 硬切到 48 字并带省略号
+    const noStop = '甲'.repeat(20) + '乙'.repeat(40);
+    const cut = ctx.clParseNotes('# 本版\n- ' + noStop).items[0];
+    assert.equal(size(cut), 48, '硬切后应正好 48 字，实为 ' + size(cut));
+    assert(cut.endsWith('…'), '硬切要带省略号：' + cut);
+    // ③ 本来就不超长的原样保留，不多出省略号
+    const short = '标题。短说明。';
+    assert.equal(ctx.clParseNotes('# 本版\n- ' + short).items[0], short);
+    // ④ 更新窗口与日志面板共用解析，同一条要点长度必须一致
+    const updateSource = fs.readFileSync(path.join(root, 'src/update/update.js'), 'utf8');
+    vm.runInContext(extractFunction(updateSource, 'parseNewsMd'), ctx);
+    assert.equal(ctx.parseNewsMd('# 本版\n- ' + noStop).items[0], cut);
+  });
   await test('两处日志都显示编号标题，内容转义且不重复摘要', () => {
     for (const [file, escName] of [['src/feedback/panel.js', 'clEsc'], ['src/feedback/feedback.js', 'esc']]) {
       const c = vm.createContext({});

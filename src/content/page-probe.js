@@ -900,7 +900,8 @@
   /**
    * 结果回传。两条通道,优先直投(2026-10-18 新增第一条):
    *
-   *   ① `window.__dycProbeSink` —— 页面内调试面板(debug-panel.js)点「导出页面结构」
+   *   ① `window.__dycProbeSink` —— 页面内调试面板(debug-panel.js)的「一键诊断」
+   *      (2026-11-30 起诊断报告与页面结构合并,由 collectStructure 挂接收口)
    *      时挂的接收函数。executeScript 与内容脚本跑在**同一个隔离世界**,`window`
    *      是同一个对象,所以能直接回调 —— 而 chrome.runtime.sendMessage 只到弹窗
    *      与后台,**到不了另一个内容脚本**,面板收不到。

@@ -135,6 +135,20 @@
   }
   .diag-view { flex-shrink: 0; font-size: 10px; color: #ff7d00; cursor: pointer; }
   .diag-view:hover { text-decoration: underline; }
+  /* 问号（2026-11-30）：一枚小圆点，点开/收起「会获取什么」的说明。
+     放在 <label> 外面，避免点它把勾选一起切掉。 */
+  .diag-help {
+    flex-shrink: 0; width: 14px; height: 14px; border-radius: 50%; background: #c9cdd4;
+    color: #fff; font-size: 10px; line-height: 14px; text-align: center; font-weight: 500;
+    cursor: pointer; user-select: none; -webkit-user-select: none;
+  }
+  .diag-help:hover, .diag-help.on { background: #ff7d00; }
+  .diag-help:focus { outline: 2px solid #ffd8a8; outline-offset: 1px; }
+  .diag-tip {
+    margin-top: 7px; padding: 7px 9px; background: #fff; border: 1px solid #e5e6eb;
+    border-radius: 5px; font-size: 11px; color: #4e5969; line-height: 1.75;
+  }
+  .diag-tip[hidden] { display: none; }
   .diag-box {
     margin: 7px 0 0; max-height: 170px; overflow: auto; padding: 8px;
     background: #fff; border: 1px solid #e5e6eb; border-radius: 5px;
@@ -212,23 +226,19 @@
       <label>联系方式（可选）</label>
       <input type="text" id="contact" placeholder="微信号 / 手机号，方便我们回访">
     </div>
+    <!-- 诊断信息（2026-11-30：原「附带诊断信息」+「导出页面结构」两行合并为一行，
+         一个勾 + 一枚问号说明会获取什么。理由与浮层面板一致。） -->
     <div class="diag">
       <div class="diag-top">
         <label class="diag-ck"><input type="checkbox" id="diag" checked><span>附带诊断信息</span></label>
+        <span class="diag-help" id="diag-help" tabindex="0" role="button" aria-expanded="false" aria-label="查看会获取哪些信息">?</span>
         <span class="diag-sum" id="diag-sum"></span>
         <span class="diag-view" id="diag-view">查看</span>
       </div>
+      <div class="diag-tip" id="diag-tip" hidden>会一并发送：扩展版本、浏览器、当前页面地址（参数已打码）、开关状态、报错与操作记录，以及页面结构（只记标签与样式名，按钮文字最多 20 字；输入框里的内容不采集）。默认勾选，可随时取消。</div>
       <pre class="diag-box" id="diag-box" hidden></pre>
     </div>
-    <div class="diag">
-      <div class="diag-top">
-        <label class="diag-ck"><input type="checkbox" id="domck" checked><span>导出页面结构</span></label>
-        <span class="diag-sum" id="dom-sum"></span>
-        <span class="diag-view" id="dom-view">查看</span>
-      </div>
-      <pre class="diag-box" id="dom-box" hidden></pre>
-    </div>
-    <div class="note">提交时附带扩展版本与勾选的附加信息（页面地址打码、输入内容不采集；各勾选行可展开查看实际内容）。关闭窗口前，草稿会一直保留。</div>
+    <div class="note">提交时附带扩展版本与勾选的附加信息（页面地址打码、输入内容不采集；点问号可看具体内容）。关闭窗口前，草稿会一直保留。</div>
   </div>
 
   <div class="done" id="done-view">

@@ -360,7 +360,7 @@
   }
 
   var draftNote = document.querySelector('.note');
-  if (draftNote) draftNote.textContent = '提交时附带扩展版本与勾选的附加信息（页面地址打码、输入内容不采集；各勾选行可展开查看实际内容）。草稿保存于扩展，重启后可恢复；保存失败会提示。';
+  if (draftNote) draftNote.textContent = '提交时附带扩展版本与勾选的附加信息（页面地址打码、输入内容不采集；点问号可看具体内容）。草稿保存于扩展，重启后可恢复；保存失败会提示。';
   restoreDraft();
 
   // ---- 草稿：与浮层共享扩展私有存储，重启后可恢复 ----
@@ -465,6 +465,13 @@
     $('file').value = '';
     shots = [];
     renderThumbs();
+    // 2026-11-30 合并后与浮层面板同口径：勾选回到默认、问号说明收回，
+    // 免得留下「上一次取消勾选」或摊开的说明，看着像没复位。
+    $('diag').checked = true;
+    if (typeof setTip === 'function') setTip(false);
+    $('diag-box').hidden = true;
+    $('diag-view').textContent = '查看';
+    if (typeof previewOn !== 'undefined') previewOn = false;
     $('done-view').style.display = 'none';
     $('form-view').style.display = '';
     $('btns').style.display = '';
@@ -764,9 +771,14 @@
     });
   }
 
-  function refreshDiagSum() {
+  /** 汇总行（2026-11-30 合并）：轨迹/报错 + 页面元素数 */
+  function refreshSum() {
     var d = diagApi();
-    $('diag-sum').textContent = d ? d.countText() : '采集内核未就绪';
+    if (!d) { $('diag-sum').textContent = '采集内核未就绪'; return; }
+    var parts = [];
+    if (typeof d.countText === 'function') parts.push(d.countText());
+    if (typeof d.domCountText === 'function') parts.push(d.domCountText());
+    $('diag-sum').textContent = parts.join(' · ') || '采集内核未就绪';
   }
 
   /** 采集诊断快照 → Promise<对象|null>；任何失败都 resolve(null)，绝不阻断提交 */
@@ -797,11 +809,45 @@
     });
   }
 
-  var diagPreviewOn = false;
+  /* ---------- 问号说明（2026-11-30）：点开内联说明，不弹窗、不浮动 ==== */
+  function setTip(on) {
+    $('diag-tip').hidden = !on;
+    var h = $('diag-help');
+    h.classList.toggle('on', !!on);
+    h.setAttribute('aria-expanded', on ? 'true' : 'false');
+  }
+  $('diag-help').addEventListener('click', function (e) {
+    e.preventDefault();
+    e.stopPropagation();
+    setTip($('diag-tip').hidden);
+  });
+  $('diag-help').addEventListener('keydown', function (e) {
+    if (e.key === 'Enter' || e.key === ' ') {
+      e.preventDefault();
+      setTip($('diag-tip').hidden);
+    }
+  });
+
+  /** 采集页面结构 → Promise<对象|null>；任何失败都 resolve(null)，绝不阻断提交 */
+  function collectDomStruct(want) {
+    return new Promise(function (resolve) {
+      if (!want) return resolve(null);
+      var d = diagApi();
+      if (!d || typeof d.domStructure !== 'function') return resolve(null);
+      d.domStructure().then(function (r) {
+        resolve(r && r.ok ? r : null);
+      }, function () { resolve(null); });
+    });
+  }
+
+  /* ---------- 合并预览（2026-11-30）：一个「查看」看两段 ----------
+     本窗是扩展页面（extPage），没有宿主页 DOM 可导 —— 采集内核会如实返回
+     「无宿主页面结构可导」，预览与提交都不假装成功。 */
+  var previewOn = false;
   $('diag-view').addEventListener('click', function () {
-    if (diagPreviewOn) {
+    if (previewOn) {
       $('diag-box').hidden = true;
-      diagPreviewOn = false;
+      previewOn = false;
       $('diag-view').textContent = '查看';
       return;
     }
@@ -810,74 +856,28 @@
       return;
     }
     $('diag-view').textContent = '读取中…';
-    collectDiag(true).then(function (snap) {
-      if (!snap) {
+    Promise.all([collectDiag(true), collectDomStruct(true)]).then(function (got) {
+      var diagSnap = got[0];
+      var domSnap = got[1];
+      if (!diagSnap && !domSnap) {
         $('diag-view').textContent = '查看';
         showMsg('诊断信息读取失败', 'err');
         return;
       }
-      $('diag-box').textContent = JSON.stringify(snap, null, 2);
+      var d = diagApi();
+      var parts = ['【诊断信息】'];
+      parts.push(diagSnap ? JSON.stringify(diagSnap, null, 2) : '（未取到）');
+      parts.push('');
+      parts.push('【页面结构】');
+      parts.push(domSnap ? d.domTreeText(domSnap) : '（未取到）');
+      $('diag-box').textContent = parts.join('\n');
       $('diag-box').hidden = false;
-      diagPreviewOn = true;
+      previewOn = true;
       $('diag-view').textContent = '收起';
     });
   });
 
-  refreshDiagSum();
-
-  /* ---------- 页面结构导出（2026-10-22 新增 · 反馈可选项） ----------
-     与诊断行同款交互：显示、默认勾选、可取消、可展开预览。
-     本窗是扩展页面（extPage），没有宿主页 DOM 可导 —— 采集内核会如实返回
-     「无宿主页面结构可导」，预览与提交都不假装成功。 */
-
-  function domApi() { return window.__dycDiag || null; }
-
-  function refreshDomSum() {
-    var d = domApi();
-    $('dom-sum').textContent = (d && typeof d.domCountText === 'function')
-      ? d.domCountText() : '采集内核未就绪';
-  }
-
-  /** 采集页面结构 → Promise<对象|null>；任何失败都 resolve(null)，绝不阻断提交 */
-  function collectDomStruct(want) {
-    return new Promise(function (resolve) {
-      if (!want) return resolve(null);
-      var d = domApi();
-      if (!d || typeof d.domStructure !== 'function') return resolve(null);
-      d.domStructure().then(function (r) {
-        resolve(r && r.ok ? r : null);
-      }, function () { resolve(null); });
-    });
-  }
-
-  var domPreviewOn = false;
-  $('dom-view').addEventListener('click', function () {
-    if (domPreviewOn) {
-      $('dom-box').hidden = true;
-      domPreviewOn = false;
-      $('dom-view').textContent = '查看';
-      return;
-    }
-    var d = domApi();
-    if (!d || typeof d.domStructure !== 'function') {
-      showMsg('采集内核未就绪（通常是扩展刚更新、还没重开反馈窗），本条将不带页面结构', 'err');
-      return;
-    }
-    $('dom-view').textContent = '读取中…';
-    d.domStructure().then(function (r) {
-      if (!r) {
-        $('dom-view').textContent = '查看';
-        showMsg('页面结构读取失败', 'err');
-        return;
-      }
-      $('dom-box').textContent = d.domTreeText(r);
-      $('dom-box').hidden = false;
-      domPreviewOn = true;
-      $('dom-view').textContent = '收起';
-    });
-  });
-
-  refreshDomSum();
+  refreshSum();
 
   // ---- 提交 ----
   $('submit').addEventListener('click', function () {
@@ -905,11 +905,13 @@
       showMsg('提交失败:' + text, 'err');
     }
 
-    // 诊断包与页面结构在这里采集：勾选才采；采不到 / 超时都不阻断提交 —— 反馈本身永远优先。
+    // 诊断包与页面结构在这里采集：**同一个勾**说了算（2026-11-30 合并）；
+    // 采不到 / 超时都不阻断提交 —— 反馈本身永远优先。
     // 两项并行采集（诊断 1.5s / 结构 3s 各有超时，总等待取最坏一项）。
+    var wantAttach = !!($('diag') && $('diag').checked);
     Promise.all([
-      collectDiag(!!($('diag') && $('diag').checked)),
-      collectDomStruct(!!($('domck') && $('domck').checked))
+      collectDiag(wantAttach),
+      collectDomStruct(wantAttach)
     ]).then(function (got) {
       var diagSnap = got[0];
       var domSnap = got[1];

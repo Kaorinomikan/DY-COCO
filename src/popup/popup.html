@@ -211,6 +211,11 @@
       --group-line: #edcbd6;
       --group-fill: #fff7fa;
     }
+    .group[data-theme="magenta"] {
+      --group-ink: #9d1c6e;
+      --group-line: #f0cfe2;
+      --group-fill: #fdf5fa;
+    }
     .group[data-theme="teal"] {
       --group-ink: #146b61;
       --group-line: #beded7;
@@ -244,6 +249,30 @@
       color: var(--group-ink);
       font-weight: 600;
     }
+
+    /* ===== 分组标题上的「打开后台」按钮（2026-12-01）=====
+       ★ 这里是 1:1 复刻商品行那枚「直播回放」链接（.replay-page-link）：
+         22×22 方形、16px 外链图标、灰 #86909c、悬停蓝字 + #f2f3f5 底；
+         连位置也一样 —— **紧跟在平台名称后面**，不是甩到标题行最右端。
+         用户原话：「按钮样子不一样…要贴合这个平台的名称」。
+       第一版做成 18px、跟卡片主题色、顶到最右，三处都和回放那枚对不上，退回重做。
+       同一张卡有多枚时（带货助手有主页 + 中控台）依次紧挨着排。 */
+    .group-link {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      width: 22px;
+      height: 22px;
+      /* 标题行 gap 是 6px；再收 2px ⇒ 图标离名字 4px，与名字同属一组 */
+      margin-left: -2px;
+      flex: none;
+      color: #86909c;
+      border-radius: 4px;
+      text-decoration: none;
+    }
+    .group-link + .group-link { margin-left: 0; }
+    .group-link:hover { color: #165dff; background: #f2f3f5; }
+    .group-link:focus-visible { outline: 2px solid #165dff; outline-offset: 1px; }
 
     .item {
       padding: 10px 0;
@@ -730,9 +759,9 @@
       color: #00b42a;
       line-height: 1.6;
     }
-    /* 「导出当前页结构」按钮(2026-10-16)
-       与调试面板分工:调试面板导「扩展自身健康档案」,
-       这里导「目标页面结构档案」,交给助手写适配代码。
+    /* 「复制诊断信息」按钮(2026-11-30：原「导出当前页结构」+「复制诊断报告」合并)
+       一次采集两段：扩展健康档案(操作轨迹/开关/报错) + 目标页面结构档案,
+       拼成一段 Markdown 复制走 —— 用户不必再点两次、贴两次。
        2026-10-18:按钮原先下面带一行灰字说明(.probe-hint),
        现改挂一枚问号在按钮右侧 —— .probe-hint 已删除。 */
     .probe-box {
@@ -804,7 +833,7 @@
     <div class="platform-empty" id="platform-empty" hidden>
       <span class="platform-logo" id="platform-empty-logo" aria-hidden="true"></span>
       <h2 class="platform-empty-title" id="platform-empty-title"></h2>
-      <p class="platform-empty-note">平台入口已预留<br>后续功能将在这里显示</p>
+      <p class="platform-empty-note">该平台已预留<br>后续功能将在这里显示</p>
     </div>
     <div class="apply-note" id="apply-note"></div>
   </div>

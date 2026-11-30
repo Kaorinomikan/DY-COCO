@@ -99,7 +99,40 @@ check('认领的都是真实存在的分组（防拼写错误）', () => {
 });
 check('抖音和微信各自保留专属分组，均可访问通用组', () => {
   assert.equal(Array.from(groupsOf('dy')).sort().join(','), 'live,other,shared,shop');
-  assert.equal(Array.from(groupsOf('wx')).join(','), 'wx,shared');
+  // 2026-12-01：带货助手（达人侧）从「微信小店」拆出独立卡片，顺序即卡片上下顺序。
+  assert.equal(Array.from(groupsOf('wx')).join(','), 'wx,wxTalent,shared');
+});
+check('同一平台内分组配色不重复（两张卡不能看起来像一类）', () => {
+  // 2026-12-01：带货助手首版用 teal，与「微信小店」的 green 墨色几乎同色
+  // （#146b61 vs #146c43），用户反馈「颜色太近似了」。这条断言防止再撞色。
+  for (const p of PLATS) {
+    const themes = Array.from(p.groups, (gid) => {
+      const g = Array.from(GROUPS).find((x) => x.id === gid) || {};
+      return g.theme || '';
+    }).filter(Boolean);
+    assert.equal(new Set(themes).size, themes.length,
+      p.id + ' 平台内重复配色：' + themes.join(','));
+  }
+});
+check('全平台配色不重复（「其他」的紫色不许再被别的卡用）', () => {
+  const seen = {};
+  for (const p of PLATS) {
+    for (const gid of p.groups) {
+      const g = Array.from(GROUPS).find((x) => x.id === gid);
+      if (!g || !g.theme) continue;
+      // 「通用」组被多个平台认领，是同一个组，不算重复
+      if (seen[g.theme] === g.id) continue;
+      assert.ok(!seen[g.theme], '配色 ' + g.theme + ' 被「' + seen[g.theme] + '」与「' + g.id + '」同时使用');
+      seen[g.theme] = g.id;
+    }
+  }
+});
+check('每个分组的 theme 在 popup.html 里真有对应配色（否则卡片掉回默认灰）', () => {
+  for (const g of GROUPS) {
+    if (!g.theme) continue;
+    assert.ok(html.indexOf('.group[data-theme="' + g.theme + '"]') !== -1,
+      '分组「' + g.id + '」的配色 ' + g.theme + ' 在 popup.html 里没有定义');
+  }
 });
 check('未知平台 id 返回空数组（调用方据此回落，不会画出半个弹窗）', () => {
   assert.equal(Array.from(groupsOf('nope')).length, 0);

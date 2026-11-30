@@ -315,10 +315,10 @@
       + '<div class="hint">日志实时显示 · 按住标题栏可拖动</div>'
       + '<div class="log" id="dyb-debug-log" role="log" aria-label="调试日志"></div>'
       + '<div class="btns">'
-      +   '<button type="button" id="dyb-debug-report">复制诊断报告</button>'
-      // 导出页面结构(2026-10-18 用户要求):与弹窗里那枚同名按钮是同一个探针,
-      // 区别只在于入口 —— 面板就长在页面上,操作时不用「先开弹窗、再点按钮」。
-      +   '<button type="button" id="dyb-debug-probe">导出页面结构</button>'
+      // 2026-11-30 用户定:诊断报告与页面结构**合成一键**。
+      // 原先两枚按钮(复制诊断报告 / 导出页面结构)每次都要先后点、分别发,
+      // 用户原话「我希望能够做到一键提取诊断信息」—— 合并后一次采集、一段文本。
+      +   '<button type="button" id="dyb-debug-report">复制诊断信息</button>'
       +   '<button type="button" id="dyb-debug-netarm">开始接口取样 30 秒</button>'
       +   '<button type="button" id="dyb-debug-clear">清空日志</button>'
       + '</div>'
@@ -470,8 +470,11 @@
    * 六、按钮行为
    * ========================================================== */
 
-  var BTN_REPORT_TEXT = '复制诊断报告';
-  var BTN_PROBE_TEXT = '导出页面结构';
+  // 合并后只有一个按钮(2026-11-30):诊断报告 + 页面结构一起出、一次复制。
+  var BTN_REPORT_TEXT = '复制诊断信息';
+  // 页面结构探针的超时。原先单按钮是 12 秒;合并后要连同诊断报告一起等,
+  // 8 秒已足够(探针本身是同步遍历 DOM),再长只会让用户以为点了没反应。
+  var PROBE_TIMEOUT = 8000;
 
   /**
    * 组装完整报告文本 = 诊断内核报告 + 页面专属附加段(2026-10-21 新增)。
@@ -497,7 +500,7 @@
     });
   }
 
-  /** 面板上的结果提示行(导出结构用;复制诊断报告仍走文本框兜底,不共用) */
+  /** 面板上的结果提示行（合并后：一键诊断的成功/失败也走这里，复制失败仍走文本框兜底） */
   function say(text, kind) {
     var box = $('dyb-debug-msg');
     if (!box) return;
@@ -512,25 +515,17 @@
   }
 
   /**
-   * 「导出页面结构」(2026-10-18 用户要求搬进面板)
+   * 采集页面结构（2026-11-30 由 runProbe 拆出，供「一键诊断」复用）
    *
-   * 与弹窗里那枚同名按钮是**同一支探针**(src/content/page-probe.js),
-   * 区别只在入口:面板长在页面上,操作时不必「先点扩展图标、再点按钮」。
-   *
-   * 三条链路要点(改动前先看,别改坏):
+   * 与弹窗那个入口是**同一支探针**(src/content/page-probe.js)，链路要点：
    *   ① 内容脚本没有 chrome.scripting ⇒ 必须请后台代注入(dyc:probePage);
-   *   ② 探针采完**到不了** chrome.runtime.onMessage(那是弹窗/后台收的),
-   *      它直接回调本面板挂的 window.__dycProbeSink —— 同一个隔离世界,
-   *      window 是同一个对象。sink 一次性,用完探针自己摘掉;
-   *   ③ sink 必须在发消息**之前**挂好:探针跑得快时,晚挂就漏接。
+   *   ② 探针采完到不了 chrome.runtime.onMessage，它直接回调
+   *      window.__dycProbeSink —— 同一隔离世界，window 是同一个对象;
+   *   ③ sink 必须在发消息**之前**挂好，否则探针跑得快时漏接。
+   *
+   * 回调 cb({ok:true,text}) 或 cb({ok:false,error})，**只回调一次**。
    */
-  function runProbe(btn) {
-    if (btn.__busy) return;
-    btn.__busy = true;
-    btn.disabled = true;
-    btn.textContent = '正在读取页面…';
-    say('');
-
+  function collectStructure(cb) {
     var done = false;
     var timer = null;
 
@@ -538,64 +533,93 @@
       if (done) return;
       done = true;
       clearTimeout(timer);
-      btn.__busy = false;
-      btn.disabled = false;
-      btn.textContent = BTN_PROBE_TEXT;
-
-      if (!res || !res.ok) {
-        var why = (res && res.error) || '采集失败';
-        say(why, 'err');
-        debugLog('导出页面结构失败:' + why);
-        return;
-      }
-      copyText(res.text, function (ok) {
-        if (ok) {
-          say('已复制到剪贴板,粘贴给助手即可', 'ok');
-        } else {
-          // 复制失败不算失败 —— 把报告展开,用户手选一样能带走
-          // （提示语由 showFallback 统一给，这里不再重复一句）
-          showFallback(res.text);
-        }
-      });
-      debugLog('导出页面结构成功(' + (res.text || '').length + ' 字符)');
+      // 只摘自己挂的 sink：并发时别把别人的接收口清掉
+      if (window.__dycProbeSink === finish) window.__dycProbeSink = null;
+      cb(res);
     }
 
-    // ③ 先挂接收口,再发消息
+    // ③ 先挂接收口，再发消息
     window.__dycProbeSink = finish;
 
-    // ② 兜底:探针万一没回话,不能让按钮永远卡在「正在读取」
+    // ② 兜底：探针万一没回话，不能永远等
     timer = setTimeout(function () {
-      window.__dycProbeSink = null;
-      finish({ ok: false, error: '读取超时,请刷新页面后重试' });
-    }, 12000);
+      finish({ ok: false, error: '页面结构读取超时' });
+    }, PROBE_TIMEOUT);
 
     try {
       chrome.runtime.sendMessage({ type: 'dyc:probePage' }, function (r) {
-        // 读掉 lastError,否则控制台会蹦一条「Receiving end does not exist」
+        // 读掉 lastError，否则控制台会蹦一条「Receiving end does not exist」
         var err = chrome.runtime.lastError;
         if (err) {
-          window.__dycProbeSink = null;
-          finish({ ok: false, error: '扩展后台未响应,请刷新页面后重试' });
+          finish({ ok: false, error: '扩展后台未响应，请刷新页面后重试' });
           return;
         }
-        // 后台只是「已注入」的回执,真正的报告走 sink 那条路 —— 这里不 finish。
-        // 但注入本身失败(权限/内核不支持)必须当场报,否则只能等 12 秒超时。
+        // 后台只是「已注入」的回执，真正的报告走 sink 那条路 —— 这里不 finish。
+        // 但注入本身失败(权限/内核不支持)必须当场报，否则只能等超时。
         if (r && r.ok === false) {
-          window.__dycProbeSink = null;
-          finish({ ok: false, error: r.error || '注入探针失败' });
+          finish({ ok: false, error: r.error || '注入页面结构探针失败' });
         }
       });
     } catch (e) {
-      window.__dycProbeSink = null;
       finish({ ok: false, error: '无法与扩展后台通信' });
     }
+  }
+
+  /**
+   * 一键诊断（2026-11-30 用户定）：诊断报告 + 页面结构并行采集，
+   * 拼成**一段文本**交给剪贴板。
+   *
+   * 为什么并行：两者互不依赖。串行会让用户多等一倍（结构探针最坏 8 秒）。
+   *
+   * 为什么结构失败也要出结果：诊断报告是主证据（操作轨迹、开关、报错），
+   * 页面结构只是适配用的补充。结构采不到就写一行原因，**不能让整次复制失败**。
+   *
+   * 返回 Promise<string>；只有「诊断内核不在场」才 reject（那是真没法采）。
+   */
+  function collectBundle() {
+    return new Promise(function (resolve, reject) {
+      var d = window.__dycDiag;
+      if (!d || typeof d.report !== 'function') {
+        reject(new Error('本页诊断内核未就绪，请刷新页面后重试'));
+        return;
+      }
+
+      var reportText = null;
+      var reportWhy = '';
+      var structText = null;
+      var structWhy = '';
+      var left = 2;
+
+      function join() {
+        if (--left) return;
+        var head = reportText != null
+          ? reportText
+          : '（诊断报告生成失败' + (reportWhy ? '：' + reportWhy : '') + '）';
+        var tail;
+        if (structText != null) {
+          tail = structText;
+        } else {
+          tail = '# 页面结构未取到\n\n原因：' + (structWhy || '未知')
+            + '\n\n（可刷新页面后重试；上半部分诊断报告是完整的。）';
+        }
+        resolve(head + '\n\n---\n\n' + tail);
+      }
+
+      buildReport(d).then(function (t) { reportText = t; join(); },
+        function (e) { reportWhy = (e && e.message) || ''; join(); });
+
+      collectStructure(function (res) {
+        if (res && res.ok) structText = res.text;
+        else structWhy = (res && res.error) || '采集失败';
+        join();
+      });
+    });
   }
 
   function bindButtons() {
     var btnReport = $('dyb-debug-report');
     var btnClear = $('dyb-debug-clear');
     var btnClose = $('dyb-debug-close');
-    var btnProbe = $('dyb-debug-probe');
     var btnNetArm = $('dyb-debug-netarm');
 
     // 公共组件负责注入探针。脚本未完整加载时隐藏入口，以免按钮无法使用。
@@ -616,7 +640,7 @@
         say('正在准备接口取样…');
         try {
           if (await netProbe.arm(30000)) {
-            say('接口取样已开始，请在 30 秒内操作，再复制诊断报告。', 'ok');
+            say('接口取样已开始，请在 30 秒内操作，再复制诊断信息。', 'ok');
           } else {
             say('接口取样启动失败，请刷新页面后重试。', 'err');
           }
@@ -628,19 +652,13 @@
       });
     }
 
-    if (btnProbe) {
-      btnProbe.addEventListener('click', function () {
-        runProbe(this);
-      });
-    }
-
     if (btnReport) {
       btnReport.addEventListener('click', function () {
         var self = this;
-        var d = window.__dycDiag;
+        if (self.__busy) return;
 
-        // 内核不在场是**可能发生的**(扩展刚更新、本页还没刷新),
-        // 如实提示,不假装成功。
+        // 内核不在场是**可能发生的**(扩展刚更新、本页还没刷新),如实提示,不假装成功。
+        var d = window.__dycDiag;
         if (!d || typeof d.report !== 'function') {
           showFallback(
             '诊断内核未就绪。\n\n'
@@ -649,14 +667,18 @@
           return;
         }
 
+        self.__busy = true;
         self.disabled = true;
-        self.textContent = '生成中…';
+        self.textContent = '正在采集…';
+        say('');
 
-        buildReport(d).then(function (text) {
+        collectBundle().then(function (text) {
           copyText(text, function (ok) {
             self.disabled = false;
+            self.__busy = false;
             if (ok) {
               self.textContent = '已复制 ✓';
+              say('已复制到剪贴板，粘贴给助手即可', 'ok');
             } else {
               // 复制失败不算失败 —— 把报告展开,用户手选一样能带走
               self.textContent = '已展开 ↓';
@@ -664,10 +686,14 @@
             }
             setTimeout(function () { self.textContent = BTN_REPORT_TEXT; }, 2000);
           });
-        }, function () {
+          debugLog('一键诊断成功(' + (text || '').length + ' 字符，含页面结构)');
+        }, function (e) {
           self.disabled = false;
+          self.__busy = false;
           self.textContent = BTN_REPORT_TEXT;
-          showFallback('诊断报告生成失败。');
+          var why = (e && e.message) || '诊断内核未就绪';
+          say(why, 'err');
+          debugLog('一键诊断失败:' + why);
         });
       });
     }
@@ -1077,7 +1103,7 @@
 
     // 面板内点击不外溢(2026-10-18):dialog.js 在 document 上挂「点盒子外面
     // 就收起消息盒子」的监听,而面板本身就在盒子外面 —— 用户点面板的
-    // 「复制诊断报告」时消息盒子会顺手收掉,看着像误操作。
+    // 「复制诊断信息」时消息盒子会顺手收掉,看着像误操作。
     // 冒泡阶段在 host 处截住即可:document 的监听晚于 host 触发。
     hostEl.addEventListener('click', function (ev) { ev.stopPropagation(); });
 
@@ -1161,17 +1187,17 @@
   };
 
   /* ==========================================================
-   * 十、响应弹窗的「复制诊断报告」请求(2026-10-16)
+   * 十、响应弹窗的「复制诊断信息」请求(2026-10-16 新增;2026-11-30 改为合并包)
    *
-   * 弹窗里那枚「复制诊断报告」是**遥控入口** —— 它不自己采集:
+   * 弹窗里那枚按钮是**遥控入口** —— 它不自己采集:
    * 弹窗侧按需注入脚本采到的只是「此刻」的静态快照,拿不到页面里
-   * 累积的操作轨迹。这里收到请求后由**页面侧**跑一遍 report(),
-   * 轨迹一条不少 —— 等于页面左下角那枚按钮,只是多了个弹窗入口。
+   * 累积的操作轨迹。这里收到请求后由**页面侧**跑一遍 collectBundle(),
+   * 诊断报告 + 页面结构一次给全,轨迹一条不少。
    *
    * 监听**无条件注册**:本页没开调试态时也收得到,好回一句人话,
    * 而不是让弹窗收到「接收端不存在」的英文报错。
    *
-   * ⚠️ sendResponse 是异步的(要等 report() 读 storage),所以监听器
+   * ⚠️ sendResponse 是异步的(要读 storage + 等结构探针),所以监听器
    *    必须 return true 保持通道,否则消息端口会被提前关掉。
    * ========================================================== */
 
@@ -1193,18 +1219,18 @@
       }
 
       try {
-        buildReport(d).then(function (text) {
+        collectBundle().then(function (text) {
           sendResponse({ ok: true, text: text });
-        }, function () {
-          sendResponse({ ok: false, error: '诊断报告生成失败' });
+        }, function (e) {
+          sendResponse({ ok: false, error: (e && e.message) || '诊断信息生成失败' });
         });
       } catch (e) {
-        sendResponse({ ok: false, error: '诊断报告生成失败' });
+        sendResponse({ ok: false, error: '诊断信息生成失败' });
       }
 
       return true;   // 异步回话:保持消息通道打开
     });
   } catch (e) {
-    console.warn('[DYB] 注册诊断报告请求监听失败', e);
+    console.warn('[DYB] 注册诊断信息请求监听失败', e);
   }
 })();

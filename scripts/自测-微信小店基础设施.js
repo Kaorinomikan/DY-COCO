@@ -152,13 +152,68 @@ win.chrome = {
 win.eval(read('src/content/flags.js'));
 const P = win.DYC_PAGE_PATTERNS;
 
-check('三个键都在', () => {
+check('三个域级键都在', () => {
   for (const k of ['wxShop', 'wxChannels', 'wxAll']) assert.ok(P[k], '缺 ' + k);
+});
+check('两个具体页键都在（2026-11-30：视频号助手中控台 / 小店带货助手）', () => {
+  for (const k of ['wxChannelsPlatform', 'wxTalentWindow']) assert.ok(P[k], '缺 ' + k);
 });
 check('域级键 wxAll 排在两个具体键之后（diag 先匹配先返回）', () => {
   const keys = Object.keys(P);
   assert.ok(keys.indexOf('wxShop') < keys.indexOf('wxAll'), 'wxShop 应在 wxAll 前');
   assert.ok(keys.indexOf('wxChannels') < keys.indexOf('wxAll'), 'wxChannels 应在 wxAll 前');
+});
+check('具体页键排在自己的域级键之前', () => {
+  const keys = Object.keys(P);
+  assert.ok(keys.indexOf('wxChannelsPlatform') < keys.indexOf('wxChannels'),
+    'wxChannelsPlatform 应在 wxChannels 前，否则 /platform 永远报「视频号助手」');
+  assert.ok(keys.indexOf('wxTalentWindow') < keys.indexOf('wxShop'),
+    'wxTalentWindow 应在 wxShop 前，否则 /talent/channel/window 永远报「微信小店后台」');
+});
+/* 模拟 diag.js 的 pageKind()：按声明顺序先匹配先返回，跳过公共调试键。
+ * 只断言「正则存在」是不够的 —— 顺序错了正则全都对、报告仍然报错页面。 */
+function pageKindOf(url) {
+  for (const k of Object.keys(P)) {
+    if (k === 'debugTarget') continue;
+    if (P[k] && P[k].test && P[k].test(url)) return k;
+  }
+  return 'other';
+}
+check('视频号助手 /platform 归类为具体页（含子路由、查询串、hash）', () => {
+  assert.ok(P.wxChannelsPlatform.test(WXC + 'platform'), '缺 /platform');
+  assert.ok(P.wxChannelsPlatform.test(WXC + 'platform/'), '缺 /platform/');
+  assert.ok(P.wxChannelsPlatform.test(WXC + 'platform/live/manage?x=1'), '缺子路由与查询串');
+  assert.ok(P.wxChannelsPlatform.test(WXC + 'platform#/live'), '缺 hash 路由');
+  assert.equal(pageKindOf(WXC + 'platform'), 'wxChannelsPlatform');
+  assert.equal(pageKindOf(WXC + 'platform/live/manage'), 'wxChannelsPlatform');
+  assert.ok(!P.wxChannelsPlatform.test(WXC + 'platformx'), '路径段必须有边界');
+  assert.equal(pageKindOf(WXC + 'index'), 'wxChannels', '/index 仍归域级键');
+});
+check('微信小店带货助手 /talent/channel/window 归类为具体页', () => {
+  assert.ok(P.wxTalentWindow.test(WXS + 'talent/channel/window'), '缺主路径');
+  assert.ok(P.wxTalentWindow.test(WXS + 'talent/channel/window/'), '缺带斜杠');
+  assert.ok(P.wxTalentWindow.test(WXS + 'talent/channel/window/goods?tab=1'), '缺子路由与查询串');
+  assert.equal(pageKindOf(WXS + 'talent/channel/window'), 'wxTalentWindow');
+  assert.ok(!P.wxTalentWindow.test(WXS + 'talent/channel/windows'), '路径段必须有边界');
+  assert.equal(pageKindOf(WXS + 'talent/'), 'wxShop', '其它 /talent 路径仍归域级键');
+});
+/* 归属：两个新页**属于微信平台**，不新开平台（2026-11-30 用户口径：
+ * 「这两个页面都是微信类平台的功能，你把它放到微信平台里面」）。
+ * 这条钉住的是**平台表**，不是页面正则 —— 将来谁想给视频号助手单开一个平台条目，
+ * 弹窗顶部就会多出一个平台，与用户的口径相违，这里会先红。 */
+check('两页归微信平台（不新开平台）', () => {
+  const plat = win.DYC_PLATFORMS || [];
+  const wx = plat.filter((p) => p.id === 'wx');
+  assert.equal(wx.length, 1, '微信平台应恰有一条，实际 ' + wx.length);
+  assert.equal(wx[0].status, '已支持', '微信平台须为已支持');
+  assert.ok(wx[0].urlRe.test(WXC + 'platform'), '微信平台 urlRe 未覆盖视频号助手中控台');
+  assert.ok(wx[0].urlRe.test(WXS + 'talent/channel/window'), '微信平台 urlRe 未覆盖小店带货助手');
+  assert.ok(wx[0].groups.includes('wx'), '微信平台须收编 wx 分组，否则将来功能无处可挂');
+  assert.equal(win.dycDetectPlatform(WXC + 'platform'), 'wx');
+  assert.equal(win.dycDetectPlatform(WXS + 'talent/channel/window'), 'wx');
+  for (const p of plat) {
+    assert.ok(!/视频号|带货/.test(p.label || ''), '不许为这两页新开平台：' + p.label);
+  }
 });
 check('wxShop：微信小店后台（含登录页、商品列表、达人后台）', () => {
   assert.ok(P.wxShop.test(WXS), '后台登录页必须匹配');
@@ -203,14 +258,18 @@ check('微信页真实探针能创建左下角入口', () => {
   win.eval(read('src/content/anchor.js'));
   assert.ok(win.document.querySelector('#dyb-status-bar .dyb-badge'), '微信后台必须有入口');
 });
-check('diag.js 三个页面中文名齐备', () => {
+check('diag.js 五个页面中文名齐备', () => {
   const s = read('src/content/diag.js');
-  for (const [k, cn] of [['wxShop', '微信小店后台'], ['wxChannels', '视频号助手'], ['wxAll', '微信小店其他页']]) {
+  for (const [k, cn] of [
+    ['wxShop', '微信小店后台'], ['wxChannels', '视频号助手'], ['wxAll', '微信小店其他页'],
+    ['wxChannelsPlatform', '视频号助手中控台'], ['wxTalentWindow', '微信小店带货助手']
+  ]) {
     assert.ok(s.includes(k + ": '" + cn + "'"), '缺 ' + k + ' 的中文名');
   }
 });
-check('消息历史共享的支持判据覆盖微信两个域', () => {
-  for (const url of [WXS + 'shop', WXC + 'index']) assert.ok(win.dycIsSupportedPage(url), url);
+check('消息历史共享的支持判据覆盖微信两个域（含 2026-11-30 两页）', () => {
+  for (const url of [WXS + 'shop', WXC + 'index',
+    WXC + 'platform', WXS + 'talent/channel/window']) assert.ok(win.dycIsSupportedPage(url), url);
   assert.ok(!win.dycIsSupportedPage('https://store.weixin.qq.com.evil.test/shop'));
 });
 check('service-worker：host 权限判定含两个域', () => {
@@ -227,17 +286,21 @@ check('popup：本页支持范围含两个域（并能挡仿冒域）', () => {
   assert.equal(win.dycDetectPlatform(WXS + 'shop'), 'wx', '微信小店后台应被认作作用页');
   assert.equal(win.dycDetectPlatform(WXS), 'wx', '小店登录页也算');
   assert.equal(win.dycDetectPlatform(WXC + 'index'), 'wx', '视频号助手应被认作作用页');
+  assert.equal(win.dycDetectPlatform(WXC + 'platform'), 'wx', '视频号助手中控台应被认作作用页');
+  assert.equal(win.dycDetectPlatform(WXS + 'talent/channel/window'), 'wx', '小店带货助手应被认作作用页');
   assert.equal(win.dycDetectPlatform('https://fxg.jinritemai.com/ffa/g/list'), 'dy', '抖店不能因此失效');
   assert.equal(win.dycDetectPlatform('https://store.weixin.qq.com.evil.test/shop'), '', '仿冒域不该被认作作用页');
 });
-check('popup：两条「不在支持范围」提示是平台表驱动（自动含微信小店）', () => {
+check('popup：一条「不在支持范围」提示是平台表驱动（自动含微信小店）', () => {
   const src = read('src/popup/popup.js');
-  assert.equal(src.split('本页不在扩展支持范围').length - 1, 2, '预期两处提示');
+  // 2026-11-30：原「导出当前页结构」「复制诊断报告」两枚按钮合并为「复制诊断信息」，
+  // 提示语从两处收敛为一处 —— 这是**有意**变少，不是漏改（合并后只有一条采集链路）。
+  assert.equal(src.split('本页不在扩展支持范围').length - 1, 1, '预期一处提示（两按钮已合并）');
   // 2026-11-17：文案改为 supportedScopeText() 平台表驱动 —— 原断言绑死
   // 「直播回放页 / 微信小店」这句，接入小红书当天就红了（写死的文案必然漏新平台）。
-  // 现在盯推导关系：① 两处提示都走该函数；② 它只列 status=已支持 的平台名；
+  // 现在盯推导关系：① 提示走该函数；② 它只列 status=已支持 的平台名；
   //   ③ 微信域本身仍在已支持之列（行为断言，与文案措辞无关）。
-  assert.ok(src.split('supportedScopeText()').length - 1 >= 2, '两处提示都要走平台表');
+  assert.ok(src.split('supportedScopeText()').length - 1 >= 1, '提示要走平台表');
   assert.ok(/function supportedScopeText\(\)[\s\S]*?DYC_PLATFORMS[\s\S]*?status === '已支持'[\s\S]*?\.label/
     .test(src), 'supportedScopeText 必须从 DYC_PLATFORMS 的已支持平台取 label');
   assert.equal(win.DYC_PLATFORMS.find((p) => p.id === 'wx').status, '已支持', '微信域仍须在线');

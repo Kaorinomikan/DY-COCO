@@ -46,13 +46,33 @@ class SyntaxGateTests(unittest.TestCase):
         path.write_text(content, encoding='utf-8', newline='\n')
         return path
 
-    def run_gate(self):
+    def run_gate(self, *flags):
         env = dict(os.environ, DYC_SYNTAX_ROOT=self.repo.as_posix(), DYC_GIT=GIT)
-        return subprocess.run([sys.executable, str(SCRIPT), '--changed'], cwd=self.repo, env=env,
+        return subprocess.run([sys.executable, str(SCRIPT), *flags], cwd=self.repo, env=env,
                               capture_output=True, text=True, encoding='utf-8', errors='replace')
 
-    def test_clean_tree_is_fast_success(self):
+    def test_full_mode_counts_every_tracked_file_separately(self):
+        # 回归：-z 若落在 -- 之后会被 git 当成路径，输出变成换行分隔，
+        # 全部文件名粘成 1 条 → is_file() 为假 → 假报「没有 JavaScript 文件」并以 0 退出。
+        self.write('src/second.js', 'const second = 2;\n')
+        self.write('scripts/third.js', 'const third = 3;\n')
+        self.git('add', '.')
+        self.git('commit', '-m', 'more files')
         result = self.run_gate()
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn('3 个 JavaScript 文件全部通过', result.stdout)
+        self.assertNotIn('没有 JavaScript 文件', result.stdout)
+
+    def test_full_mode_syntax_error_is_nonzero(self):
+        self.write('src/broken.js', 'function broken( {\n')
+        self.git('add', '.')
+        self.git('commit', '-m', 'broken file')
+        result = self.run_gate()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn('src/broken.js', result.stdout)
+
+    def test_clean_tree_is_fast_success(self):
+        result = self.run_gate('--changed')
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertIn('没有需要检查', result.stdout)
 
@@ -61,25 +81,25 @@ class SyntaxGateTests(unittest.TestCase):
         self.git('add', '.')
         self.git('commit', '-m', 'committed change')
         self.write('src/new.js', 'function ok() { return true; }\n')
-        result = self.run_gate()
+        result = self.run_gate('--changed')
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertIn('2 个 JavaScript', result.stdout)
 
     def test_syntax_error_is_nonzero(self):
         self.write('src/broken.js', 'function broken( {\n')
-        result = self.run_gate()
+        result = self.run_gate('--changed')
         self.assertNotEqual(result.returncode, 0)
         self.assertIn('src/broken.js', result.stdout)
 
     def test_deleted_file_is_not_an_error(self):
         (self.repo / 'src/valid.js').unlink()
-        result = self.run_gate()
+        result = self.run_gate('--changed')
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertIn('没有需要检查', result.stdout)
 
     def test_renamed_valid_file_is_checked(self):
         self.git('mv', 'src/valid.js', 'src/renamed.js')
-        result = self.run_gate()
+        result = self.run_gate('--changed')
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertIn('1 个 JavaScript', result.stdout)
 

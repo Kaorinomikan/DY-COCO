@@ -31,7 +31,9 @@ GIT = find_git()
 
 
 def git_lines(*args):
-    result = subprocess.run([GIT, *args, '-z'], cwd=ROOT, capture_output=True)
+    # -z 必须紧跟子命令：放到 '--' 之后会被 git 当成路径而非选项，
+    # 输出退化为换行分隔，全部文件名粘成一条（全量语法闸门曾因此假绿）。
+    result = subprocess.run([GIT, args[0], '-z', *args[1:]], cwd=ROOT, capture_output=True)
     if result.returncode != 0:
         raise RuntimeError(result.stderr.decode('utf-8', 'replace').strip() or 'git 执行失败')
     return [p for p in result.stdout.decode('utf-8', 'replace').split('\0') if p]

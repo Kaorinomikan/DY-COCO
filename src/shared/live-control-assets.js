@@ -196,6 +196,7 @@ var DYC_INJECT_GROUPS = {
       'src/content/compass-screen-flag.js',
       'src/content/diag.js',
       'src/content/dialog.js',
+      'src/content/overlay-guard.js',
       'src/content/stock-net-probe.js',
       'src/content/debug-panel.js',
       'src/live/hide-elements.js',

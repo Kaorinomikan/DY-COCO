@@ -1028,7 +1028,8 @@
     btn.className = BTN_CLASS + (pageKey() === 'material' ? ' ' + BTN_CLASS + '--corner' : '');
     btn.textContent = '货号';
     btn.setAttribute(BTN_ATTR, '1');
-    btn.title = '点击复制货号 · 优先用平台货号；平台没显示时取商品名末尾的款号';
+    /* 说明口径同 copy-code.js:平台这几页不展示货号,不写「优先平台货号」。 */
+    btn.title = '点击复制货号 · 取商品名末尾的款号';
     btn.addEventListener('click', function (e) {
       /* 只停自己这枚按钮的冒泡：卡片外层可能有「点开商品」的链路 */
       e.preventDefault();

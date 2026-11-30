@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "可可助手",
-  "version": "26.11.26.2",
+  "version": "26.12.01.1",
   "description": "抖音抖店、微信小店、中控台小助手",
   "permissions": [
     "storage",
@@ -252,6 +252,7 @@
         "src/content/flags.js",
         "src/content/diag.js",
         "src/content/dialog.js",
+        "src/content/overlay-guard.js",
         "src/content/stock-net-probe.js",
         "src/content/debug-panel.js",
         "src/replay/replay-net.js",
@@ -277,6 +278,7 @@
         "src/content/compass-screen-flag.js",
         "src/content/diag.js",
         "src/content/dialog.js",
+        "src/content/overlay-guard.js",
         "src/content/stock-net-probe.js",
         "src/content/debug-panel.js",
         "src/live/hide-elements.js",
@@ -349,7 +351,9 @@
         "src/content/wx-goods-tools.js",
         "src/content/stock-net-probe.js",
         "src/content/goods-image-paste.js",
+        "src/content/wx-pool-add-all.js",
         "src/content/debug-panel.js",
+        "src/content/wx-window.js",
         "src/content/wx-stock.js"
       ],
       "css": [
@@ -405,6 +409,7 @@
       ],
       "js": [
         "src/content/flags.js",
+        "src/content/overlay-guard.js",
         "src/replay/replay-net.js",
         "src/replay/m3u8.js",
         "src/replay/replay-meta.js",

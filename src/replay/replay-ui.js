@@ -292,6 +292,11 @@
   function build() {
     var old = document.getElementById(HOST_ID);
     if (old) old.remove();
+    /* 旧按钮跟着旧 host 一起没了，得先把它从让位名单里摘掉 ——
+     * 留着的话 overlay-guard 每 250ms 还会量一个已经脱离文档的元素。 */
+    if (ui.btn && window.dycOverlayGuard) {
+      try { window.dycOverlayGuard.unbind(ui.btn); } catch (e) { /* 尽力而为 */ }
+    }
 
     // ⚠️ 按钮态的幂等缓存必须随重建一起失效 —— 这是「幂等早退第三种失效形态」：
     // 判据本身没变，但它描述的 DOM 已经不是眼前这份了。切页 / 换场次时平台会
@@ -340,6 +345,14 @@
     ui.btn = btn;
     ui.card = card;
     ui.toast = toast;
+    /* 平台弹窗压到按钮上时整枚让位（2026-11-30 用户反馈：「不要浮在其他窗口的
+     * 上面，影响我看到东西」）。判据用共享的 overlay-guard —— 与中控台各浮动
+     * 控件同一套口径（重叠 ≥ 控件面积 35% 才让位），这里不另写一份。
+     * 只绑按钮、不绑 host：host 里还装着进度卡与提示条，一起藏了用户就看不见
+     * 下载进度了；按钮让位期间进度卡照旧能看。 */
+    if (window.dycOverlayGuard && typeof window.dycOverlayGuard.bind === 'function') {
+      window.dycOverlayGuard.bind(btn);
+    }
     return host;
   }
 
@@ -366,6 +379,9 @@
 
   function unmount() {
     if (ui.host && ui.host.parentNode) ui.host.parentNode.removeChild(ui.host);
+    if (ui.btn && window.dycOverlayGuard) {
+      try { window.dycOverlayGuard.unbind(ui.btn); } catch (e) { /* 尽力而为 */ }
+    }
     ui.host = ui.root = ui.btn = ui.card = null;
     // 详情卡跟着按钮一起走（同一个 shadow），这里只清引用与定时器
     clearProgTimers();
@@ -451,6 +467,9 @@
   var LINK_PAD = 10;      // 距画面右上角的内缩（px，固定值，不随页面缩放）
 
   function buildLinkHost(opts) {
+    if (ui.link && window.dycOverlayGuard) {
+      try { window.dycOverlayGuard.unbind(ui.link); } catch (e) { /* 尽力而为 */ }
+    }
     var host = document.createElement('div');
     host.id = LINK_HOST_ID;
     host.style.cssText = 'all:initial;position:fixed;z-index:2147482999;'
@@ -482,6 +501,10 @@
     root.appendChild(a);
     ui.linkHost = host;
     ui.link = a;
+    /* 与下载按钮同一条口径：平台弹窗压过来就让位（这枚同样浮在画面上）。 */
+    if (window.dycOverlayGuard && typeof window.dycOverlayGuard.bind === 'function') {
+      window.dycOverlayGuard.bind(a);
+    }
     return host;
   }
 

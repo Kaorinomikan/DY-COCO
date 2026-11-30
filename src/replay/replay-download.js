@@ -68,6 +68,10 @@
   var PREP_MS = 6000;           // 所有候选共享的准备时限
   var RETRY_BASE_MS = 60000;    // 自动重试的首次等待（用户 2026-11-21 反馈 30 秒太密）
   var RETRY_MAX_MS = 300000;    // 连续失败的等待上限，避免无限翻倍
+  /* 自动重试默认开（用户 2026-11-30 定）：下载一开始就勾上，断连或限速后自己从断点续。
+   * 这个开关只活在「本页 · 本次下载」：不写 chrome.storage、不发消息广播，
+   * 所以同时开着几个下载页，各勾各的互不牵连；刷新或重开页面一律回到默认开启。 */
+  var AUTO_RETRY_DEFAULT = true;
   var CONC_PROBE_MS = 20000;    // 小红书重试恢复后的单路探活时长，期内不升档
   var SEG_RETRY = 3;            // 单片最多重试次数
   var SEG_IDLE_MS = 12000;      // 单片连续无数据才超时，持续收包的大分片不会被打断
@@ -815,7 +819,7 @@
     }
 
     var recovery = {
-      mode: '', reason: '', retryAt: 0, autoRetry: false, xhs: ctl.xhs,
+      mode: '', reason: '', retryAt: 0, autoRetry: AUTO_RETRY_DEFAULT, xhs: ctl.xhs,
       attempts: 0,               // 第几次自动重试（只用于卡片显示，不设上限）
       refresh: changed,
       enabled: function () { return flags.replayResume !== false; },
@@ -969,7 +973,7 @@
       if (ctl.abortCtl) { try { ctl.abortCtl.abort(); } catch (e) {} }
     });
     UI.setBtn('busy', '下载中');
-    UI.showProgress(fileName + ext, { xhs: ctl.xhs });
+    UI.showProgress(fileName + ext, { xhs: ctl.xhs, autoRetry: AUTO_RETRY_DEFAULT });
 
     // ---- 防误点守护 + 「正在下载」标记 ----
     // dlName 在按钮壳被平台拆掉重建时（attach）用来静默恢复进度卡；

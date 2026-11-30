@@ -1198,7 +1198,8 @@
     btn.className = BTN_CLASS;
     btn.textContent = '货号';
     // 悬停提示 = 这枚按钮的「说明书」：三态文案在点击里改写。
-    btn.title = '点击复制货号 · 优先用平台货号；平台没展示时，取商品名末尾的款号';
+    /* 说明口径同 copy-code.js:平台这几页不展示货号,不写「优先平台货号」。 */
+    btn.title = '点击复制货号 · 取商品名末尾的款号';
     btn.setAttribute('data-dyc-ls-btn', '1');
 
     /**

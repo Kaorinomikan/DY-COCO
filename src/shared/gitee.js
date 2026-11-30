@@ -1325,6 +1325,25 @@
     return btoa(s);
   }
 
+  /* ★ 2026-11-30：一条要点封顶 48 字（用户反馈「更新日志又写满废话」）。
+   *
+   * 阈值与 scripts/check-product-copy.js 的 limits.news 同数，改一处必须同步另一处。
+   * 为什么剪在解析处：日志面板与更新窗口共用这一个函数，剪一次两处都短；
+   * 已发布标签里的 RELEASE_NOTES 原文一个字都不动（历史标签不篡改）。
+   * 剪法优先落在句号上 —— 读起来仍是完整一句；48 字内没有句号才硬切加省略号。
+   */
+  var NEWS_ITEM_MAX = 48;
+
+  function clipNewsItem(text) {
+    var t = String(text == null ? '' : text).replace(/\s+/g, ' ').trim();
+    var chars = Array.from(t);
+    if (chars.length <= NEWS_ITEM_MAX) return t;
+    var head = chars.slice(0, NEWS_ITEM_MAX).join('');
+    var stop = Math.max(head.lastIndexOf('。'), head.lastIndexOf('！'), head.lastIndexOf('？'));
+    if (stop > 0) return head.slice(0, stop + 1);
+    return chars.slice(0, NEWS_ITEM_MAX - 1).join('').replace(/[，、；：,;:]+$/, '') + '…';
+  }
+
   /** 日志与更新亮点共用；只取第一个版本，旧版多行要点合成一条。 */
   function parseReleaseNotes(text) {
     if (!text) return null;
@@ -1352,7 +1371,9 @@
         items[items.length - 1] += line.replace(/\*\*|`/g, '');
       }
     }
-    return summary || items.length ? { summary: summary, items: items.slice(0, 5) } : null;
+    return summary || items.length
+      ? { summary: summary, items: items.slice(0, 5).map(clipNewsItem) }
+      : null;
   }
 
   root.DYC_GITEE = {

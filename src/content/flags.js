@@ -45,7 +45,7 @@
  *   （格式：版本+r序号，序号 = 本版本的第几轮内容脚本改动）。
  *   自测 scripts/自测-素材页商品名与货号.js 会断言它存在且格式正确。
  * ========================================================== */
-var DYC_BUILD_TAG = '26.11.21.1+r1';
+var DYC_BUILD_TAG = '26.11.26.2+r2';
 try { window.__DYC_BUILD__ = DYC_BUILD_TAG; } catch (e) { /* 非 window 环境忽略 */ }
 
 /* ==========================================================
@@ -219,9 +219,17 @@ var DYC_PAGE_PATTERNS = {
    *   wxChannels ↔ liveCtrl  视频号助手(channels.weixin.qq.com 整域,含 /index、/platform)
    *   wxAll      ↔ shopAll   整域兜底(域级开关、隐藏元素、助手面板将来挂这里)
    *
-   * ⚠️ wxGoodsList 必须排在 wxShop **之前**:pageKind() 按声明顺序「先匹配先返回」,
-   *    wxShop 是整域前缀,排在前面就把商品列表吃成「微信小店后台」,诊断报告
-   *    再也分不出具体页面。
+   * 2026-11-30 补两个**具体页面键**(用户给的地址，将来挂中控台类 / 达人后台类功能)：
+   *   wxChannelsPlatform: channels /platform —— 视频号助手（用户称「视频号助手中控台」：
+   *     直播管理、直播商品管理等带货入口都在这一前缀下，性质等同抖店中控台）
+   *   wxTalentWindow: store /talent/channel/window —— 微信小店带货助手（用户称
+   *     「中控台的后台」：橱窗、数据、资金，性质等同巨量百应达人页）
+   *   两页**同属微信域**，公共组件（标记 / 诊断 / 消息盒子）由域级条目照旧覆盖，
+   *   这里只负责「诊断报告认得具体页」与「将来功能有作用页可挂」。
+   *
+   * ⚠️ wxGoodsList / wxChannelsPlatform / wxTalentWindow 必须排在对应**域级键之前**:
+   *    pageKind() 按声明顺序「先匹配先返回」,域级前缀排在前面就把这些页吃成
+   *    「微信小店后台 / 视频号助手」,诊断报告再也分不出具体页面。
    *
    * ⚠️ wxAll 必须排在两个具体键**之后** —— diag.js 的 pageKind() 按对象
    *    声明顺序「先匹配先返回」,反过来会让所有微信页都报成「其他页」。
@@ -236,6 +244,21 @@ var DYC_PAGE_PATTERNS = {
     /^https:\/\/store\.weixin\.qq\.com\/shop\/goods\/list/,
   wxGoodsEdit:
     /^https:\/\/store\.weixin\.qq\.com\/shop\/goods\/entry(?:[/?#]|$)/,
+  // 视频号助手 · /platform（2026-11-30）。路径段有边界：/platform 之下的子路由
+  // （直播管理、直播商品管理等）都算同一页；/index 等其它助手页仍归 wxChannels。
+  wxChannelsPlatform:
+    /^https:\/\/channels\.weixin\.qq\.com\/platform(?:\/|[?#]|$)/,
+  // 微信小店 · 带货助手（2026-11-30）。达人侧后台，与商家 /shop 分开归类。
+  wxTalentWindow:
+    /^https:\/\/store\.weixin\.qq\.com\/talent\/channel\/window(?:\/|[?#]|$)/,
+  // 带货助手 · 合作选品（2026-12-01）。「全场商品一键加橱窗」的唯一作用页。
+  // ⚠️ 2026-12-01 用户明确收窄：「/talent/pool/home 不要用，只能对
+  //    /talent/pool/cooperation 这个页面使用」。所以**不取 /talent/pool 前缀** ——
+  //    选品池首页（home）与其它子路由都不算作用页。
+  // ⚠️ 必须排在 wxShop 之前：pageKind() 按声明顺序先匹配先返回，排在域级
+  //    前缀后面这一页永远只报「微信小店后台」。
+  wxTalentPool:
+    /^https:\/\/store\.weixin\.qq\.com\/talent\/pool\/cooperation(?:\/|[?#]|$)/,
   wxShop:
     /^https:\/\/store\.weixin\.qq\.com\//,
   wxChannels:
@@ -309,6 +332,14 @@ var DYC_FLAG_GROUPS = [
   { id: 'live', title: '中控台', theme: 'blue' },
   { id: 'shop', title: '抖店', theme: 'amber' },
   { id: 'wx', title: '微信小店', theme: 'green' },
+  // 带货助手（2026-12-01 用户令）：`store.weixin.qq.com/talent/*` 与
+  // `channels.weixin.qq.com/platform` 是**达人侧**另一套后台，
+  // 「跟微信小店不是一个概念」，不能混在同一张卡里（用户原话）。
+  // 配色踩过两次：首版 teal 与「微信小店」的 green 几乎同色（#146b61 vs #146c43）；
+  // 改用 violet 后又与抖音侧「其他」撞身份色。⇒ 新增 magenta（品红 #9d1c6e），
+  // 现有 7 个主题都没用过，色相离紫色 262° 有 40° 以上，离玫瑰更远。
+  // 判据已机械化：自测守「同平台内 theme 不重复」+「theme 必须在 popup.html 里有定义」。
+  { id: 'wxTalent', title: '带货助手', theme: 'magenta' },
   // 小红书直播中控台（2026-11-17 第一批功能落地）。排在千帆之前：
   // 用户的中控台是当前主战场，展开小红书平台时它排第一。
   { id: 'xhsLive', title: '小红书中控台', theme: 'rose' },
@@ -318,6 +349,51 @@ var DYC_FLAG_GROUPS = [
   { id: 'xhsShop', title: '小红书千帆', theme: 'teal' },
   { id: 'other', title: '其他', theme: 'violet' },
   { id: 'shared', title: '通用', theme: 'slate' }
+];
+
+/* ==========================================================
+ * 二·二、分组直达链接（2026-12-01 用户令）
+ *
+ * 用户原话：「操作页面在百度找不到，我担心平时用的时候找不到页面」。
+ * 落点不是另开一张卡，而是**每个分组标题行最右边一枚小按钮**，
+ * 点一下跳到该分组对应的后台 —— 与「直播回放」那一枚同一形态（18px 图标钮）。
+ *
+ * 字段：
+ *   group  挂在哪张卡上（取值见 DYC_FLAG_GROUPS）。卡片本身已按平台显隐，
+ *          所以这里**不再写 platforms** —— 一张卡只属于一个平台，写两套必然漂移。
+ *   label  按钮的提示语（title / aria-label），要说清「打开哪个后台」；
+ *          按钮本身只画一枚外链图标，字长不受行宽限制。
+ *   url    官方后台地址，写死在这里，不从当前页推。
+ *
+ * ★ 一张卡可以有多条（「带货助手」同时有主页与视频号中控台，两枚图标并排）。
+ * ★ 新增链接 = 本表加一行，**不动 popup.js / popup.html**。
+ * ========================================================== */
+
+var DYC_PLATFORM_ENTRIES = [
+  {
+    group: 'live', label: '打开巨量百应中控台',
+    url: 'https://buyin.jinritemai.com/dashboard/live/control'
+  },
+  {
+    group: 'shop', label: '打开抖店商品列表',
+    url: 'https://fxg.jinritemai.com/ffa/g/list'
+  },
+  {
+    group: 'wxTalent', label: '打开带货助手主页',
+    url: 'https://store.weixin.qq.com/talent/home?from=platform'
+  },
+  {
+    group: 'wxTalent', label: '打开视频号中控台',
+    url: 'https://channels.weixin.qq.com/platform'
+  },
+  {
+    group: 'xhsLive', label: '打开蒲公英中控台',
+    url: 'https://pgy.xiaohongshu.com/commerce/redlive/live_center_control'
+  },
+  {
+    group: 'xhsShop', label: '打开千帆后台',
+    url: 'https://ark.xiaohongshu.com/app-system/home'
+  }
 ];
 
 /* ==========================================================
@@ -362,7 +438,8 @@ var DYC_PLATFORMS = [
     id: 'wx',
     label: '微信',
     mark: '微', color: '#18a967', status: '已支持',
-    groups: ['wx', 'shared'],
+    // 顺序 = 弹窗里卡片的上下顺序：商家后台在前，达人侧带货助手在后。
+    groups: ['wx', 'wxTalent', 'shared'],
     urlRe: DYC_PAGE_PATTERNS.wxAll
   },
   {
@@ -526,13 +603,14 @@ var DYC_FLAGS_META = [
     // 小黄车复制款号按钮(2026-10-15 用户定稿,反馈 #74 · 方案 ⑤)。
     // 2026-10-16 弹窗减噪改名:原「小黄车货号按钮」→「复制款号按钮」。
     // 平台自带「复制 ID」按钮**右侧并排**一枚小按钮,位置跟着平台那枚走,
-    // **不覆盖平台原有的「点名称看详情」**;取号优先官方「货号」字段,
-    // 取不到才按名称尾部推算(见 copy-code.js)。
+    // **不覆盖平台原有的「点名称看详情」**。
+    // 取号仍保留官方「货号」档,但抖店这几页平台不展示货号,真机上从未取到过
+    // (2026-11-12 #137) —— 所以文案只写「商品名末尾的款号」,不许写「优先平台货号」。
     key: 'liveCopyCode',
     group: 'live',
     label: '复制货号按钮',
     desc: '点击商品旁的「货号」按钮，复制货号。',
-    note: '未显示平台货号时，按名称末尾识别。',
+    note: '货号按商品名末尾的款号取。',
     default: true,
     pages: ['liveCtrl']
   },
@@ -694,6 +772,35 @@ var DYC_FLAGS_META = [
     pages: ['wxGoodsList']
   },
   {
+    /* 带货助手「橱窗」两个功能（2026-11-30 用户给地址 + 结构报告后落地）。
+     * 地址：store.weixin.qq.com/talent/channel/window（达人侧，标题「微信小店带货助手 橱窗」）。
+     * 与上面两条商品列表的开关**分开**：开关文案各说各的页，用户在弹窗里
+     * 一眼知道哪个管哪儿（liveNameWrap / shopListNameWrap / xhsNameWrap 同一做法）。
+     * 名称那页是 line-clamp:2 纵向钳制（不是商品列表的单行省略号），故独立脚本
+     * src/content/wx-window.js 承载，不复用 wx-goods-title.js 的选择器。 */
+    key: 'wxWindowNameWrap',
+    group: 'wxTalent',
+    label: '橱窗商品名完整显示',
+    desc: '带货助手橱窗中的商品名不再截成两行。',
+    note: '名称较长时，商品行会增高。',
+    default: true,
+    pages: ['wxTalentWindow']
+  },
+  {
+    /* 橱窗行内复制（2026-11-30 货号 / 2026-12-01 加商品 ID）：
+     * 达人侧没有商家 SKU 字段，货号只有「行内编码」与「商品名末尾」两档；
+     * 商品 ID 直接读页面已经渲染的「ID：…」，三档（明文 / 属性 / 链接），
+     * 都取不到就显示「无货号」「无ID」，绝不复制半截或用别的数字顶替。
+     * 两枚按钮同属「这一行的快捷复制」，合成一个开关（同 wxRowCopy 的做法）。 */
+    key: 'wxWindowCopyCode',
+    group: 'wxTalent',
+    label: '橱窗复制货号与商品ID',
+    desc: '在店铺名右侧添加「货号」「商品ID」按钮。',
+    note: '按名称末尾取号；取不到显示「无货号」。',
+    default: true,
+    pages: ['wxTalentWindow']
+  },
+  {
     /* 猫爪光标 · 微信小店（2026-11-21 用户要求「其他平台也要兼容」）。
      * 微信侧此前没有猫爪；cursor-fix.js 一份脚本三平台复用，本域读本键。
      * 整域生效（store / channels）：微信后台的拖拽主要是商品排序与素材排序。 */
@@ -704,6 +811,19 @@ var DYC_FLAGS_META = [
     note: '微信小店全站生效。',
     default: true,
     pages: ['wxAll']
+  },
+  {
+    /* 带货助手 · 合作选品「全场商品一键加橱窗」（2026-12-01 用户新增需求）。
+     * 用户原话：「做一个一键全场加橱窗的功能……把每一个能点击的加橱窗的
+     * 按钮都点一遍」；按钮名与「先弹确认」为定稿口径。
+     * 作用页只有 /talent/pool/cooperation（用户定：选品池首页 home 不挂）。 */
+    key: 'wxPoolAddAll',
+    group: 'wxTalent',
+    label: '全场商品一键加橱窗',
+    desc: '合作选品页自动展开全部商品，逐个加入橱窗。',
+    note: '已加过的跳过，遇弹窗即停。',
+    default: true,
+    pages: ['wxTalentPool']
   },
 
   /* ── 其他 ──────────────────────────────────────────── */
@@ -739,7 +859,7 @@ var DYC_FLAGS_META = [
     // 面板出现后独立常驻(不随消息盒子收起),收起只认面板自带的按钮。
     desc: '显示扩展调试信息，用于排查问题。',
     // 2026-10-18:原来面板顶部那段灰字提示已搬进这里（用户定「备注放进问号里」）。
-    note: '开启后点击名称展开功能清单。',
+    note: '开启后点击名称展开功能面板，一键复制诊断信息。',
     default: false,
     // 2026-10-30:作用页追加 wxAll —— 微信小店整域也能用调试模式。
     // 本期微信侧**只**铺了基础设施(标记/调试/诊断/消息盒子),没有业务开关,
@@ -751,9 +871,9 @@ var DYC_FLAGS_META = [
     // ★ 它仍然在 DYC_FLAGS_META 里 —— 只是"换个位置落地"，
     //   所以存值、默认值、事件绑定、问号气泡全部照旧，一处没少。
     inFooter: true,
-    // panel(2026-10-16):这个子菜单是一张**调试功能清单** ——
-    //   ① 导出当前页结构(读「页面」的结构,写适配代码用)
-    //   ② 复制诊断报告(读「扩展」的健康档案,纠错用;由页面侧实例跑,轨迹不丢)
+    // panel(2026-10-16):这个子菜单原本是**调试功能清单**（导出页面结构 / 复制诊断报告）。
+    // 2026-11-30 用户定合并成一键：诊断报告 + 页面结构一次采集、一次复制，
+    // 面板里只剩一枚「复制诊断信息」。理由见 popup.js buildDiagBox 注释。
     // 面板随总开关**开门**、随点名字**展开/收起**(2026-10-18 门控规则)。
     // hideElements / omniSearch / scanShade 与两个一级行 liveSearch / scrollBtns
     // 全部同一套规则(2026-10-18 起取代 10-16 的「开关是唯一入口」)。
@@ -813,7 +933,7 @@ var DYC_FLAGS_META = [
     group: 'shop',
     label: '罗盘商品表复制货号',
     desc: '商品列表和商品卡列表中添加货号复制按钮。',
-    note: '优先平台货号，否则取名称末尾款号。',
+    note: '货号按商品名末尾的款号取。',
     default: true,
     pages: ['compassTable']
   },
@@ -945,7 +1065,7 @@ var DYC_FLAGS_META = [
     group: 'shop',
     label: '大屏商品名与货号',
     desc: '完整显示商品名、支持复制货号，并隐藏悬浮黑幕。',
-    note: '货号优先平台值，否则取名称末尾款号。',
+    note: '货号按商品名末尾的款号取。',
     default: true,
     pages: ['liveScreenPage']
   },
@@ -1146,7 +1266,7 @@ var DYC_FLAGS_META = [
     group: 'shop',
     label: '退货地址商品名',
     desc: '多地址退货页商品名完整显示，并加货号复制。',
-    note: '货号按名称末尾取。',
+    note: '货号按商品名末尾的款号取。',
     default: true,
     pages: ['returnPolicy']
   },
@@ -1160,7 +1280,7 @@ var DYC_FLAGS_META = [
     group: 'shop',
     label: '素材页商品名与货号',
     desc: '素材管理页商品卡名称完整显示，并加货号复制。',
-    note: '货号按名称末尾取。',
+    note: '货号按商品名末尾的款号取。',
     default: true,
     pages: ['material']
   },
