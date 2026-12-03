@@ -233,41 +233,70 @@
     return null;
   }
 
-  /* ---- 直提参数照抄（2026-11-18）----
-   * 商品池接口必须带 source / scene_id / plan_id，其中 plan_id 随直播场次变化，
-   * 写死会加错场次。这里把**平台自己**发过的同类请求的公共参数记下来，
-   * 直提时原样照抄：平台改参数我们自动跟随，也不需要在扩展里存业务 ID。
-   * 只在内存里留最近一次，不进 storage、不进诊断报告以外的任何地方。 */
+  /* ---- 直提参数照抄（2026-11-18，2026-12-03 补 room_id）----
+   * 平台自己的商品池请求带 source / scene_id / plan_id / room_id，其中 plan_id 与
+   * room_id 随直播场次变化，写死会加错场次。这里把**平台自己**发过的同类请求的
+   * 公共参数记下来，直提时原样照抄：平台改参数我们自动跟随，扩展不存业务 ID。
+   *
+   * room_id 必须单独采：开播后加车（live/center/goods/add）的请求体里要带它，
+   * 缺了服务端就当成「在改备播内容」直接拒（code 4020，真机 2026-12-03）。
+   * 它不只出现在商品池接口 —— 小黄车列表（live_center/goods/list）与实时数据
+   * （control/metric）每轮都带，所以从**任意本站请求**里抓，开播瞬间就能拿到。
+   * source / scene_id / plan_id 仍严格只认商品池接口：goods/list 的 source=3 是
+   * 「列表来源」，语义不同，混用会把请求带到别的池子。 */
   var apiParams = null;
   var PARAMS_KEY = 'dycXhsApiParams';
-  // 刷新页面后内存会丢，但同一场直播的 plan_id 不变 —— 存会话级（关标签即失），
-  // 两小时后作废，避免跨场次把商品加到上一场。
+  var ROOM_RE = /^[1-9][0-9]{0,19}$/;   // '0' 与空串都算「没有场次」，不能当 room_id 发
+  var selfSending = 0;                  // >0 表示当前是扩展自己在发请求（doSend 内）
+  // 刷新页面后内存会丢，但同一场直播的 plan_id / room_id 不变 —— 存会话级
+  // （关标签即失），两小时后作废，避免跨场次把商品加到上一场。
   try {
     var savedParams = JSON.parse(sessionStorage.getItem(PARAMS_KEY) || 'null');
-    if (savedParams && savedParams.plan_id && Date.now() - (savedParams.t || 0) < 7200000) {
+    if (savedParams && Date.now() - (savedParams.t || 0) < 7200000 &&
+        (savedParams.plan_id || savedParams.room_id)) {
       apiParams = {
         source: savedParams.source || '',
         scene_id: savedParams.scene_id || '',
-        plan_id: savedParams.plan_id || ''
+        plan_id: savedParams.plan_id || '',
+        room_id: savedParams.room_id || ''
       };
     }
   } catch (e) { /* 读不到就走默认参数，直提侧自己兜底 */ }
 
-  function rememberParams(url) {
+  function pickRoom(u, body) {
+    var v = u.searchParams.get('room_id') || u.searchParams.get('roomId') || '';
+    if (ROOM_RE.test(v)) return v;
+    if (!body) return '';
+    try {
+      var d = typeof body === 'string' ? JSON.parse(body) : body;
+      var w = d && (d.room_id != null ? d.room_id : d.roomId);
+      if (w == null) return '';
+      return ROOM_RE.test(String(w)) ? String(w) : '';
+    } catch (e) { return ''; }
+  }
+
+  function rememberParams(url, body) {
     if (!xhs || !xhsCtrl.test(location.href)) return;
+    if (selfSending) return;   // 扩展自己发的请求：不采，否则会用默认值把真实场次写花
     try {
       var u = new URL(url, location.href);
-      if (u.pathname !== XHS_SEARCH && u.pathname !== XHS_POOL) return;
+      if (u.protocol !== 'https:') return;
+      var isPool = u.pathname === XHS_SEARCH || u.pathname === XHS_POOL;
+      var room = pickRoom(u, body);
+      if (!isPool && !room) return;
+      var old = apiParams || {};
       var p = {
-        source: u.searchParams.get('source') || '',
-        scene_id: u.searchParams.get('scene_id') || '',
-        plan_id: u.searchParams.get('plan_id') || ''
+        source: isPool ? (u.searchParams.get('source') || '') : (old.source || ''),
+        scene_id: isPool ? (u.searchParams.get('scene_id') || '') : (old.scene_id || ''),
+        plan_id: isPool ? (u.searchParams.get('plan_id') || '') : (old.plan_id || ''),
+        room_id: room || old.room_id || ''
       };
-      if (!p.source && !p.scene_id && !p.plan_id) return;
+      if (!p.source && !p.scene_id && !p.plan_id && !p.room_id) return;
       apiParams = p;
       try {
         sessionStorage.setItem(PARAMS_KEY, JSON.stringify({
-          source: p.source, scene_id: p.scene_id, plan_id: p.plan_id, t: Date.now()
+          source: p.source, scene_id: p.scene_id, plan_id: p.plan_id,
+          room_id: p.room_id, t: Date.now()
         }));
       } catch (e2) { /* 存不下就只留内存 */ }
     } catch (e) { /* 参数读不出来就不记，直提侧会退到默认值 */ }
@@ -331,24 +360,31 @@
   function doSend(id, url, method, body, credentials) {
     try {
       var xhr = new XMLHttpRequest();
-      xhr.open(method || 'GET', url, true);
-      // pgy 页面请求 ark 接口属跨子域：XHR 默认不带 cookie，服务端会判
-      // 「缺失登录凭证」(-13000)。平台自己的请求是带凭证发的，这里必须跟齐。
-      if (credentials) {
-        try { xhr.withCredentials = true; } catch (e) { /* 老内核忽略 */ }
+      // 扩展自己发的请求不能进参数采集：它是照抄来的参数，一旦回写就会把
+      // 默认值（source=4 / scene_id=6）当成「平台真值」钉在缓存里两小时。
+      selfSending++;
+      try {
+        xhr.open(method || 'GET', url, true);
+        // pgy 页面请求 ark 接口属跨子域：XHR 默认不带 cookie，服务端会判
+        // 「缺失登录凭证」(-13000)。平台自己的请求是带凭证发的，这里必须跟齐。
+        if (credentials) {
+          try { xhr.withCredentials = true; } catch (e) { /* 老内核忽略 */ }
+        }
+        if (body != null && method !== 'GET') {
+          try { xhr.setRequestHeader('Content-Type', 'application/json;charset=UTF-8'); } catch (e) {}
+        }
+        xhr.onreadystatechange = function () {
+          if (xhr.readyState !== 4) return;
+          var text = '';
+          try { text = xhr.responseText; } catch (e) { text = '[读响应失败]'; }
+          reply(id, xhr.status, text);
+        };
+        xhr.onerror = function () { reply(id, 0, '[网络失败]'); };
+        if (method === 'GET' || body == null) xhr.send(null);
+        else xhr.send(body);
+      } finally {
+        selfSending--;
       }
-      if (body != null && method !== 'GET') {
-        try { xhr.setRequestHeader('Content-Type', 'application/json;charset=UTF-8'); } catch (e) {}
-      }
-      xhr.onreadystatechange = function () {
-        if (xhr.readyState !== 4) return;
-        var text = '';
-        try { text = xhr.responseText; } catch (e) { text = '[读响应失败]'; }
-        reply(id, xhr.status, text);
-      };
-      xhr.onerror = function () { reply(id, 0, '[网络失败]'); };
-      if (method === 'GET' || body == null) xhr.send(null);
-      else xhr.send(body);
     } catch (e) {
       reply(id, 0, '[转发异常:' + (e && e.message) + ']');
     }
@@ -358,7 +394,7 @@
     try {
       window.postMessage({
         source: 'DYC_STOCK_PROBE', type: 'sendResult', id: id,
-        status: status, text: String(text == null ? '' : text).slice(0, 60000)
+        status: status, text: String(text == null ? '' : text).slice(0, 300000)
       }, '*');
     } catch (e) { /* 结构化克隆失败就丢 */ }
   }
@@ -397,8 +433,12 @@
       } catch (e) { /* 读参失败不影响原请求 */ }
 
       var p = _fetch.apply(this, arguments);
-      // 不论是否在监听窗口内，都记一下商品池请求的公共参数，供直提照抄。
-      try { rememberParams(url); } catch (e) { /* 记录失败不影响原请求 */ }
+      // 不论是否在监听窗口内，都记一下商品池/场次参数，供直提照抄。
+      // 请求体里也可能带 room_id（平台加车就这么发），能读字符串就读。
+      try {
+        var rb = init && init.body;
+        rememberParams(url, typeof rb === 'string' ? rb : null);
+      } catch (e) { /* 记录失败不影响原请求 */ }
 
       if (cap) {
         p.then(function (res) {
@@ -458,6 +498,12 @@
     var xhr = this;
     var info = null;
     try { info = xhr.__dycProbe || null; } catch (e) {}
+
+    // open 阶段读不到请求体，而 room_id 有时只在体里（平台加车就是这样）。
+    // 这里补一次，仍然排除扩展自己发的请求。
+    try {
+      if (info) rememberParams(info.url, typeof body === 'string' ? body : null);
+    } catch (e) { /* 不影响原请求 */ }
 
     var cap = false;
     try { cap = !!info && armed() && interested(info.url); } catch (e) {}

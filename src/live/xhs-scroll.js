@@ -56,6 +56,16 @@
  *     ① collectScrollers 排除评论容器（COMMENT_SEL）；
  *     ② 控制商品列表及其外层 .control-container（用户截图划线的滚动条）；
  *     ③ 评论列表自身的 scrollTop 保持不变。
+ *
+ * 【第七轮 · 2026-12-03 用户令「外框恒定回到购物车底部」】
+ *   原实现让外框跟着按钮方向走（上滑回 0、下滑到底），于是点「上滑到顶」
+ *   时购物车面板顶部被切掉、看不到全貌；搜索过滤与序号定位时外框也会滑到
+ *   中间某处。用户明确：**外框只负责停在底部**，上下滑动全部交给商品列表。
+ *   现在：
+ *     ① goalFor() 给每个目标单独定落点 —— 外框恒 maxTop，列表按方向；
+ *     ② 定位、搜索提交（回车 / 点搜索按钮）之后同样把外框收回底部；
+ *        输入过程中不滚 —— 边打字边拉页面太唐突（用户 2026-12-03 第二次口径）；
+ *     ③ 外框与主目标是同一节点时（列表不可滚）仍按方向，避免功能失效。
  * ============================================================
  */
 (function () {
@@ -227,19 +237,65 @@
     return (doc && maxTop(doc) > 4) ? doc : null;
   }
 
+  /* ---------- 外框：页面最外层滚动容器 ----------
+   * 2026-12-03 用户令：外框（.control-container）的落点**恒为底部** ——
+   *   购物车面板整个挂在它里面，只有停在底部才看得见全貌；
+   *   点「上滑到顶」时也只让内层商品列表归零，外框不回顶。
+   *   搜索过滤、序号定位之后同样收回底部。
+   * 外框与「主目标」可能是同一个节点（列表不可滚时），那种情况仍按方向滚，
+   * 否则「上滑到顶」会彻底失效。 */
+  var OUTER_SEL = '.control-container';
+
+  function outerEl() {
+    var list = null;
+    try { list = document.querySelector(LIST_SEL); } catch (e) { list = null; }
+    var el = list && list.closest ? list.closest(OUTER_SEL) : null;
+    if (!el) { try { el = document.querySelector(OUTER_SEL); } catch (e2) { el = null; } }
+    var doc = document.scrollingElement || document.documentElement;
+    return (el && el !== doc) ? el : null;
+  }
+
+  /** 单个目标的落点：外框恒底部，其余按按钮方向。 */
+  function goalFor(el, toBottom) {
+    var outer = outerEl();
+    var list = listScroller();
+    if (outer && el === outer && list && list !== outer && scrollableBy(outer)) {
+      return maxTop(el);
+    }
+    return toBottom ? maxTop(el) : 0;
+  }
+
   function scrollTargets() {
     var target = scrollTarget();
     var targets = target ? [target] : [];
-    var list = document.querySelector(LIST_SEL);
-    var outer = list ? list.closest('.control-container') : document.querySelector('.control-container');
+    var outer = outerEl();
     if (outer && outer !== target && !inComments(outer) && scrollableBy(outer)) targets.push(outer);
     return targets;
   }
 
   function unlandedTarget(want) {
     return scrollTargets().find(function (el) {
-      return !el.isConnected || Math.abs(el.scrollTop - (want ? maxTop(el) : 0)) > 8;
+      return !el.isConnected || Math.abs(el.scrollTop - goalFor(el, want)) > 8;
     });
+  }
+
+  /** 把外框收到底部（供本文件的按钮与定位/搜索复用）。
+   *  @param {boolean} instant true = 立即写值 —— 定位要先稳定外框，
+   *         再据此计算列表的可见区；动画版用于按钮与搜索后的收尾。 */
+  function settleOuter(instant) {
+    var outer = outerEl();
+    if (!outer || !scrollableBy(outer)) return false;
+    var goal = maxTop(outer);
+    if (instant) {
+      cancelAnims();
+      try { outer.scrollTop = goal; } catch (e) { return false; }
+      if (Math.abs(outer.scrollTop - goal) > 4) {
+        try { outer.scrollTo(0, goal); } catch (e2) { return false; }
+      }
+      return true;
+    }
+    animateTo(outer, goal);
+    return true;
   }
 
   function describeEl(el) {
@@ -274,7 +330,7 @@
    * 再滚一次；第三次仍不动才报人话（平台回写 / 列表锁定）。 */
   function verifyLanding(want, retried) {
     scrollTargets().forEach(function (el) {
-      var goal = want ? maxTop(el) : 0;
+      var goal = goalFor(el, want);
       if (el.isConnected && Math.abs(el.scrollTop - goal) > 8) {
         try { el.scrollTop = goal; } catch (e) {}
       }
@@ -285,7 +341,7 @@
       recollect();                             // 快照可能指向已脱连的旧节点
       var next = unlandedTarget(want);
       if (next && next !== target) {
-        animateTo(next, want ? maxTop(next) : 0);
+        animateTo(next, goalFor(next, want));
         setTimeout(function () { verifyLanding(want, true); }, SCROLL_MS + 70);
         return;
       }
@@ -299,9 +355,9 @@
      *   中控台先出页面外壳、19 张商品卡后到且会被 React 换节点。 */
     recollect();
 
-    // 外层滚动条和商品列表都归位，评论列表自身的滚动位置不变。
+    // 外框恒收底部；商品列表按按钮方向；评论列表自身的滚动位置不变。
     scrollTargets().forEach(function (target) {
-      animateTo(target, toBottom ? maxTop(target) : 0);
+      animateTo(target, goalFor(target, toBottom));
     });
 
     if (!toBottom) {
@@ -537,6 +593,73 @@
     paint();
   }
 
+  /* ---------- 搜索「提交」后把外框收回底部 ----------
+   * 2026-12-03 用户令（第二次）：不要在输入过程中滚动 —— 边打字边把页面
+   *   拉走很唐突。只有**真正开始搜商品**（回车提交 / 点搜索按钮）之后，
+   *   才把外框收到底部。
+   * 只认 .control-container 里的输入与按钮，跳过扩展自己的控件
+   *   （序号定位输入框等）。 */
+  var SEARCH_SETTLE_MS = 600;      // 等平台过滤、列表重排落定后一次到位
+  var searchTimer = null;
+
+  function isOwnControl(el) {
+    var n = el;
+    while (n && n !== document.body) {
+      if (n.getAttribute && n.getAttribute('data-dyc-skip') !== null) return true;
+      var id = n.id || '';
+      if (id.indexOf('dyc-') === 0 || id.indexOf('dyb-') === 0) return true;
+      n = n.parentNode;
+    }
+    return false;
+  }
+
+  /** 元素是否落在页面最外框里（抽屉/弹窗里的搜索框不归这里管）。 */
+  function inOuter(el) {
+    var outer = outerEl();
+    return !!(outer && el && el.nodeType === 1 && outer.contains(el) && !isOwnControl(el));
+  }
+
+  /** 点击目标是不是「搜索」按钮：文案/aria/title/类名任一带搜索语义。 */
+  function isSearchButton(el) {
+    var btn = null;
+    try { btn = el.closest('button,[role="button"],a'); } catch (e) { btn = null; }
+    if (!btn && el.tagName === 'BUTTON') btn = el;
+    if (!btn) return false;
+    var hint = [
+      btn.getAttribute('aria-label'), btn.getAttribute('title'),
+      typeof btn.className === 'string' ? btn.className : '',
+      btn.textContent
+    ].join(' ');
+    return /搜索|search/i.test(hint);
+  }
+
+  function scheduleSettle() {
+    if (searchTimer) clearTimeout(searchTimer);
+    searchTimer = setTimeout(function () {
+      searchTimer = null;
+      settleOuter(false);
+    }, SEARCH_SETTLE_MS);
+  }
+
+  /** 回车提交：输入框内按 Enter 才算开始搜。 */
+  function onSearchKey(ev) {
+    if (ev.key !== 'Enter' || !onCtrlPage()) return;
+    var t = ev.target;
+    if (!t || (t.tagName !== 'INPUT' && t.tagName !== 'TEXTAREA')) return;
+    if (!inOuter(t)) return;
+    scheduleSettle();
+  }
+
+  /** 点搜索按钮：点输入框本身不算，必须有搜索语义的按钮。 */
+  function onSearchClick(ev) {
+    if (!onCtrlPage()) return;
+    var t = ev.target;
+    if (!t || t.nodeType !== 1) return;
+    if (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA') return;
+    if (!inOuter(t) || !isSearchButton(t)) return;
+    scheduleSettle();
+  }
+
   function start() {
     if (started) return;
     started = true;
@@ -551,6 +674,11 @@
       dycWatchFlags(function (f) { flags = f || {}; flagsReady = true; apply(); });
     }
     window.addEventListener('dyc:pagechange', apply);
+    /* 与按钮开关无关：搜索「提交」、定位都要求外框停在购物车底部。
+     * 只认回车与搜索按钮，输入过程中不滚（2026-12-03 用户令）。 */
+    document.addEventListener('keydown', onSearchKey, true);
+    document.addEventListener('click', onSearchClick, true);
+    window.dycXhsSettleOuter = settleOuter;
   }
 
   (function waitForFlags() {

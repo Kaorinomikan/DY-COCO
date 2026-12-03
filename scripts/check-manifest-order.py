@@ -147,6 +147,7 @@ FLAGS = 'src/content/flags.js'
 MAIN_WORLD = {
     'src/content/wx-stock-main.js',  # 微信库存请求桥，document_start 采集页面鉴权头
 
+    'src/live/xhs-card-popup-main.js',  # 小红书中控台弹卡接口回执桥，hook 页面 fetch/XHR
     'src/content/wx-link-main.js',
     'src/content/fabric-smart-fill-main.js',
 }

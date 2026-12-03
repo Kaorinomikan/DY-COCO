@@ -26,7 +26,12 @@ const window = {
     return new Response(JSON.stringify({ data: { items: [{ id: 'private-id' }] }, success: true }));
   }
 };
-vm.runInNewContext(main, { window, location, URL, URLSearchParams, XMLHttpRequest: MockXHR });
+const store = new Map();
+const sessionStorage = {
+  getItem: (k) => (store.has(k) ? store.get(k) : null),
+  setItem: (k, v) => { store.set(k, String(v)); }
+};
+vm.runInNewContext(main, { window, location, URL, URLSearchParams, XMLHttpRequest: MockXHR, sessionStorage });
 function command(type) {
   listener({ source: window, data: { source: 'DYC_STOCK_PROBE_CMD', type } });
 }
@@ -76,10 +81,53 @@ function command(type) {
     .map((m) => JSON.parse(JSON.stringify(m.data.business)));
   assert.deepEqual(pgyBusiness, [{ type: 'live', goodsCount: 1, goodsType: 4, success: true, code: null }]);
   assert.doesNotMatch(JSON.stringify(clipboard), /private-|0123456789abcdef01234567/);
+
+  /* 场次 room_id（2026-12-03 真机 4020）：开播后加车必须带，但它不在商品池接口里，
+   * 小黄车列表每轮都带 —— 所以要从「任意本站请求」采集。 */
+  function paramsNow() {
+    command('params');
+    return clipboard.filter((m) => m.type === 'paramsResult').at(-1).params;
+  }
+  await window.fetch(base + '/v1/live_center/goods/list?room_id=88880001&type=on_sale&source=3&page=1&page_size=500');
+  let params = paramsNow();
+  assert.equal(params.room_id, '88880001', '小黄车列表带的 room_id 必须被采到');
+  // goods/list 的 source=3 是「列表来源」，与商品池 source 语义不同，不许混进来
+  assert.equal(params.source, '2');
+  assert.equal(params.scene_id, '13');
+  assert.equal(params.plan_id, '2026111800000001');
+
+  // room_id=0 等同于「没有场次」，不能覆盖已知场次，更不能原样发给服务端
+  await window.fetch(base + '/v1/live_center/goods/list?room_id=0&type=on_sale');
+  assert.equal(paramsNow().room_id, '88880001');
+
+  // 请求体里的 room_id 也要认（平台加车就是 POST 体里带）
+  await window.fetch(base + '/live/center/goods/list', {
+    method: 'POST', body: JSON.stringify({ room_id: 88880002 })
+  });
+  assert.equal(paramsNow().room_id, '88880002');
+
+  // 扩展自己直提的请求不能回写参数：否则默认值会把真实场次钉花两小时
+  listener({ source: window, data: {
+    source: 'DYC_STOCK_PROBE_CMD', type: 'send', id: 1,
+    url: base + '/v1/cps_goods/search?query=' + itemId + '&source=9&scene_id=99&plan_id=999&room_id=12345678',
+    method: 'GET'
+  } });
+  params = paramsNow();
+  assert.equal(params.source, '2');
+  assert.equal(params.room_id, '88880002');
+  assert.equal(params.plan_id, '2026111800000001');
+
+  // 刷新页面后从会话缓存恢复，room_id 必须一起写进去，否则刷新一次就又变回 4020
+  // 先让上面几次 fetch 的 record 落地，免得延迟消息串到后面的计数里
+  await new Promise((r) => setImmediate(r));
+  const cached = JSON.parse(store.get('dycXhsApiParams') || '{}');
+  assert.equal(cached.room_id, '88880002');
+  assert.equal(cached.plan_id, '2026111800000001');
+  const screenBefore = clipboard.length;
   location.pathname = '/commerce/redlive/live_screen/operation';
   await window.fetch(url, { method: 'POST', body });
   await new Promise((r) => setImmediate(r));
-  assert.equal(clipboard.slice(before).filter((m) => m.type === 'record').length, 1,
+  assert.equal(clipboard.slice(screenBefore).filter((m) => m.type === 'record').length, 0,
     '从中控台切到直播大屏后，已开启的取样窗口也不能继续记录');
   const screenStart = clipboard.length;
   command('arm');

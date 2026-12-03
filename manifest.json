@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "可可助手",
-  "version": "26.12.01.1",
+  "version": "26.12.03.1",
   "description": "抖音抖店、微信小店、中控台小助手",
   "permissions": [
     "storage",
@@ -392,6 +392,7 @@
         "src/live/xhs-scroll.js",
         "src/live/xhs-locate.js",
         "src/live/xhs-auto-loop.js",
+        "src/live/xhs-card-direct.js",
         "src/content/stock-net-probe.js",
         "src/content/debug-panel.js",
         "src/live/xhs-cart-paste.js",
@@ -402,6 +403,17 @@
         "src/content/msgbox.css"
       ],
       "run_at": "document_idle"
+    },
+    {
+      "matches": [
+        "https://pgy.xiaohongshu.com/*"
+      ],
+      "js": [
+        "src/live/xhs-card-popup-main.js"
+      ],
+      "run_at": "document_start",
+      "world": "MAIN",
+      "all_frames": false
     },
     {
       "matches": [

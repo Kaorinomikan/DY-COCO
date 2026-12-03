@@ -341,6 +341,10 @@
     return !!s && typeof dycIsCodeLike === 'function' && dycIsCodeLike(s);
   }
 
+  /* 2026-12-03 弹卡直提要按**精确商品ID**查合约，多源读取逻辑与这里完全一致，
+   * 暴露给 xhs-card-direct.js 复用（同一隔离世界，直接引用即可）。 */
+  try { window.__DYC_XHS_READ_ID__ = readId; } catch (e) { /* 暴露不了只影响弹卡直提 */ }
+
   /**
    * 从链接取 ID。
    * 【只认带 goods 语义的链接】卡片里还有商品图链接，其 URL 里的长 hex 是

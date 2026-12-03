@@ -30,8 +30,13 @@
   /* 小红书秒档 = 设定值 + 每轮随机 0～3 秒，平台按钮冷却另设硬闸。 */
   var POP_MIN_MS = 15000;
 
-  /* 观察平台是否进入弹卡冷却，仍在讲解本身不算成功凭据。 */
-  var POP_VERIFY_MS = 1400;
+  /* 观察平台是否进入弹卡冷却，仍在讲解本身不算成功凭据。
+   *
+   * ★ 2026-12-03 真机：1.4 秒窗太薄 —— 平台只是在点击后 1 秒左右重渲染卡片，
+   *   冷却标注还在后面那一拍，采样一次就收尾，于是每轮都判「平台未确认弹卡」。
+   *   延长到 3 秒，配合 tick 的每秒复查，等于采样 3 次；代价只是 busy 多占 1.6 秒，
+   *   而下一次点击本来就被 15 秒硬闸挡着，不影响节奏。 */
+  var POP_VERIFY_MS = 3000;
 
   var TICK_MS = 1000;                         // 拍子：只读 DOM，便宜
   var HEARTBEAT_MS = 1000;                    // 控件落点自愈
@@ -114,6 +119,11 @@
   var lastLectureKey = '';      // 当前在讲的是哪个商品（换品要重置冷却）
   var nextAt = 0;
   var pendingPop = null;
+  /* ★ 2026-12-03：点击后的 toast 探针（只记录、不改判据）。
+   *   真机连续 10 次弹卡，按钮文案/尺寸/禁用态在 3 秒后一字不差 ——
+   *   如果平台其实只回一条提示条，那原先"只扫限频关键词"等于什么都没留。 */
+  var TOAST_SEL = '.d-new-toast,[class*="d-message"],[class*="d-toast"],[role="alert"]';
+  var popWatch = null;
   var failures = 0;
   var infinite = true;
   var mode = 'sec';
@@ -348,8 +358,19 @@
     return hit;
   }
 
+  /* 平台冷却的两种表现（2026-12-03 真机：原来只认第一种，于是每轮都误判失败）：
+   *   ① 文案：弹卡（15秒）/ 弹卡 15s / 弹卡中 / 已弹卡
+   *   ② 置灰：文案不变，按钮变禁用 —— findPopBtn 早已按"冷却中平台会置灰"处理过，
+   *      但确认侧没跟上，同一件事两处口径不一致。
+   * 文案判据不再强求括号成对：给「弹卡 15s」「弹卡（还需 12 秒）」都要认。 */
+  var COOL_TEXT_RE = /\d+(?:\.\d+)?\s*(?:秒|s)/i;
+  function coolText(s) {
+    var t = String(s == null ? '' : s);
+    return /弹卡中|已弹卡/.test(t) || COOL_TEXT_RE.test(t);
+  }
+
   function platformCooling(el) {
-    return !!(el && kindOf(el) === 'pop' && /[（(]\s*\d+(?:\.\d+)?\s*(?:秒|s)?\s*[）)]|弹卡中/i.test(txt(el)));
+    return !!(el && kindOf(el) === 'pop' && coolText(txt(el)));
   }
 
   function cardKey(card) {
@@ -491,58 +512,440 @@
     if (!btn.isConnected || currentCard() !== card) return 'no-live';
     var key = cardKey(card);
     pendingPop = { card: card, key: key, name: cardName(card), at: now,
-      deadline: now + POP_VERIFY_MS, reason: reason, cooling: false, rejected: '' };
+      deadline: now + POP_VERIFY_MS, reason: reason, cooling: false, grey: false,
+      rejected: '', toasts: [], api: null, hovered: false, retried: false, miss: '',
+      react: '', fp: '', os: '' };
     busy = true;
     // 尝试即占用冷却，失败也不连点；成功次数另等平台凭据。
     markPop(now);
     nextAt = now + intervalMs();
-    try {
-      if (!clickEl(btn)) throw new Error('点击未发出');
-      inspectPending();
-      setTimeout(checkPending, POP_VERIFY_MS);
-    } catch (e) {
-      finishPending(false, '点击失败');
-    }
+    popWatchStart();
+    popClick(true);
+    setTimeout(checkPending, POP_VERIFY_MS);
     paint();
     return 'pending';
+  }
+
+  /* ★ 2026-12-03 悬停 → 等一拍 → 重新定位 → 点击。
+   *
+   * 真机现场：探针在场（hello 有应答）、按钮尺寸文案都在，但点了 **请求根本没发出**
+   * （api: 未收到回执）。用户描述过这枚按钮的行为是「商品讲解中时左边**滑出**」——
+   * 也就是 hover 才出现的浮层按钮：hover 前节点是占位件，真正的按钮（和它的
+   * onClick）要等平台重渲染才挂上。直接对着旧节点 dispatch 点击，平台没 handler，
+   * 于是既没有请求、也没有后续。
+   *
+   * 所以顺序必须是：先派发一套指针移入事件把浮层唤出来 → 等平台重渲染 → **重新定位**
+   * → 再点。绝不复用 hover 前拿到的那个 btn。 */
+  var HOVER_MS = 200;        // 悬停后等平台重渲染
+  var RETRY_AFTER_MS = 1400; // 首点后多久仍无凭据 ⇒ 悬停重点一次
+
+  function hoverOn(el) {
+    if (!el) return false;
+    var r = null;
+    try { r = el.getBoundingClientRect(); } catch (e) { r = null; }
+    var x = r ? r.left + Math.min(r.width / 2, 40) : 0;
+    var y = r ? r.top + r.height / 2 : 0;
+    var types = ['pointerover', 'pointerenter', 'mouseover', 'mouseenter', 'pointermove', 'mousemove'];
+    for (var i = 0; i < types.length; i++) {
+      var t = types[i];
+      try {
+        var usePointer = t.indexOf('pointer') === 0 && typeof PointerEvent === 'function';
+        var opt = {
+          bubbles: t.indexOf('enter') < 0, cancelable: true, composed: true, view: window,
+          clientX: x, clientY: y, button: 0
+        };
+        if (usePointer) { opt.pointerId = 1; opt.pointerType = 'mouse'; opt.isPrimary = true; }
+        el.dispatchEvent(usePointer ? new PointerEvent(t, opt) : new MouseEvent(t, opt));
+      } catch (e) { /* 单个事件失败不影响其余 */ }
+    }
+    return true;
+  }
+
+  /** 悬停后重新定位，合成点击一次（各退路的共同落点） */
+  function synthClickNow() {
+    if (!pendingPop) return;
+    var b = findPopBtn(currentCard());
+    if (!b) { pendingPop.miss = '找不到可点的弹卡按钮'; return; }
+    hoverOn(b);
+    try { clickEl(b); } catch (e) { /* 已尽力，收尾按无凭据处理 */ }
+    inspectPending();
+  }
+
+  /** 直提：复刻平台的 popup 请求，不碰按钮。
+   *  仅在「学过参数 + 探针在场」时启用 —— 没学过就静默退回点击路径，
+   *  不把"没条件"记成失败（xhs-card-direct.js 的 pop 返回 null 即此意）。 */
+  function fireDirect() {
+    if (!pendingPop) return;
+    /* p 必须在所有分支前声明 —— r15 试用期曾把它写在后面，提前分支引用
+     * undefined 抛 TypeError，整个点击回调死掉（铁律 24 的同类坑） */
+    var p = pendingPop;
+    var direct = window.__DYC_XHS_CARD_DIRECT__;
+    /* direct 缺失/没学过参数/探针未应答 ⇒ return false 走接管路径，
+     * 归因由 firePop 统一写（这里写会把接管整条链吞掉 —— r16 自测 C22/C27 抓住） */
+    if (!direct || typeof direct.pop !== 'function') return false;
+    if (!learnedParams()) return false;
+    if (!popupProbe.ready) return false;
+    /* 直提是 search + popup 两段网络，观察窗放宽到 6 秒；不做悬停重点（防双弹） */
+    p.retried = true;
+    p.deadline = Date.now() + 3600;
+    p.react = '已直提';
+    /* 两段网络不能用固定的 3 秒收尾点 —— 到点主动查一次，别赌 1 秒拍子 */
+    setTimeout(checkPending, p.deadline - Date.now() + 100);
+    var cardEl = currentCard();
+    direct.pop(p.key, p.name, cardEl).then(function (res) {
+      if (!pendingPop || pendingPop !== p) return;
+      if (!res) { p.react = '直提:通道未就绪'; synthClickNow(); return; }
+      /* 条件不足 ≠ 平台拒绝：前者退回点击路径，后者按拒绝计（平台原话进现场） */
+      if (res.cond) {
+        /* key 形态决定 search 的 query 对不对：24 位十六进制是商品ID，直接查最快；
+         * 是 href 或标题就要换匹配策略 —— 这条信息必须进现场。 */
+        var keyShape = /^https?:/i.test(p.key) ? 'href'
+          : /^[0-9a-f]{20,32}$/i.test(p.key) ? 'hexID' : '文本' + String(p.key).length + '字';
+        p.react = ('直提:' + res.why).slice(0, 44) + '|key:' + keyShape;
+        synthClickNow();
+        return;
+      }
+      pendingPop.api = { t: Date.now(), status: res.status, ok: res.ok, code: '', msg: res.why };
+      inspectPending();
+    }).catch(function () {
+      if (!pendingPop || pendingPop !== p) return;
+      p.react = '直提异常';
+      synthClickNow();
+    });
+    return true;
+  }
+
+  /** 触发一次弹卡：优先直提；其次主世界接管平台处理器；最后合成点击。 */
+  function firePop(btn) {
+    if (!pendingPop) return;
+    if (fireDirect()) return;
+    /* 归因（r14 现场「未确认」连 react 段都没有，就是 fireDirect 提前
+     * return false 时不写任何线索造成的）。注意：没学过参数时接管路径
+     * 仍然可用（它不依赖学习值），所以这里只标注、不提前 return。 */
+    /* 探针未应答 ⇒ 接管通道必然无应答，立即合成点击（别再白等 400ms）；
+     * 没学过参数只是归因，接管不依赖学习值，继续走接管。 */
+    if (!popupProbe.ready) {
+      pendingPop.react = '直提:通道未就绪';
+      synthClickNow();
+      return;
+    }
+    if (!learnedParams()) pendingPop.react = '直提:没学过参数';
+    var id = ++reactSeq;
+    var text = clean(txt(btn)).slice(0, 4) || '弹卡';
+    var settled = false;
+
+    function done(ok, why, fp) {
+      if (settled || !pendingPop) return;
+      settled = true;
+      delete reactWait[id];
+      pendingPop.react = (ok ? '已接管' : '失败') + (why ? ':' + why : '');
+      if (fp) pendingPop.fp = String(fp).slice(0, 18);      // 机制指纹，只在失败时有意义
+      /* 接管成功：平台处理器已被直接调用，不再补合成点击（否则可能弹两次） */
+      if (ok) { inspectPending(); return; }
+      synthClickNow();
+    }
+
+    reactWait[id] = done;
+    try {
+      window.postMessage({
+        source: 'DYC_XHS_POPUP_CMD', type: 'reactClick',
+        id: id, key: pendingPop.key, text: text
+      }, '*');
+    } catch (e) { done(false, '消息发不出'); return; }
+    /* 探针缺席/无应答：400ms 后退回合成点击，不让整轮空转 */
+    setTimeout(function () { if (reactWait[id]) done(false, '探针无应答'); }, 400);
+  }
+
+  /** 悬停 → 200ms → 重新定位 → 触发。allowRetry 控制是否安排重试。 */
+  function popClick(allowRetry) {
+    if (!pendingPop) return;
+    var card = currentCard();
+    if (!card || cardKey(card) !== pendingPop.key) { finishPending(false, '讲解商品已变化'); return; }
+    var btn = findPopBtn(card);
+    hoverOn(card);
+    hoverOn(btn);
+    setTimeout(function () {
+      try {
+      if (!pendingPop) return;
+      var c = currentCard();
+      if (!c || cardKey(c) !== pendingPop.key) { finishPending(false, '讲解商品已变化'); return; }
+      /* 关键：hover 后必须重新找 —— 旧的 btn 很可能已经被平台换掉了 */
+      var b = findPopBtn(c);
+      if (!b) { pendingPop.miss = '悬停后没有可点的弹卡'; return; }   // 不立刻收尾，留给重试
+      pendingPop.hovered = true;
+      firePop(b);
+      } catch (e) {
+        if (pendingPop) finishPending(false, '弹卡执行异常');
+        return;
+      }
+      if (!allowRetry) return;
+      setTimeout(function () {
+        if (!pendingPop) return;
+        if (!pendingPop.api) pendingPop.api = pickReceipt(pendingPop.at);
+        if (pendingPop.api || pendingPop.cooling || pendingPop.grey || pendingPop.rejected) return;
+        if (pendingPop.retried) return;
+        pendingPop.retried = true;
+        noteDiag(pendingPop.name || '当前讲解商品', '首点无回执 ⇒ 悬停后重点一次');
+        popClick(false);
+      }, RETRY_AFTER_MS);
+    }, HOVER_MS);
+  }
+
+  /* ==========================================================
+   * 点击后的 toast 探针（只记录，不参与判定）
+   *
+   * ★ 2026-12-03：真机连续 10 次弹卡，按钮的文案/尺寸/禁用态在 3 秒后一字不差。
+   *   平台这类"即时动作"往往只回一条提示条（「商品卡已推送」之类），
+   *   而原先唯一扫 toast 的地方只认「太频繁/失败」关键词 —— 成功提示一条都没留痕，
+   *   于是现场看着就像"平台毫无反应"，无法区分：
+   *     ① 点击没被平台消费（事件被忽略）
+   *     ② 点击被消费了，但平台只回 toast、不改按钮
+   *   这里把观察窗内出现的**任何**提示条原文记下来（最多 3 条）。
+   *   ⚠️ 只记录、不改判定 —— 判据该怎么定，等这份现场说话。
+   * ========================================================== */
+
+  function pushToast(el) {
+    if (!pendingPop || !el) return;
+    var t = clean(txt(el));
+    if (!t || t.length > 60) return;
+    if (pendingPop.toasts.indexOf(t) >= 0) return;
+    if (pendingPop.toasts.length >= 3) return;
+    pendingPop.toasts.push(t);
+  }
+
+  function toastBoxOf(node) {
+    if (!node || node.nodeType !== 1) {
+      /* 文本节点：上溯一层，提示条的文案常以文本节点插入 */
+      if (node && node.parentElement) return toastBoxOf(node.parentElement);
+      return null;
+    }
+    try { if (node.matches && node.matches(TOAST_SEL)) return node; } catch (e) { /* 选择器不支持的形态 */ }
+    try { if (node.closest) { var up = node.closest(TOAST_SEL); if (up) return up; } } catch (e2) { /* 同上 */ }
+    try { if (node.querySelector) return node.querySelector(TOAST_SEL); } catch (e3) { /* 同上 */ }
+    return null;
+  }
+
+  function popWatchStart() {
+    popWatchStop();
+    if (typeof MutationObserver !== 'function') return;
+    try {
+      popWatch = new MutationObserver(function (recs) {
+        for (var i = 0; i < recs.length; i++) {
+          var nodes = recs[i].addedNodes || [];
+          for (var j = 0; j < nodes.length; j++) {
+            var box = toastBoxOf(nodes[j]);
+            if (box && visible(box)) pushToast(box);
+          }
+        }
+      });
+      popWatch.observe(document.body, { childList: true, subtree: true });
+    } catch (e) { popWatch = null; }
+  }
+
+  function popWatchStop() {
+    if (!popWatch) return;
+    try { popWatch.disconnect(); } catch (e) { /* 已经断开 */ }
+    popWatch = null;
+  }
+
+  /* 兜底再扫一遍现存提示条：提示条可能整块替换，Mutation 只报容器、报不到文案 */
+  function collectToasts() {
+    if (!pendingPop) return;
+    var nodes = $$(TOAST_SEL);
+    for (var i = 0; i < nodes.length; i++) {
+      if (pendingPop.toasts.length >= 3) break;
+      if (visible(nodes[i])) pushToast(nodes[i]);
+    }
+  }
+
+  /* ==========================================================
+   * 接口回执（2026-12-03 定因后的主判据）
+   *
+   * 真机取证：手动点「弹卡」，平台确实发出
+   *   POST /api/edith/live/commerce/v1/live_goods/card/popup → 200
+   * 但按钮的文案/尺寸/禁用态 3 秒后一字不差，连续 10 次也一样。
+   * ⇒ 这个动作**不存在"冷却标注"这种界面凭据**，DOM 侧永远判不出成功。
+   * 唯一权威凭据是这条接口自己的回执（data.result.success / code / message），
+   * 由 src/live/xhs-card-popup-main.js 在页面世界捕获后 postMessage 过来。
+   * ========================================================== */
+  var POPUP_RECEIPTS = [];
+  /* 直提参数学习（2026-12-03）：合成点击在这页发不出请求（事件层校验 isTrusted），
+   * 所以 room_id / contract_id / operate_source 只能从平台真实请求里学。
+   * 学一次存 sessionStorage（同 stock-net-probe 存 plan_id 的口径），此后直提可用。 */
+  var LEARN_KEY = 'dycXhsPopupParams';
+
+  function learnedParams() {
+    try {
+      var raw = sessionStorage.getItem(LEARN_KEY);
+      return raw ? JSON.parse(raw) : null;
+    } catch (e) { return null; }
+  }
+
+  function saveLearned(req) {
+    try {
+      var next = JSON.stringify({
+        os: String(req.os || '').slice(0, 8),
+        room_id: String(req.room_id || '').slice(0, 40),
+        contract_id: String(req.contract_id || '').slice(0, 40),
+        t: Date.now()
+      });
+      var prev = sessionStorage.getItem(LEARN_KEY);
+      /* 直提的每次 popup 请求都会被探针当成"平台真实请求"再学一遍 ——
+       * 参数没变就别记轨迹，不然每轮一条「弹卡参数已学到」全是噪声。 */
+      if (prev) {
+        var j = JSON.parse(prev);
+        if (j && j.os === String(req.os || '').slice(0, 8) &&
+            j.room_id === String(req.room_id || '').slice(0, 40)) return false;
+      }
+      sessionStorage.setItem(LEARN_KEY, next);
+      return true;
+    } catch (e) { return false; }
+  }
+  /* 接管平台处理函数（2026-12-03）：「弹卡」是 div 按钮，合成 click 进不去。
+   * 改为请主世界探针调用它自己的 React on* 处理器；接管成功就不再补合成点击。 */
+  var reactSeq = 0;
+  var reactWait = {};
+  /* 探针在场证明：MAIN world 的全局变量在隔离世界里读不到，
+   * 只能靠它开场自报一声（见 xhs-card-popup-main.js 的 ready 握手）。 */
+  var popupProbe = { ready: false, recv: 0 };
+
+  function pickReceipt(since) {
+    for (var i = POPUP_RECEIPTS.length - 1; i >= 0; i--) {
+      var r = POPUP_RECEIPTS[i];
+      if (r.t >= since - 200) return r;      // 200ms 容差：消息与点击同一拍
+    }
+    return null;
+  }
+
+  function onPopupReceipt(ev) {
+    try {
+      /* jsdom 里 postMessage 的 source 是 null（页面里是同窗口），
+       * 所以只在 source 存在且不是本窗口时拒绝，否则自测全收不到消息。 */
+      if (!ev || (ev.source && ev.source !== window)) return;
+      var m = ev.data;
+      if (!m || m.source !== 'DYC_XHS_POPUP') return;
+      if (m.kind === 'ready') { popupProbe.ready = true; paint(); return; }
+      if (m.kind === 'learn') {
+        if (m.req && m.req.os && saveLearned(m.req)) {
+          var l = learnedParams();
+          noteDiag('弹卡参数已学到', 'os=' + (l.os || '?')
+            + (l.room_id ? ' room✓' : ' room✗') + (l.contract_id ? ' cid✓' : ' cid✗'));
+        }
+        return;
+      }
+      if (m.kind === 'reactResult') {
+        var fn = reactWait[m.id];
+        if (fn) fn(m.ok === true, m.why, m.fp);
+        return;
+      }
+      popupProbe.recv += 1;
+      /* 请求体形态（operate_source / 两个 ID 在不在）：直提接口要用，
+       * 只有平台真的发出请求时才拿得到，所以顺手存在当轮现场上。 */
+      if (m.req && pendingPop && m.req.os) pendingPop.os = String(m.req.os).slice(0, 6);
+      POPUP_RECEIPTS.push({
+        t: Number(m.t) || Date.now(),
+        status: m.status, ok: (m.ok === true || m.ok === false) ? m.ok : null,
+        code: String(m.code || '').slice(0, 16), msg: String(m.msg || '').slice(0, 80)
+      });
+      if (POPUP_RECEIPTS.length > 8) POPUP_RECEIPTS.shift();
+      if (pendingPop && !pendingPop.api) pendingPop.api = pickReceipt(pendingPop.at);
+      paint();
+    } catch (e) { /* 收到无关消息不影响循环 */ }
+  }
+
+  /** 回执 -> 现场短句。必须短：轨迹结果段只有 80 字，长内容一律走消息盒子 full。 */
+  function apiText(api) {
+    if (!api) {
+      return popupProbe.ready
+        ? 'api:未收到回执(探针在场)'
+        : 'api:探针未应答';
+    }
+    return 'api:' + (api.status || '?') +
+      (api.ok === true ? '/ok' : api.ok === false ? '/fail' : '/空') +
+      (api.code ? '(' + api.code + ')' : '');
   }
 
   function inspectPending() {
     if (!pendingPop) return;
     var card = currentCard();
     if (!card || cardKey(card) !== pendingPop.key) return;
-    var buttons = $$(ACTION_SEL + ',button,[role="button"]', card);
-    pendingPop.cooling = pendingPop.cooling || buttons.some(function (el) {
-      return visible(el) && !inOwnUI(el) && kindOf(el) === 'pop' && platformCooling(el);
+    var pops = $$(ACTION_SEL + ',button,[role="button"]', card).filter(function (el) {
+      return visible(el) && !inOwnUI(el) && kindOf(el) === 'pop';
     });
+    /* cooling：命中过就算（文案是平台给的硬证据）。
+     * grey：取**最后一拍**的状态 —— 点击瞬间的 loading 置灰不能当凭据，
+     *       只有到收尾时还灰着才算平台真的把这次弹卡记进了冷却。 */
+    pendingPop.cooling = pendingPop.cooling || pops.some(function (el) { return coolText(txt(el)); });
+    pendingPop.grey = pops.length > 0 && pops.every(isDisabled);
   }
 
   function checkPending() {
     if (!pendingPop) return;
     if (refreshBroadcast()) { paint(); return; }
     scanRateLimitToast();
+    collectToasts();
     inspectPending();
+    if (!pendingPop.api) pendingPop.api = pickReceipt(pendingPop.at);
     if (Date.now() < pendingPop.deadline) return;
     var card = currentCard();
     var same = card && cardKey(card) === pendingPop.key;
-    var ok = same && pendingPop.cooling && !pendingPop.rejected;
-    finishPending(ok, pendingPop.rejected || (!same ? '讲解商品已变化' : '平台未确认弹卡'));
+    var api = pendingPop.api;
+    var ok, why;
+    /* 接口说了算；接口没答（探针没装/结构变了）才退回界面凭据。 */
+    if (api && api.ok === true) { ok = true; why = ''; }
+    else if (api && api.ok === false) {
+      ok = false;
+      /* 平台原话可能很长（80 字上限），统一走 detail / 消息盒子，
+       * 轨迹结果段只留结论 —— 否则又把决定性信息挤出 80 字窗口。 */
+      why = '平台拒绝弹卡';
+    } else {
+      ok = !!(same && (pendingPop.cooling || pendingPop.grey) && !pendingPop.rejected);
+      why = pendingPop.rejected || (!same ? '讲解商品已变化' : (pendingPop.miss || '平台未确认弹卡'));
+    }
+    finishPending(ok, why);
   }
 
   function finishPending(ok, why) {
     var p = pendingPop;
     if (!p) return;
+    popWatchStop();
     pendingPop = null;
     busy = false;
     if (ok) { rounds += 1; failures = 0; }
     else { failures += 1; if (!infinite && failures >= 6) setAuto(false, false); }
-    lastFeedback = ok ? '已确认弹卡' : why;
-    noteDiag(p.name || '当前讲解商品', lastFeedback);
+    var apiTxt = apiText(p.api);
+    lastFeedback = ok ? ('已确认弹卡' + (p.api && p.api.ok === true ? '（接口回执）' : '')) : why;
+    /* 轨迹的结果段只有 80 字（diag.js clamp(result,80)）：决定性信息必须排在最前。
+     * 2026-12-03 的教训 —— api 原先排在最后，正好被截掉，白白多验了一轮。 */
+    var short = '';
+    var detail = '';
+    if (!ok) {
+      var live = currentCard();
+      short = '｜' + apiTxt
+        + (p.react ? '｜react:' + p.react : '')
+        + (p.react && p.fp ? '｜fp:' + p.fp : '')
+        + (p.os && !p.api ? '｜os=' + p.os : '')
+        + (p.api && p.api.ok === false && p.api.msg
+          ? '｜msg:' + String(p.api.msg).slice(0, 14) : '')
+        + (p.react ? '' : '｜toast:' + (p.toasts.length ? p.toasts[0] : '无'))
+        + '｜' + (inLecture() ? '仍讲' : '已断');
+      detail = (live ? describeBtns(live) : '没定位到在讲的卡')
+        + (p.api && p.api.msg ? '｜平台原话: ' + p.api.msg : '')
+        + (p.toasts.length > 1 ? '｜提示: ' + p.toasts.join(' / ') : '');
+    }
+    noteDiag(p.name || '当前讲解商品', lastFeedback + short);
     say(p.name || '当前讲解商品', ok ? 'success' : 'warning', {
       count: ok ? '第 ' + rounds + ' 次' : why,
       standalone: true, histKey: 'xhs-loop',
-      full: ok ? '平台弹卡按钮已进入冷却，确认本次弹卡。'
-        : why + '，本次未计数；' + (autoOn ? '等待下个间隔再检查。' : '连续失败已停止循环。')
+      full: ok ? (p.api && p.api.ok === true
+          ? '平台接口回执成功，确认本次弹卡（该动作平台不给界面回显，属正常）。'
+          : '平台弹卡按钮已进入冷却，确认本次弹卡。')
+        : why + '（' + apiTxt + '），本次未计数；'
+          + (autoOn ? '等待下个间隔再检查。' : '连续失败已停止循环。')
+          + (popupProbe.ready && !learnedParams()
+            ? ' 手动点一次「弹卡」，助手即可学会直提参数（只学这一次）。' : '')
+          + (detail ? ' 卡内按钮：' + detail + '。' : '')
+          + (p.toasts.length ? ' 平台提示：' + p.toasts.join(' / ') + '。' : '')
     });
     paint();
   }
@@ -580,6 +983,9 @@
       var el = cands[i];
       /* 跳过我们自己注入的控件，免得把自家按钮当成平台的 */
       if (inOwnUI(el)) continue;
+      /* 货号/ID 两枚是我们自己的（.dyc-*），占满 20 多字还挤掉真正的线索 */
+      var cls = (el.className && typeof el.className === 'string') ? el.className : '';
+      if (/(^|\s)dy[bc]-/.test(cls)) continue;
       var r;
       try { r = el.getBoundingClientRect(); } catch (e) { continue; }
       if (!r.width || !r.height) continue;
@@ -603,7 +1009,7 @@
     if (!base || now - base > RATE_WINDOW_MS) return;
     if (now - lastNoteAt < 500) return;     // 限频：一秒最多两次
     lastNoteAt = now;
-    var nodes = $$('.d-new-toast,[class*="d-message"],[class*="d-toast"],[role="alert"]');
+    var nodes = $$(TOAST_SEL);
     for (var i = 0; i < nodes.length; i++) {
       var el = nodes[i];
       if (!visible(el)) continue;
@@ -1027,13 +1433,13 @@
    * ★ 2026-11-18 用户报「无法自动弹」：那时所有跳过路径都是静默的 ——
    *   自动关掉、当前无人讲、按钮不可点，全都一声不吭，诊断里只剩一条
    *   第一次成功的记录，等于没有线索。现在每个原因都会落到轨迹上。 */
-  function noteSkip(why) {
+  function noteSkip(why, scene) {
     if (why === lastSkipKey) return;
     var t = Date.now();
     if (t - lastSkipAt < 5000) return;
     lastSkipKey = why;
     lastSkipAt = t;
-    noteDiag('未弹：' + why, '等待');
+    noteDiag('未弹：' + why + (scene ? '｜现场: ' + scene : ''), '等待');
   }
 
   function tick() {
@@ -1060,7 +1466,11 @@
     var r = popOnce('自动');
     if (r === 'pending') return;
     if (r === 'no-btn') {
-      noteSkip('讲解商品暂时无法定位或平台按钮冷却中');
+      /* 「认不出弹卡按钮」是最常见的静默失败，把卡内按钮逐枚列出来 ——
+       * 平台把文案改一版、按钮换成 div、或整行被置灰，一眼就能分辨。 */
+      var card0 = currentCard();
+      noteSkip('讲解商品暂时无法定位或平台按钮冷却中',
+        card0 ? describeBtns(card0) : '没定位到在讲的卡');
       paint(); return;
     }
     paint();
@@ -1116,6 +1526,20 @@
   function start() {
     if (started) return;
     started = true;
+    /* 探针没应答 ⇒ 接口判据不可用。3 秒还没握手就写进诊断 ——
+     * 「没收到回执」和「探针根本没装上」在轨迹里必须能分开，
+     * 否则又要在 80 字的结果段里猜一轮。 */
+    setTimeout(function () {
+      if (!popupProbe.ready) noteDiag('弹卡探针未应答', '接口回执判据不可用，退回界面凭据');
+    }, 3000);
+    /* 主动问安：主世界探针开场那声 ready 早于本脚本挂监听，必然听不到。
+     * 连问三次（0/800/2000ms），拿到应答就不再打扰。 */
+    [0, 800, 2000].forEach(function (ms) {
+      setTimeout(function () {
+        if (popupProbe.ready) return;
+        try { window.postMessage({ source: 'DYC_XHS_POPUP_CMD', type: 'hello' }, '*'); } catch (e) { /* 忽略 */ }
+      }, ms);
+    });
     /* dycReadFlags() 返回 Promise —— 必须 .then */
     dycReadFlags().then(function (f) {
       flags = f || {};
@@ -1152,6 +1576,9 @@
       });
     }
   }
+
+  /* 接口回执通道：页面世界的探针发 postMessage，这里收。开关关着也收（只进 8 条环形缓冲） */
+  try { window.addEventListener('message', onPopupReceipt); } catch (e) { /* 兜底：挂不上就退回界面判据 */ }
 
   (function waitForFlags() {
     var waited = 0;

@@ -52,7 +52,7 @@ async function fixture(text, test, api) {
   if (!api.noProbe) {
     w.__DYC_STOCK_PROBE__ = {
       apiParams: () => Promise.resolve(api.params === undefined
-        ? { source: '4', scene_id: '6', plan_id: 'plan-1' } : api.params),
+        ? { source: '', scene_id: '6', plan_id: 'plan-1', room_id: '88880001' } : api.params),
       sendRequest: async (url, opts) => {
         sent.push({ url, opts });
         if (/cps_goods\/search/.test(url)) {
@@ -129,8 +129,10 @@ async function check(name, fn) {
       'https://ark.xiaohongshu.com/api/edith/live/commerce/v1/cps_goods/search');
     assert.equal(search.searchParams.get('query'), id);
     assert.equal(search.searchParams.get('plan_id'), 'plan-1');
-    assert.equal(search.searchParams.get('source'), '4');
+    // 平台自己不带 source（2026-12-03 取样），扩展也不硬塞一个来源
+    assert.equal(search.searchParams.get('source'), null);
     assert.equal(search.searchParams.get('scene_id'), '6');
+    assert.equal(search.searchParams.get('room_id'), '88880001');
     // 跨子域必须带登录凭证，否则平台回 401「缺失登录凭证」
     assert.equal(s.sent[0].opts.credentials, true);
     const add = s.sent[1];
@@ -139,6 +141,8 @@ async function check(name, fn) {
     assert.equal(add.opts.credentials, true);
     const body = JSON.parse(add.opts.body);
     assert.equal(body.type, 'on_sale');
+    // 开播后服务端靠它判定「操作哪一场」，缺了就是 code 4020
+    assert.equal(body.room_id, '88880001');
     assert.deepEqual(body.goods_list, [{
       new_item_id: id, new_sku_id: 'sku-1', contract_id: 'contract-1',
       goods_type: 1, title: '测试商品', img: 'https://img.example/1.jpg'
@@ -152,9 +156,28 @@ async function check(name, fn) {
     await s.run();
     const search = new URL(s.sent[0].url);
     assert.equal(search.searchParams.get('plan_id'), null);
-    assert.equal(search.searchParams.get('source'), '4');
+    assert.equal(search.searchParams.get('source'), null);
     assert.equal(search.searchParams.get('scene_id'), '6');
+    assert.equal(search.searchParams.get('room_id'), null);
+    // 备播态本来就没有 room_id：不带，而不是带空串去触平台校验
+    assert.equal(JSON.parse(s.sent[1].opts.body).room_id, undefined);
   }, { params: null }));
+
+  await check('4020 且没拿到场次时，指路到「先开一次添加商品」', () => fixture(id, async (s) => {
+    await s.run();
+    assert.equal(s.messages.at(-1).count, '添加失败 · 场次未对上');
+    assert.match(s.messages.at(-1).full, /4020/);
+    assert.match(s.messages.at(-1).full, /没拿到本场 room_id/);
+  }, {
+    params: { source: '', scene_id: '6', plan_id: '0', room_id: '' },
+    addReply: { code: 4020, success: false, msg: '正在直播, 无法操作备播内容，请刷新页面后重试' }
+  }));
+
+  await check('4020 但已带场次时，如实说是平台开播期限制', () => fixture(id, async (s) => {
+    await s.run();
+    assert.equal(s.messages.at(-1).count, '添加失败 · 场次未对上');
+    assert.match(s.messages.at(-1).full, /已带上仍被拒/);
+  }, { addReply: { code: 4020, success: false, msg: '正在直播, 无法操作备播内容，请刷新页面后重试' } }));
 
   await check('平台判未登录时单独报登录态缺失，不混成搜不到', () => fixture(id, async (s) => {
     await s.run();

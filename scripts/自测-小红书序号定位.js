@@ -467,6 +467,24 @@ async function testReveal() {
     assert.equal(doc.getElementById('dyc-xhs-locate-glow'), null, '高亮应自动移除，不留残影');
     win.close();
   });
+
+  await check('C3 定位后最外框停在购物车底部（2026-12-03 用户令）', async () => {
+    const { win, doc } = makeDom(pageHtml([7, 8, 9, 10, 11, 12]));
+    /* 把列表外那层改成页面真正的最外框：可滚 135px（真机 984 / 849） */
+    const outer = doc.querySelector('.goods-list');
+    outer.className = 'control-container';
+    outer.style.overflowY = 'auto';
+    geo(outer, { clientHeight: 849, scrollHeight: 984, scrollWidth: 1440, clientWidth: 1440, scrollTop: 0 });
+
+    win.eval(LOCATE);
+    await sleep(40);
+    doc.getElementById('dyc-xhs-locate-input').value = '10';
+    doc.getElementById('dyc-xhs-locate-go').click();
+    await sleep(900);
+
+    assert.equal(outer.scrollTop, 135, '定位后外框必须收到底部，购物车面板才看得全');
+    win.close();
+  });
 }
 
 /* ============================================================

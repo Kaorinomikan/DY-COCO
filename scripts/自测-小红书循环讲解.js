@@ -29,6 +29,8 @@ const LOOP = read('src/live/xhs-auto-loop.js');
 const LOCATE = read('src/live/xhs-locate.js');
 const MANIFEST = JSON.parse(read('manifest.json'));
 const FLAGS_CODE = read('src/content/flags.js');
+const MAIN_NET = read('src/live/xhs-card-popup-main.js');
+const DIRECT_SRC = read('src/live/xhs-card-direct.js');
 
 const CTRL_URL = 'https://pgy.xiaohongshu.com/commerce/redlive/live_center_control';
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -140,12 +142,52 @@ function makeDom(o) {
 
   /* 点击计数：分开统计「讲解」与「结束讲解」—— 点错哪一个都会现形 */
   win.__clicks = { start: 0, stop: 0, pop: 0 };
-  doc.querySelectorAll('[data-role]').forEach((b) => {
+  win.__swapped = 0;
+  /* 点击后的平台反应可配：默认改文案（真机实测形态）；
+   * popDelay 模拟「冷却标注晚一拍才渲染」，popDisabled 模拟「只置灰、不改文案」，
+   * toastAfter 模拟只回提示条。 */
+  const wireBtn = (b) => {
     b.addEventListener('click', () => {
       win.__clicks[b.getAttribute('data-role')] = (win.__clicks[b.getAttribute('data-role')] || 0) + 1;
-      if (b.getAttribute('data-role') === 'pop' && !o.noFeedback) b.textContent = '弹卡（15秒）';
+      if (b.getAttribute('data-role') !== 'pop') return;
+      if (o.toastAfter) {
+        setTimeout(() => {
+          const t = doc.createElement('div');
+          t.className = 'd-new-toast';
+          t.textContent = o.toastText || '商品卡已推送';
+          rect(t, 700, 300, 240, 38);
+          doc.body.appendChild(t);
+        }, o.toastAfter);
+      }
+      if (o.noFeedback) return;
+      if (o.popDisabled) { b.setAttribute('disabled', ''); return; }
+      const paintCool = () => { if (b.isConnected) b.textContent = '弹卡（15秒）'; };
+      if (o.popDelay) setTimeout(paintCool, o.popDelay);
+      else paintCool();
     });
-  });
+  };
+  doc.querySelectorAll('[data-role]').forEach(wireBtn);
+
+  /* swapOnHover：模拟真机「hover 才滑出」——悬停时平台把占位按钮换成真按钮（新节点）。
+   * 这正是 2026-12-03 点击无效的成因：对着旧节点 dispatch，平台没 handler。 */
+  if (o.swapOnHover) {
+    const card0 = doc.querySelector('.goods-card');
+    if (card0) {
+      card0.addEventListener('mouseover', () => {
+        const old = card0.querySelector('[data-role="pop"]');
+        if (!old) return;
+        const r0 = old.getBoundingClientRect();
+        const nb = doc.createElement('button');
+        nb.className = old.className;
+        nb.setAttribute('data-role', 'pop');
+        nb.textContent = old.textContent;
+        rect(nb, r0.left, r0.top, r0.width, r0.height);
+        old.parentNode.replaceChild(nb, old);
+        wireBtn(nb);
+        win.__swapped += 1;
+      }, { once: true });
+    }
+  }
 
   /* 几何：工具栏 y=18/30 高；卡片 195 高；讲解区在页面下方 */
   doc.querySelectorAll('#live-state,#live-state *').forEach(el => rect(el, 10, 10, 150, 30));
@@ -203,6 +245,23 @@ async function boot(o) {
 }
 
 const api = (win) => win.__DYC_XHS_LOOP__;
+
+/* 模拟页面世界探针发来的弹卡接口回执（src/live/xhs-card-popup-main.js 的 postMessage） */
+/* 替身主世界探针：收到 reactClick 命令后就回一条结果（真实实现见 xhs-card-popup-main.js） */
+const answerReact = (win, ok, why, delay) => {
+  const onMsg = (ev) => {
+    const m = ev.data;
+    if (!m || m.source !== 'DYC_XHS_POPUP_CMD' || m.type !== 'reactClick') return;
+    setTimeout(() => fireReceipt(win, { kind: 'reactResult', id: m.id, ok: ok, why: why }), delay || 50);
+  };
+  win.addEventListener('message', onMsg);
+  return () => win.removeEventListener('message', onMsg);
+};
+
+const fireReceipt = (win, o) => win.dispatchEvent(new win.MessageEvent('message', {
+  data: Object.assign({ source: 'DYC_XHS_POPUP', t: Date.now(), status: 200, ok: null, code: '', msg: '' }, o || {}),
+  source: win
+}));
 
 /* ============================================================
  * A. 落点
@@ -332,6 +391,7 @@ async function testCooldown() {
     const { win } = await boot({ lecturing: 'detail' });
     const a = api(win);
     assert.equal(a.popOnce('手动'), 'pending');
+    await sleep(300);              // 悬停前置 200ms 后才真正点击
     assert.equal(win.__clicks.pop, 1, '第一次应点一次「弹卡」');
     assert.equal(a.popOnce('手动'), 'cooling');
     assert.equal(win.__clicks.pop, 1, '冷却中又发了点击 —— 这正是会报错的写法');
@@ -354,6 +414,7 @@ async function testCooldown() {
     a._setPopAt(Date.now() - (a.POP_MIN_MS + 100));
     assert.equal(a.coolLeft(), 0);
     assert.equal(a.popOnce('手动'), 'pending');
+    await sleep(300);
     assert.equal(win.__clicks.pop, 1, '必须点「弹卡」（真机 52×28 那枚）');
     assert.equal(win.__clicks.stop, 0, '点到了「结束讲解」—— 这会把用户的讲解结束掉');
     win.close();
@@ -362,7 +423,7 @@ async function testCooldown() {
   await check('C5 播报是三段式：来源词 循环讲解', async () => {
     const { win } = await boot({ lecturing: 'detail' });
     api(win).popOnce('手动');
-    await sleep(1500);
+    await sleep(3300);            // 观察窗 3 秒，等它收尾
     const s = win.__status[win.__status.length - 1];
     assert.ok(s, '没播报');
     assert.equal(s.o.source, '循环讲解');
@@ -374,6 +435,7 @@ async function testCooldown() {
   await check('C6 讲解区也带 .goods-card 时，弹的是列表那张卡、绝不碰「结束讲解」', async () => {
     const { win } = await boot({ lecturing: 'detailCard', cards: ['春季新款连衣裙'] });
     assert.equal(api(win).popOnce('手动'), 'pending', '返回 no-btn = 又把讲解区那张卡当成目标了');
+    await sleep(300);
     assert.equal(win.__clicks.pop, 1);
     assert.equal(win.__clicks.stop, 0, '点到了讲解区的「结束讲解」');
     win.close();
@@ -383,7 +445,7 @@ async function testCooldown() {
   await check('C7 平台冷却文案一律不点击，即使本地没有冷却记录', async () => {
     for (const text of ['弹卡中', '弹卡（12秒）', '弹卡(8s)']) {
       const { win } = await boot({ lecturing: 'card', popText: text });
-      try { api(win).popOnce('自动'); assert.equal(win.__clicks.pop, 0, text); }
+      try { api(win).popOnce('自动'); await sleep(300); assert.equal(win.__clicks.pop, 0, text); }
       finally { win.close(); }
     }
   });
@@ -393,14 +455,459 @@ async function testCooldown() {
     try {
       const a = api(win);
       a._tick(); a._due(); a._tick();
-      await sleep(1500);
+      await sleep(3300);
       assert.equal(a._state().rounds, 1);
       const old = a._state().lastPopAt;
       doc.querySelector('.--color-text-title').textContent = '夏季新款真丝衬衫';
       a._tick();
       assert.equal(a._state().lastPopAt, old);
       assert.equal(a._state().rounds, 1);
-      assert.ok(a._state().nextAt > Date.now() + 29000);
+      assert.ok(a._state().nextAt > Date.now() + 26000);
+    } finally { win.close(); }
+  });
+
+  /* ★ 2026-12-03 真机：14:18:05 那条「平台未确认弹卡」——点完之后卡里既没有
+   *   冷却文案也没判置灰，1.4 秒一到就收尾。下面三条把「晚到」「只置灰」
+   *   「真没反馈」三种形态分别钉住，防止下次又把成功的弹卡判成失败。 */
+
+  await check('C9 冷却文案晚 2 秒才渲染 ⇒ 仍在观察窗内算成功', async () => {
+    const { win } = await boot({ lecturing: 'card', popDelay: 2000 });
+    try {
+      const a = api(win);
+      assert.equal(a.popOnce('自动'), 'pending');
+      await sleep(3300);
+      assert.equal(a._state().rounds, 1, '冷却标注晚到就判失败 —— 正是每轮都报「未确认」的写法');
+      assert.equal(a._state().busy, false, '收尾没清 busy');
+    } finally { win.close(); }
+  });
+
+  await check('C10 平台只把「弹卡」置灰、文案不变 ⇒ 仍算成功', async () => {
+    const { win, doc } = await boot({ lecturing: 'card', popDisabled: true });
+    try {
+      const a = api(win);
+      assert.equal(a.popOnce('自动'), 'pending');
+      await sleep(3300);
+      assert.equal(a._state().rounds, 1, '置灰也是平台冷却，认文案不认置灰就漏这一种');
+      assert.equal(doc.querySelector('[data-role="pop"]').textContent, '弹卡', '真实文案不该被测试改动');
+    } finally { win.close(); }
+  });
+
+  await check('C11 一点反馈都没有 ⇒ 不计成功，且现场必须落进诊断', async () => {
+    const { win } = await boot({ lecturing: 'card', noFeedback: true });
+    try {
+      const a = api(win);
+      win.__notes = [];
+      win.__dycDiag = { note: (src, detail, result) => win.__notes.push({ src, detail, result }) };
+      assert.equal(a.popOnce('自动'), 'pending');
+      await sleep(3300);
+      assert.equal(a._state().rounds, 0);
+      const hit = win.__notes.filter(n => /未确认弹卡/.test(n.detail + n.result)).pop();
+      assert.ok(hit, '失败了却连一条带原因的诊断都没有: ' + JSON.stringify(win.__notes));
+      /* 结果段只有 80 字：结论（api/讲解存续）必须在 r，明细（按钮尺寸）在消息盒子 */
+      assert.match(hit.result, /api:探针未应答/, '探针没握手时必须直说，不能和"探针在场但没收到回执"混为一谈');
+      /* 2026-12-03 起失败轮省略 toast 段（预算让给归因），明细走消息盒子 full */
+      assert.match(hit.result, /react:直提:通道未就绪/, '直提退路的归因必须进现场');
+      assert.match(hit.result, /仍讲/, '结果段要说明讲解断没断');
+      const s = win.__status[win.__status.length - 1];
+      assert.match(s.o.full, /弹卡\(52×28\)/, '卡内按钮明细应进消息盒子，不能挤占结果段的 80 字');
+    } finally { win.close(); }
+  });
+
+  await check('C12 平台只回一条提示条、按钮不变 ⇒ 原文必须进现场（判据这轮不改）', async () => {
+    const { win } = await boot({ lecturing: 'card', noFeedback: true, toastAfter: 600, toastText: '商品卡已推送' });
+    try {
+      const a = api(win);
+      win.__notes = [];
+      win.__dycDiag = { note: (src, detail, result) => win.__notes.push({ src, detail, result }) };
+      assert.equal(a.popOnce('自动'), 'pending');
+      await sleep(3300);
+      assert.equal(a._state().rounds, 0, '这一轮不改判据：只回提示条仍不计成功，等现场说话');
+      const hit = win.__notes.filter(n => /未确认弹卡/.test(n.detail + n.result)).pop();
+      assert.ok(hit, '没有失败诊断');
+      /* toast 原文 2026-12-03 起走消息盒子 full（r 段预算让给直提归因） */
+      const s = win.__status[win.__status.length - 1];
+      assert.match(s.o.full, /商品卡已推送/, '平台给的提示条原文没被记下来，等于又少一维线索');
+    } finally { win.close(); }
+  });
+
+  /* ★ 2026-12-03 定因：平台对弹卡不给界面回显，靠 DOM 永远判不出成功。
+   *   真机取证到 POST /live_goods/card/popup，回执才是权威凭据。下面两条钉住新判据。 */
+
+  await check('C13 接口回执 success ⇒ 界面毫无变化也必须计成功', async () => {
+    const { win } = await boot({ lecturing: 'card', noFeedback: true });
+    try {
+      const a = api(win);
+      win.__notes = [];
+      win.__dycDiag = { note: (src, detail, result) => win.__notes.push({ src, detail, result }) };
+      assert.equal(a.popOnce('自动'), 'pending');
+      fireReceipt(win, { status: 200, ok: true, code: '0' });
+      await sleep(3300);
+      assert.equal(a._state().rounds, 1, '接口说成功，界面不变就不算成功 —— 这正是三轮误判的根');
+      const s = win.__status[win.__status.length - 1];
+      assert.equal(s.t, 'success');
+      assert.match(s.o.full, /接口回执成功/, '成功文案要说清凭据来自接口，别让人以为界面变灰了');
+    } finally { win.close(); }
+  });
+
+  await check('C14 接口回执 success=false ⇒ 不计数，且平台原话进现场', async () => {
+    const { win } = await boot({ lecturing: 'card', noFeedback: true });
+    try {
+      const a = api(win);
+      win.__notes = [];
+      win.__dycDiag = { note: (src, detail, result) => win.__notes.push({ src, detail, result }) };
+      assert.equal(a.popOnce('自动'), 'pending');
+      fireReceipt(win, { status: 200, ok: false, code: '40001', msg: '弹卡过于频繁' });
+      await sleep(3300);
+      assert.equal(a._state().rounds, 0, '平台明说失败却计成功 —— 比不计数更糟');
+      const hit = win.__notes.filter(n => /平台拒绝弹卡/.test(n.result)).pop();
+      assert.ok(hit, '拒绝原因没进诊断');
+      assert.match(hit.result, /api:200\/fail\(40001\)/,
+        '结果段只有 80 字，回执必须排在最前，否则被截掉（2026-12-03 就吃过这个亏）');
+      const s = win.__status[win.__status.length - 1];
+      assert.match(s.o.full, /弹卡过于频繁/, '平台原话没留下，用户只能看到"失败"两个字');
+    } finally { win.close(); }
+  });
+
+  await check('C16 悬停唤出浮层后，必须点新渲染的按钮而不是悬停前那颗', async () => {
+    const { win } = await boot({ lecturing: 'card', swapOnHover: true });
+    try {
+      const a = api(win);
+      assert.equal(a.popOnce('自动'), 'pending');
+      await sleep(400);
+      assert.equal(win.__swapped, 1, '悬停没触发平台换节点 —— 这个用例就白设了');
+      assert.equal(win.__clicks.pop, 1,
+        '点在了悬停前的旧节点：平台没挂 handler，请求根本不会发出（2026-12-03 真机就是这个）');
+    } finally { win.close(); }
+  });
+
+  await check('C19 主世界自己按「结束讲解 + 弹卡」定位，key 对不上也要找得到', async () => {
+    for (const mode of ['card', 'detailCard']) {
+      const { win } = await boot({ lecturing: mode });
+      try {
+        win.eval(MAIN_NET);
+        /* 故意传一个永远匹配不上 href 的 key —— r6 真机就是败在这 */
+        const pick = win.__dycXhsPopupPick('data-goods-id-不存在的key');
+        assert.ok(pick && pick.btn, mode + '：key 对不上就找不到卡，等于整轮空转');
+        assert.equal(pick.btn.getAttribute('data-role'), 'pop', mode + '：找错按钮了');
+      } finally { win.close(); }
+    }
+  });
+
+  await check('C22 事件委托在行上 ⇒ 以按钮为 target 调用，且不补合成点击', async () => {
+    const { win, doc } = await boot({ lecturing: 'card' });
+    try {
+      win.eval(MAIN_NET);
+      const btn = doc.querySelector('[data-role="pop"]');
+      const row = btn.parentElement;
+      let seen = null;
+      row._vei = { click: function (e) { seen = e; } };
+      const a = api(win);
+      fireReceipt(win, { kind: 'ready' });
+      assert.equal(a.popOnce('自动'), 'pending');
+      await sleep(800);
+      if (!seen) {
+        console.log('DEBUG C22:', JSON.stringify({
+          ready: win.__DYC_XHS_LOOP__._state(),
+          reactField: (win.__notes || []).length,
+          directAvail: typeof win.__DYC_XHS_CARD_DIRECT__,
+          pick: !!win.__dycXhsPopupPick
+        }));
+        console.log('DEBUG C22 state react:', (win.__DYC_XHS_LOOP__._state(), 'n/a'));
+      }
+      assert.ok(seen, '委托层 handler 没被调用 —— 按钮 0 键时事件就在上层');
+      assert.equal(seen.target, btn, 'target 不是按钮 ⇒ 平台会认错商品');
+      assert.equal(win.__clicks.pop, 0, '接管成功后不该再补合成点击');
+    } finally { win.close(); }
+  });
+
+  await check('C23 全链都没有处理器 ⇒ 指纹必须覆盖祖先层', async () => {
+    const { win } = await boot({ lecturing: 'card', noFeedback: true });
+    try {
+      win.eval(MAIN_NET);
+      const a = api(win);
+      win.__notes = [];
+      win.__dycDiag = { note: (src, detail, result) => win.__notes.push({ src, detail, result }) };
+      fireReceipt(win, { kind: 'ready' });
+      assert.equal(a.popOnce('自动'), 'pending');
+      await sleep(3600);
+      const hit = win.__notes.filter(n => /未确认弹卡/.test(n.result)).pop();
+      assert.ok(hit, '没有失败诊断');
+      assert.match(hit.result, /fp:btn:/, '指纹只看按钮自己，等于没看委托层');
+      assert.match(hit.result, /up1:/, '指纹没往上走一层');
+    } finally { win.close(); }
+  });
+
+  await check('C20 Vue3 形态（_vei invoker）也能接管成功', async () => {
+    const { win, doc } = await boot({ lecturing: 'card' });
+    try {
+      win.eval(MAIN_NET);
+      let called = 0;
+      const btn = doc.querySelector('[data-role="pop"]');
+      const invoker = function () { called += 1; };
+      invoker.value = () => { called += 1; };
+      btn._vei = { click: invoker };
+      const a = api(win);
+      fireReceipt(win, { kind: 'ready' });
+      assert.equal(a.popOnce('自动'), 'pending');
+      await sleep(800);
+      assert.equal(called, 1, 'Vue3 的 _vei invoker 没被调用 —— 这页是 Vue 而不是 React');
+      assert.equal(win.__clicks.pop, 0, '接管成功后不该再补合成点击');
+    } finally { win.close(); }
+  });
+
+  await check('C21 三层都没有处理器 ⇒ 现场必须给出机制指纹', async () => {
+    const { win } = await boot({ lecturing: 'card', noFeedback: true });
+    try {
+      win.eval(MAIN_NET);
+      const a = api(win);
+      win.__notes = [];
+      win.__dycDiag = { note: (src, detail, result) => win.__notes.push({ src, detail, result }) };
+      fireReceipt(win, { kind: 'ready' });
+      assert.equal(a.popOnce('自动'), 'pending');
+      await sleep(3600);
+      const hit = win.__notes.filter(n => /未确认弹卡/.test(n.result)).pop();
+      assert.ok(hit, '没有失败诊断');
+      assert.match(hit.result, /react:失败:无处理器/, '接管失败原因没留下');
+      assert.match(hit.result, /fp:/, '没有机制指纹 —— 下次还得猜是 React 还是 Vue');
+    } finally { win.close(); }
+  });
+
+  await check('C24 探针学到的请求参数要存进 sessionStorage，且轨迹记一条', async () => {
+    const { win } = await boot({ lecturing: 'card', noFeedback: true });
+    try {
+      const a = api(win);
+      win.__notes = [];
+      win.__dycDiag = { note: (src, detail, result) => win.__notes.push({ src, detail, result }) };
+      fireReceipt(win, {
+        kind: 'learn',
+        req: { os: '2', room_id: 'R123', contract_id: 'C456' }
+      });
+      await sleep(50);
+      const saved = win.sessionStorage.getItem('dycXhsPopupParams');
+      assert.ok(saved, '学到的参数没存下来 —— 直提接口没有料');
+      const j = JSON.parse(saved);
+      assert.equal(j.os, '2'); assert.equal(j.room_id, 'R123'); assert.equal(j.contract_id, 'C456');
+      const hit = win.__notes.filter(n => /弹卡参数已学到/.test(n.detail)).pop();
+      assert.ok(hit, '学到参数这件事得让用户知道');
+      assert.match(hit.result, /os=2/, '学到了什么要写清楚');
+    } finally { win.close(); }
+  });
+
+  /* 直提替身：search 返回当前商品的合约ID，popup 按配置回成功/拒绝 */
+  const stubProbe = (win, o) => {
+    win.__DYC_STOCK_PROBE__ = {
+      apiParams: async () => ({ room_id: 'R9', scene_id: '6' }),
+      sendRequest: async (url, opt) => {
+        if (/cps_goods\/search/.test(url)) return { status: 200, text: JSON.stringify({
+          data: { items: [{ goods_id: { new_item_id: 'K1', contract_id: 'CT9' },
+                            goods_view_info: { title: '商品甲' } }] }
+        }) };
+        if (/card\/popup/.test(url)) return { status: 200, text: JSON.stringify({
+          success: o.popOk === false ? false : true,
+          msg: o.popOk === false ? '' : 'ok',
+          data: { result: o.popOk === false
+            ? { success: false, code: 40001, message: '弹卡过于频繁' }
+            : { success: true, code: 0 } }
+        }) };
+        return { status: 404, text: '' };
+      }
+    };
+  };
+
+  await check('C25 直提：参数齐全时复刻请求，成功计一轮且零合成点击', async () => {
+    const { win } = await boot({ lecturing: 'card' });
+    try {
+      win.eval(MAIN_NET); win.eval(DIRECT_SRC);
+      stubProbe(win, {});
+      fireReceipt(win, { kind: 'ready' });
+      win.sessionStorage.setItem('dycXhsPopupParams',
+        JSON.stringify({ os: '3', room_id: 'R9', contract_id: 'CT9' }));
+      const a = api(win);
+      assert.equal(a.popOnce('自动'), 'pending');
+      await sleep(400);
+      assert.equal(win.__clicks.pop, 0, '直提成功还去点按钮，可能弹两张卡');
+      await sleep(3600);
+      assert.equal(a._state().rounds, 1);
+      const s = win.__status[win.__status.length - 1];
+      assert.match(s.o.full, /接口回执成功/);
+    } finally { win.close(); }
+  });
+
+  await check('C26 直提被平台拒绝 ⇒ 不计成功，原话进消息盒子', async () => {
+    const { win } = await boot({ lecturing: 'card' });
+    try {
+      win.eval(MAIN_NET); win.eval(DIRECT_SRC);
+      stubProbe(win, { popOk: false });
+      fireReceipt(win, { kind: 'ready' });
+      win.sessionStorage.setItem('dycXhsPopupParams',
+        JSON.stringify({ os: '3', room_id: 'R9', contract_id: 'CT9' }));
+      const a = api(win);
+      assert.equal(a.popOnce('自动'), 'pending');
+      await sleep(4200);
+      assert.equal(a._state().rounds, 0, '平台拒绝却计成功，比不计数更糟');
+      const s = win.__status[win.__status.length - 1];
+      assert.match(s.o.full, /弹卡过于频繁/, '平台原话没进消息盒子');
+    } finally { win.close(); }
+  });
+
+  await check('C27 没学过参数 ⇒ 静默退回点击路径，不发直提', async () => {
+    const { win } = await boot({ lecturing: 'card', noFeedback: true });
+    try {
+      win.eval(MAIN_NET); win.eval(DIRECT_SRC);
+      fireReceipt(win, { kind: 'ready' });
+      const a = api(win);
+      assert.equal(a.popOnce('自动'), 'pending');
+      await sleep(700);
+      assert.equal(win.__clicks.pop, 1, '没学过参数就该走老点击路径');
+    } finally { win.close(); }
+  });
+
+  await check('C28 search 搜不到商品 ⇒ 退回点击且现场写明 items 数', async () => {
+    const { win } = await boot({ lecturing: 'card', noFeedback: true });
+    try {
+      win.eval(MAIN_NET); win.eval(DIRECT_SRC);
+      win.__DYC_STOCK_PROBE__ = {
+        apiParams: async () => ({}),
+        sendRequest: async () => ({ status: 200, text: JSON.stringify({ data: { items: [] } }) })
+      };
+      fireReceipt(win, { kind: 'ready' });
+      win.sessionStorage.setItem('dycXhsPopupParams',
+        JSON.stringify({ os: '3', room_id: 'R9', contract_id: 'CT9' }));
+      const a = api(win);
+      win.__notes = [];
+      win.__dycDiag = { note: (src, detail, result) => win.__notes.push({ src, detail, result }) };
+      assert.equal(a.popOnce('自动'), 'pending');
+      await sleep(900);
+      assert.equal(win.__clicks.pop, 1, '搜不到就该退回点击，不能整轮空转');
+      await sleep(3600);
+      const hit = win.__notes.filter(n => /未确认弹卡/.test(n.result)).pop();
+      assert.ok(hit && /search无此商品\(items=0,id:无\)/.test(hit.result),
+        '直提内部缺了什么必须写明，不能再来一次「条件不足」');
+    } finally { win.close(); }
+  });
+
+  await check('C29 search 返回非 JSON ⇒ 现场带响应长度与前缀，并标注 key 形态', async () => {
+    const { win } = await boot({ lecturing: 'card', noFeedback: true });
+    try {
+      win.eval(MAIN_NET); win.eval(DIRECT_SRC);
+      win.__DYC_STOCK_PROBE__ = {
+        apiParams: async () => ({ room_id: 'R9' }),
+        sendRequest: async () => ({ status: 200, text: '<!DOCTYPE html><html>风控页</html>' })
+      };
+      fireReceipt(win, { kind: 'ready' });
+      win.sessionStorage.setItem('dycXhsPopupParams',
+        JSON.stringify({ os: '3', room_id: 'R9', contract_id: 'CT9' }));
+      const a = api(win);
+      win.__notes = [];
+      win.__dycDiag = { note: (src, detail, result) => win.__notes.push({ src, detail, result }) };
+      assert.equal(a.popOnce('自动'), 'pending');
+      await sleep(900);
+      assert.equal(win.__clicks.pop, 1, '非 JSON 就退回点击');
+      await sleep(3600);
+      const hit = win.__notes.filter(n => /未确认弹卡/.test(n.result)).pop();
+      assert.ok(hit, '没有失败诊断');
+      assert.match(hit.result, /search非JSON:len=31,前:<!DOCTYPE/,
+        '响应长度没带回来: ' + JSON.stringify(hit));
+      assert.match(hit.result, /前:<!DOCTYPE html>/, '响应前缀没带回来');
+      assert.match(hit.result, /key:文本3字/, 'key 是 ID 还是标题必须写明 —— 它决定 search 的 query 对不对');
+    } finally { win.close(); }
+  });
+
+  await check('C30 readId 拿到精确 ID ⇒ search 必须按 ID 查（标题搜会撞截断）', async () => {
+    const { win } = await boot({ lecturing: 'card' });
+    try {
+      win.eval(MAIN_NET); win.eval(DIRECT_SRC);
+      let searchedUrl = '', popupBody = null;
+      win.__DYC_XHS_READ_ID__ = () => ({ id: 'a1b2c3d4e5f6a7b8c9d0e1f2', from: 'hex' });
+      win.__DYC_STOCK_PROBE__ = {
+        apiParams: async () => ({ room_id: 'OLD-ROOM' }),
+        sendRequest: async (url, opt) => {
+          if (/cps_goods\/search/.test(url)) {
+            searchedUrl = url;
+            return { status: 200, text: JSON.stringify({ data: { items: [
+              { goods_id: { new_item_id: 'a1b2c3d4e5f6a7b8c9d0e1f2', contract_id: 'CT9' } }
+            ] } }) };
+          }
+          if (/card\/popup/.test(url)) {
+            popupBody = JSON.parse(opt.body);
+            return { status: 200, text: JSON.stringify({
+              success: true, data: { result: { success: true, code: 0 } } }) };
+          }
+          return { status: 404, text: '' };
+        }
+      };
+      fireReceipt(win, { kind: 'ready' });
+      win.sessionStorage.setItem('dycXhsPopupParams',
+        JSON.stringify({ os: '3', room_id: 'R9', contract_id: 'CT9' }));
+      const a = api(win);
+      win.__notes = [];
+      win.__dycDiag = { note: (src, detail, result) => win.__notes.push({ src, detail, result }) };
+      assert.equal(a.popOnce('自动'), 'pending');
+      await sleep(4100);
+      if (!popupBody) {
+        console.log('DEBUG state:', JSON.stringify(a._state()));
+        console.log('DEBUG notes:', JSON.stringify(win.__notes));
+        console.log('DEBUG searchedUrl:', searchedUrl);
+      }
+      assert.match(searchedUrl, /query=a1b2c3d4e5f6a7b8c9d0e1f2/, 'search 没按精确 ID 查');
+      assert.match(searchedUrl, /room_id=R9/, 'search 的场次必须是学习值（apiParams 可能是备播池）');
+      if (!popupBody) {
+        console.log('DEBUG notes:', JSON.stringify(win.__notes));
+        console.log('DEBUG searchedUrl:', searchedUrl);
+      }
+      assert.equal(popupBody && popupBody.room_id, 'R9', 'popup 的 room_id 用错场次：回执 success 但观众端不会弹卡');
+      assert.equal(popupBody.contract_id, 'CT9');
+      assert.equal(popupBody.operate_source, 3);
+      assert.equal(a._state().rounds, 1);
+    } finally { win.close(); }
+  });
+
+  await check('C17 接管成功 ⇒ 绝不再补合成点击（否则会弹两次）', async () => {
+    const { win } = await boot({ lecturing: 'card' });
+    try {
+      const a = api(win);
+      fireReceipt(win, { kind: 'ready' });
+      answerReact(win, true, 'onClick');
+      assert.equal(a.popOnce('自动'), 'pending');
+      await sleep(600);
+      assert.equal(win.__clicks.pop, 0, '接管成功后仍派发合成点击 —— 平台可能弹两张卡');
+      fireReceipt(win, { status: 200, ok: true, code: '0' });
+      await sleep(2600);
+      assert.equal(a._state().rounds, 1);
+    } finally { win.close(); }
+  });
+
+  await check('C18 接管失败 ⇒ 退回合成点击，且失败原因进现场', async () => {
+    const { win } = await boot({ lecturing: 'card', noFeedback: true });
+    try {
+      const a = api(win);
+      win.__notes = [];
+      win.__dycDiag = { note: (src, detail, result) => win.__notes.push({ src, detail, result }) };
+      fireReceipt(win, { kind: 'ready' });
+      answerReact(win, false, '没有 React props');
+      assert.equal(a.popOnce('自动'), 'pending');
+      await sleep(700);
+      assert.equal(win.__clicks.pop, 1, '接管不了就什么都不做 —— 等于整轮空转');
+      await sleep(2700);
+      const hit = win.__notes.filter(n => /未确认弹卡/.test(n.result)).pop();
+      assert.ok(hit, '没有失败诊断');
+      assert.match(hit.result, /react:失败:没有 React props/, '接管失败的原因必须留下，否则又要猜一轮');
+    } finally { win.close(); }
+  });
+
+  await check('C15 探针在场但没收到回执 ⇒ 现场必须能和"探针未应答"分开', async () => {
+    const { win } = await boot({ lecturing: 'card', noFeedback: true });
+    try {
+      const a = api(win);
+      win.__notes = [];
+      win.__dycDiag = { note: (src, detail, result) => win.__notes.push({ src, detail, result }) };
+      fireReceipt(win, { kind: 'ready' });          // 只是握手，没有回执
+      assert.equal(a.popOnce('自动'), 'pending');
+      await sleep(3300);
+      const hit = win.__notes.filter(n => /未确认弹卡/.test(n.result)).pop();
+      assert.ok(hit, '没有失败诊断');
+      assert.match(hit.result, /api:未收到回执\(探针在场\)/,
+        '探针在场却没回执，说明 hook 没命中这条请求 —— 和"探针没装上"是两种修法');
     } finally { win.close(); }
   });
 
@@ -600,25 +1107,27 @@ async function testSettings() {
 async function testAdaptedLoop() {
   console.log('\nI. 小红书完整循环适配');
   const clockFor = () => ({now: Date.now()});
-  const confirm = (a, clock) => { clock.now += 1500; a._checkPending(); };
+  /* 观察窗 3 秒（2026-12-03 从 1.4 秒延长）—— 假时钟必须走过整个窗口才算收尾 */
+  const confirm = (a, clock) => { clock.now += 3100; a._checkPending(); };
   await check('I1 非讲解商品也有弹卡按钮，只能点击带结束讲解的目标', async () => {
     const { win, doc } = await boot({lecturing: 'card'});
     try {
       const other = doc.querySelectorAll('.goods-card')[1].querySelector('[data-role="start"]');
       other.textContent = '弹卡';
       api(win).popOnce('自动');
+      await sleep(300);
       assert.equal(win.__clicks.pop, 1); assert.equal(win.__clicks.start, 0); assert.equal(win.__clicks.stop, 0);
     } finally { win.close(); }
   });
   await check('I2 点击后只有同一商品进入平台冷却才计数，而且只计一次', async () => {
     const clock = clockFor(); const {win} = await boot({lecturing:'card',clock});
-    try { const a=api(win); a.popOnce('自动'); assert.equal(a._state().rounds,0);
+    try { const a=api(win); a.popOnce('自动'); await sleep(300); assert.equal(a._state().rounds,0);
       confirm(a,clock); a._checkPending(); assert.equal(a._state().rounds,1); assert.equal(a._state().busy,false);
     } finally {win.close();}
   });
   await check('I3 观察期间平台拒绝，即使按钮变冷却也不计数', async () => {
     const clock=clockFor(); const {win,doc}=await boot({lecturing:'card',clock});
-    try { const a=api(win); a.popOnce('自动'); const toast=doc.createElement('div');
+    try { const a=api(win); a.popOnce('自动'); await sleep(300); const toast=doc.createElement('div');
       toast.className='d-new-toast'; toast.textContent='操作太频繁，请稍后再试'; rect(toast,0,0,200,30); doc.body.appendChild(toast);
       confirm(a,clock); assert.equal(a._state().rounds,0); assert.equal(a._state().busy,false);
       const at=a._state().lastPopAt; clock.now+=1000; a._tick(); assert.equal(a._state().lastPopAt,at,'同一条旧提示不能反复续冷却');
@@ -628,7 +1137,7 @@ async function testAdaptedLoop() {
     const clock=clockFor(); const {win}=await boot({lecturing:'card',clock,store:{dybXhsLoopAuto:true,dybXhsLoopTier:45}});
     try { const a=api(win); win.Math.random=()=>0; a._tick();
       assert.equal(a._state().nextAt-clock.now,45000); clock.now+=44999; a._tick(); assert.equal(win.__clicks.pop,0);
-      clock.now+=1; a._tick(); assert.equal(win.__clicks.pop,1);
+      clock.now+=1; a._tick(); await sleep(300); assert.equal(win.__clicks.pop,1);
       for (let j=0;j<4;j++) { win.Math.random=()=> (j+0.1)/4; assert.equal(a._intervalMs(),(45+j)*1000); }
     } finally {win.close();}
   });
@@ -644,6 +1153,7 @@ async function testAdaptedLoop() {
     const clock=clockFor(); const {win}=await boot({lecturing:'card',clock,store:{dybXhsLoopAuto:true}});
     try { const a=api(win); assert.ok(win.__runtimeMessages.some(m=>m.type==='dyc:beatEnsure'));
       a._tick(); a._due(); clock.now+=300; win.__beatListener({type:'dyc:beat'}); win.__beatListener({type:'dyc:beat'});
+      await sleep(300);
       assert.equal(win.__clicks.pop,1); a._setAuto(false); assert.equal(a._state().busy,false);
       assert.equal(win.__runtimeMessages.at(-1).type,'dyc:beatOff'); confirm(a,clock); assert.equal(a._state().rounds,0);
     } finally {win.close();}
@@ -704,7 +1214,7 @@ async function testOfflineAndPanel() {
   await check('J2 观察窗内下播，取消待确认动作、不增加次数并注销拍点', async () => {
     const clock={now:Date.now()}; const {win,doc}=await boot({lecturing:'card',clock,store:{dybXhsLoopAuto:true}});
     try {
-      const a=api(win); a.popOnce('自动');
+      const a=api(win); a.popOnce('自动'); await sleep(300);
       const state=doc.createElement('span'); state.textContent='未开播'; rect(state,0,0,100,30);doc.querySelector('.control-container').prepend(state);
       clock.now+=1500; a._checkPending();
       assert.equal(a._state().rounds,0);assert.equal(a._state().busy,false);assert.equal(a._state().nextAt,0);
@@ -754,9 +1264,10 @@ async function testOfflineAndPanel() {
     const { win } = await boot({ lecturing: 'card', noFeedback: true });
     try {
       api(win).popOnce('自动');
+      await sleep(300);
       assert.equal(win.__clicks.pop, 1);
       assert.equal(api(win)._state().rounds, 0, '只发了点击就计成功，没有等平台冷却反馈');
-      await sleep(1600);
+      await sleep(3300);          // 整个观察窗过完，仍然不许计成功
       assert.equal(api(win)._state().rounds, 0);
       assert.equal(win.__status.filter(s => s.t === 'success').length, 0);
     } finally { win.close(); }

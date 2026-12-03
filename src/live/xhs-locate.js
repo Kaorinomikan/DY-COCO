@@ -76,6 +76,8 @@
 
   var CARD_SEL = '.goods-card';
   var LIST_SEL = '.goods-card-list';
+  /* 页面最外层滚动容器：定位时它要停在购物车底部（2026-12-03 用户令）。 */
+  var OUTER_SEL = '.control-container';
   var INDEX_SEL = '.goods-card__index';
   var TITLE_SEL = '.goods-card__title-block';
 
@@ -314,9 +316,15 @@
   }
 
   /**
-   * 把卡片滚到列表可视区中间，并把外层容器归位到能看见它。
+   * 把卡片滚到「外框实际露出的那一段列表」中间，并把最外框收到底部。
+   *
+   * 2026-12-03 用户令：定位时最外框（.control-container）要自动停在购物车
+   *   底部，保持购物车面板全貌可见；不再按「卡片是否被挤出」零散微调。
+   *   外框收底会裁掉列表顶部一截，所以居中要以「列表 ∩ 外框」的可见区
+   *   为准 —— 仍按整个列表高度居中，卡片会落到被裁掉的那段里。
+   *
    * @param {Element} card
-   * @param {Function} cb  cb(ok) —— ok=false 表示落点没站住（已被平台改回）
+   * @param {Function} cb  cb(ok) —— ok=false 表示列表落点没站住（已被平台改回）
    */
   function reveal(card, cb) {
     cancelAnims();
@@ -324,27 +332,39 @@
     var list = card.closest ? card.closest(LIST_SEL) : null;
     if (!list) list = document.querySelector(LIST_SEL);
 
+    /* ① 外框先收底：可见区稳定后再算列表落点（顺序不能反）。 */
+    var outer = card.closest ? card.closest(OUTER_SEL) : null;
+    if (!outer) outer = outerScroller(card, 0);
+    if (outer && isScrollable(outer)) {
+      try { outer.scrollTop = maxTop(outer); } catch (e0) { /* 忽略 */ }
+    }
+
     var target = 0;
     if (list) {
       var cr = card.getBoundingClientRect();
       var lr = list.getBoundingClientRect();
       var offset = cr.top - lr.top + list.scrollTop;
-      target = offset - (list.clientHeight - cr.height) / 2;
+
+      /* 列表顶部被外框裁掉的高度（vTop）与剩余可见高度（vHeight）。 */
+      var vTop = 0;
+      var vHeight = list.clientHeight;
+      if (outer && outer.isConnected) {
+        var or = outer.getBoundingClientRect();
+        var cut = or.top - lr.top;
+        var visible = Math.min(lr.bottom, or.bottom) - Math.max(lr.top, or.top);
+        if (cut > 0) vTop = cut;
+        if (visible > 80) vHeight = visible;
+      }
+
+      target = offset - vTop - (vHeight - cr.height) / 2;
       target = Math.max(0, Math.min(target, maxTop(list)));
       animateTo(list, target);
     }
 
     setTimeout(function () {
-      // 外层（.control-container 之类，可滚距离很小）：卡片被挤出视口才动它
-      var outer = outerScroller(card, 0);
-      if (outer) {
-        var r = card.getBoundingClientRect();
-        var er = outer.getBoundingClientRect();
-        if (r.top < er.top + 8) {
-          try { outer.scrollTop += (r.top - er.top - 8); } catch (e) { /* 忽略 */ }
-        } else if (r.bottom > er.bottom - 8) {
-          try { outer.scrollTop += (r.bottom - er.bottom + 8); } catch (e2) { /* 忽略 */ }
-        }
+      /* ② 外框再压一次：平台常在下一拍把 scrollTop 写回去。 */
+      if (outer && outer.isConnected && isScrollable(outer)) {
+        try { outer.scrollTop = maxTop(outer); } catch (e1) { /* 忽略 */ }
       }
 
       setTimeout(function () {

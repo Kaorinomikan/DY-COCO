@@ -223,12 +223,80 @@ async function testScroll() {
     assert.equal(cmt.scrollTop, 120, '评论区被带着滚了 —— 用户明确要求不牵涉评论区');
     assert.equal(ctrl.scrollTop, 135, '划线的外层页面滚动条也必须到底');
 
-    /* 上滑同理：列表归零，评论保持原值 */
+    /* 上滑：列表归零，外框**保持**在底部（2026-12-03 用户令：只有停在底部
+     * 才看得见购物车全貌），评论保持原值 */
     doc.getElementById('dyb-xhs-scroll').querySelector('[data-role="up"]').click();
     await sleep(420);
     assert.equal(list.scrollTop, 0, '商品列表应回到顶');
-    assert.equal(ctrl.scrollTop, 0, '划线的外层页面滚动条也必须回顶');
+    assert.equal(ctrl.scrollTop, 135, '外框必须保持底部，不许跟着回顶 —— 否则购物车被切掉');
     assert.equal(cmt.scrollTop, 120, '上滑也不许动评论区');
+    win.close();
+  });
+
+  await check('搜索：输入过程中不滚，回车/点搜索按钮后才收回底部', async () => {
+    /* 2026-12-03 用户第二次口径：边打字边把页面拉走很唐突，
+     * 只有真正开始搜商品（回车 / 点搜索按钮）之后才收外框。 */
+    const { win, doc } = makeDom('<!doctype html><body>'
+      + '<div id="ctrl" class="control-container">'
+      + '<div class="toolbar"><input id="q" placeholder="请输入商品名称、序号或ID">'
+      + '<button id="go" title="搜索">搜索</button></div>'
+      + '<div id="list" class="goods-card-list"></div>'
+      + '</div></body>');
+    const ctrl = doc.getElementById('ctrl');
+    const list = doc.getElementById('list');
+    ctrl.style.overflowY = 'auto';
+    list.style.overflowY = 'auto';
+    geo(ctrl, { clientHeight: 849, scrollHeight: 984, clientWidth: 1440, scrollWidth: 1440, scrollTop: 0 });
+    geo(list, { clientHeight: 711, scrollHeight: 28382, clientWidth: 1112, scrollWidth: 1112, scrollTop: 500 });
+
+    win.__flags = { xhsScrollBtns: true, xhsBackToTop: true, xhsBackToBottom: true };
+    win.eval(SCROLL);
+    await sleep(30);
+
+    /* ① 只输入：一个字都不许滚 */
+    const q = doc.getElementById('q');
+    q.value = '连衣';
+    q.dispatchEvent(new win.Event('input', { bubbles: true }));
+    await sleep(900);
+    assert.equal(ctrl.scrollTop, 0, '输入过程中不许滚动外框（太唐突）');
+
+    /* ② 回车提交：开始搜了才归底 */
+    q.value = '连衣裙';
+    q.dispatchEvent(new win.KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+    await sleep(1100);                // 500 落定 + 300 动画 + 余量
+    assert.equal(ctrl.scrollTop, 135, '回车提交搜索后外框必须收回底部');
+
+    /* ③ 点搜索按钮：同样归底 */
+    ctrl.scrollTop = 0;
+    doc.getElementById('go').click();
+    await sleep(1100);
+    assert.equal(ctrl.scrollTop, 135, '点搜索按钮后外框必须收回底部');
+
+    /* ④ 扩展自己的控件不受影响 */
+    ctrl.scrollTop = 0;
+    const own = doc.createElement('input');
+    own.setAttribute('data-dyc-skip', '1');
+    ctrl.appendChild(own);
+    own.value = '3';
+    own.dispatchEvent(new win.KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+    await sleep(1100);
+    assert.equal(ctrl.scrollTop, 0, '扩展自己的输入框不许触发外框滚动');
+    win.close();
+  });
+
+  await check('列表不可滚时外框是唯一目标：上滑到顶照常回顶（功能不许失效）', async () => {
+    const { win, doc } = makeDom('<!doctype html><body>'
+      + '<div id="box" class="control-container"></div></body>');
+    const box = doc.getElementById('box');
+    box.style.overflowY = 'auto';
+    geo(box, { clientHeight: 849, scrollHeight: 984, clientWidth: 1440, scrollWidth: 1440, scrollTop: 135 });
+
+    win.__flags = { xhsScrollBtns: true, xhsBackToTop: true, xhsBackToBottom: true };
+    win.eval(SCROLL);
+    await sleep(30);
+    doc.getElementById('dyb-xhs-scroll').querySelector('[data-role="up"]').click();
+    await sleep(420);
+    assert.equal(box.scrollTop, 0, '没有商品列表时外框就是主目标，必须按方向回顶');
     win.close();
   });
 

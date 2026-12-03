@@ -10,8 +10,7 @@
   var API_HOST = 'https://ark.xiaohongshu.com';
   var API_SEARCH = '/api/edith/live/commerce/v1/cps_goods/search';
   var API_ADD = '/api/edith/live/commerce/live/center/goods/add';
-  var DEFAULT_SOURCE = '4';   // 取样实测值
-  var DEFAULT_SCENE = '6';    // 取样实测值
+  var DEFAULT_SCENE = '6';    // 平台自己就带 scene_id=6（2026-12-03 取样）
   var enabled = false, busy = false, generation = 0;
   var button = null, slot = null, addAnchor = null, observer = null, sizeObserver = null;
   var mountTimer = null, feedbackTimer = null;
@@ -195,9 +194,13 @@
   function sleep(ms) { return new Promise(function (r) { setTimeout(r, ms); }); }
   function searchUrl(id, params) {
     var query = new URLSearchParams();
-    query.set('source', (params && params.source) || DEFAULT_SOURCE);
+    /* 照抄平台自己那条 search：2026-12-03 取样里平台已**不带 source**
+     * （参数只有 query / plan_id / room_id / scene_id / query_param），
+     * 只带 room_id。硬塞一个来源会让服务端分池，和平台实际请求不一致。 */
+    if (params && params.source) query.set('source', params.source);
     query.set('scene_id', (params && params.scene_id) || DEFAULT_SCENE);
     if (params && params.plan_id) query.set('plan_id', params.plan_id);
+    if (params && params.room_id) query.set('room_id', params.room_id);
     query.set('query', id);
     query.set('query_param', JSON.stringify({ page: 1, limit: 10 }));
     return API_HOST + API_SEARCH + '?' + query.toString();
@@ -270,16 +273,28 @@
         img: view.image || ''
       }]
     };
+    /* 开播后必须带本场 room_id：平台自己的加车请求体第一项就是它（2026-12-03
+     * 取样）。不带时服务端把这次写操作当成改**备播内容**，直播中直接拒
+     * （HTTP 200 + code 4020「正在直播, 无法操作备播内容」）。
+     * 备播态可能拿不到 room_id，那就保持原样不带，备播加车本来就能过。 */
+    if (params && params.room_id) body.room_id = params.room_id;
     var added = await probe.sendRequest(API_HOST + API_ADD, {
       method: 'POST', body: JSON.stringify(body), credentials: true
     });
     guard(token);
     var reply = parseReply(added, '加车');
     if (!reply || reply.success !== true) {
+      var code = reply && reply.code != null ? reply.code : '';
       var suspect = suspectReason(hit);
+      var note = '';
+      if (code === 4020 || code === '4020') {
+        note = params && params.room_id
+          ? '｜本场 room_id 已带上仍被拒，属平台开播期限制'
+          : '｜没拿到本场 room_id：先点一次「添加商品」再重试，或刷新中控台';
+      }
       var refused = new Error('平台未确认加车' + platformWhy(added, reply) + '｜' + stateBrief(hit) +
-        (suspect ? '｜疑似：' + suspect : ''));
-      refused.label = '添加失败 · 平台拒绝';
+        (suspect ? '｜疑似：' + suspect : '') + note);
+      refused.label = code === 4020 || code === '4020' ? '添加失败 · 场次未对上' : '添加失败 · 平台拒绝';
       throw refused;
     }
 
