@@ -42,6 +42,14 @@
   var HEARTBEAT_MS = 1000;                    // 控件落点自愈
   var WARN_AFTER = 6;                         // 插不上 6 秒就报一次人话
 
+  /* ★ 2026-12-03 用户：「这个循环讲解的控制台不要浮动在我的图片上面」。
+   *   落点原本只跟「添加分类」那一行居中走，而分类行紧贴商品列表顶边 ——
+   *   30px 高的条常常压在第一排商品图与商品名上（诊断：控件 282~312，
+   *   首张卡片的商品图从 ~307 起）。⇒ 给底边一条硬下界：
+   *   不许进入商品列表，留 LIST_CLEAR 像素。只压不放：上方工具栏本来就是
+   *   控件的地盘，抬高它反而会去盖平台标题。 */
+  var LIST_CLEAR = 6;
+
   var TIER_KEY = 'dybXhsLoopTier';
   var AUTO_KEY = 'dybXhsLoopAuto';
   var POP_AT_KEY = 'dybXhsPopAt';             // 上次成功弹卡的时间戳（跨刷新）
@@ -135,6 +143,7 @@
   var seenToasts = new WeakMap();
   var platformWaitUntil = 0;
   var offAir = false;
+  var lastLift = 0;             // 上一拍为了避开商品列表上移了多少 px（只在变化时记诊断）
 
   /* ==========================================================
    * 三、小工具
@@ -1211,6 +1220,18 @@
     return null;
   }
 
+  /**
+   * 商品列表的顶边（视口坐标）。列表不在 / 量不到时返回 null。
+   * 用列表容器而不是卡片：卡片会被虚拟滚动换掉，容器顶边是稳定边界。
+   */
+  function listTopOf() {
+    var list = $(LIST_SEL);
+    if (!list) return null;
+    var r;
+    try { r = list.getBoundingClientRect(); } catch (e) { return null; }
+    return r.height > 0 ? r.top : null;
+  }
+
   // 横向沿用搜索框左边缘，竖向对齐原生分类行。
   function alignControl() {
     if (!slotEl || !slotEl.isConnected || !searchAnchor || !searchAnchor.isConnected) return;
@@ -1221,9 +1242,49 @@
     var anchor = searchAnchor.getBoundingClientRect();
     boxEl.style.left = (anchor.left - origin.left) + 'px';
     var category = visible(categoryAnchor) ? categoryAnchor.getBoundingClientRect() : null;
-    var center = category ? category.top + category.height / 2 : anchor.top - boxEl.offsetHeight / 2 - 10;
+    var boxH = boxEl.offsetHeight || 30;
+    var center = category ? category.top + category.height / 2 : anchor.top - boxH / 2 - 10;
+    /* 底边不许进商品列表（见 LIST_CLEAR 的说明）。只压不放。
+     * 列表顶已经滚到视口最上面（或已在视口外）时不压 —— 那时没有「上方工具栏」
+     * 可退，硬压会把控件顶到负坐标、直接消失。 */
+    var lt = listTopOf();
+    if (lt !== null && lt > boxH + LIST_CLEAR) {
+      var maxCenter = lt - LIST_CLEAR - boxH / 2;
+      if (center > maxCenter) {
+        var lift = Math.round(center - maxCenter);
+        center = maxCenter;
+        if (lift >= 2 && Math.abs(lift - lastLift) >= 2) {
+          lastLift = lift;
+          noteDiag('落点上移 ' + lift + 'px', '避开商品列表');
+        }
+      } else if (lastLift) {
+        lastLift = 0;                    // 列表让开了，下次重新记
+      }
+    }
     boxEl.style.top = (center - origin.top) + 'px';
     placePanel();
+  }
+
+  /* ---------- 平台浮层让位 ----------
+   * ★ 2026-12-03 用户：「包括我的抽屉啊这些不要让它浮在我上面」。
+   *   本控件 z-index 2147482500，压得过平台抽屉与弹窗；style.css 里那条
+   *   `:has(.d-drawer)` 只认两个固定类名，平台换个抽屉/弹窗就漏。
+   *   判据统一交给 overlay-guard（浮层与控件重叠 ≥35% 即让位，唯一真源），
+   *   这里只负责托管与解绑。让位形态是 visibility，不动本控件自己的 display 状态。 */
+  function bindOverlayGuard() {
+    if (!boxEl) return;
+    try {
+      var g = window.dycOverlayGuard;
+      if (g && typeof g.bind === 'function' && !boxEl.__dycGuardBound) g.bind(boxEl);
+    } catch (e) { /* 让位只是体验优化，挂不上不许影响控件 */ }
+  }
+
+  function unbindOverlayGuard() {
+    if (!boxEl) return;
+    try {
+      var g = window.dycOverlayGuard;
+      if (g && typeof g.unbind === 'function' && boxEl.__dycGuardBound) g.unbind(boxEl);
+    } catch (e) { /* 同上 */ }
   }
 
   function mount() {
@@ -1262,11 +1323,13 @@
         sizeObserver.observe(panelEl);
       }
     }
+    bindOverlayGuard();
     return true;
   }
 
   function unmount() {
     if (sizeObserver) sizeObserver.disconnect();
+    unbindOverlayGuard();
     if (slotEl) slotEl.remove();
     slotEl = searchAnchor = categoryAnchor = null;
     boxEl = mainEl = panelEl = statusEl = null;

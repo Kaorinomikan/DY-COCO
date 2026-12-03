@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "可可助手",
-  "version": "26.12.03.1",
+  "version": "26.12.04.1",
   "description": "抖音抖店、微信小店、中控台小助手",
   "permissions": [
     "storage",
@@ -382,6 +382,7 @@
       ],
       "js": [
         "src/content/flags.js",
+        "src/content/overlay-guard.js",
         "src/content/diag.js",
         "src/content/anchor.js",
         "src/content/dialog.js",

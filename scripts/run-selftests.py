@@ -63,7 +63,7 @@ SCRIPT_TARGETS = {
     'scripts/回收.sh': '自测-发布回收.py',
     'scripts/publish.sh': '自测-发布回收.py',
     'scripts/publish-github-api.py': ('自测-发布回收.py', '自测-发布提速.py'),
-    'scripts/make-dist.py': '自测-发布回收.py',
+    'scripts/make-dist.py': ('自测-发布回收.py', '自测-安装向导.py'),
     'scripts/check-sw-build.py': '自测-更新生效.js',
     # 发布基线校验（2026-11-05）：闸门本体与它的能力词表改了一处，
     # 都要跑对应自测 —— 词表失效是静默漏检，不能只靠人工记得跑。
@@ -76,6 +76,13 @@ SCRIPT_TARGETS = {
     # 入口层洁净（2026-11-23）：判据放宽/收紧都直接影响发布闸门 ——
     # 判宽了杂物放行、判窄了别家项目被拦，两种都是静默的（脚本不报错，只是结论错）。
     'scripts/check-root-clean.py': '自测-入口层洁净.py',
+    # 安装向导（2026-12-03）：反查只认 src/ 路径，向导的源码、步骤图都在 install/ 下，
+    # 不登记就永远跑不到它的自测 —— 换了图或改了向导却没人验证 exe 还能生成。
+    'scripts/make-setup.py': '自测-安装向导.py',
+    'install/setup/Program.cs': '自测-安装向导.py',
+    'install/setup/step1.png': '自测-安装向导.py',
+    'install/setup/step2.png': '自测-安装向导.py',
+    'install/setup/step3.png': '自测-安装向导.py',
 }
 
 # 一个源文件可能同时被多个自测覆盖（wt-merge.sh 既是发布闸门也是回收预检）。

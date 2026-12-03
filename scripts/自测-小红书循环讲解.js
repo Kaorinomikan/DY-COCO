@@ -320,6 +320,55 @@ async function testPlacement() {
     assert.equal(again, box, '应补回原控件及其状态');
     win.close();
   });
+
+  await check('A6 分类行贴住商品列表时，控件底边被抬到列表之上（不压商品图）', async () => {
+    const { win, doc } = await boot({ noAnchor: true });
+    try {
+      const box = doc.getElementById('dyc-xhs-loop');
+      const list = doc.querySelector('.goods-card-list');
+      assert.ok(box && list, '控件或商品列表没挂上');
+      /* 真机形态：分类行中心 44，商品列表顶边 60 ⇒ 不设下界时控件底边会到 59+ */
+      rect(doc.getElementById('add-category'), 130, 28, 55, 32);
+      rect(list, 0, 60, 1080, 500);
+      win.dispatchEvent(new win.Event('resize'));
+      await sleep(40);
+      const top = parseFloat(box.style.top);
+      assert.ok(Number.isFinite(top), '落点没算出来：' + box.style.top);
+      assert.ok(top + 15 <= 60 - 6 + 0.5,
+        '控件压进了商品列表：底边=' + (top + 15) + '，列表顶=60');
+      assert.ok(top > 0, '控件被抬出了可视区：' + top);
+    } finally { win.close(); }
+  });
+
+  await check('A7 平台抽屉盖住控件时整枚让位，抽屉关掉后自己回来', async () => {
+    const env = makeDom({ noAnchor: true });
+    env.win.eval(read('src/content/overlay-guard.js'));
+    env.win.eval(LOCATE);
+    env.win.eval(LOOP);
+    await sleep(30);
+    const { win, doc } = env;
+    try {
+      const box = doc.getElementById('dyc-xhs-loop');
+      assert.ok(box, '控件没挂上');
+      /* 控件挪进 jsdom 视口内，才量得到交集 */
+      box.getBoundingClientRect = () => ({ left: 10, top: 10, right: 140, bottom: 40, width: 130, height: 30, x: 10, y: 10 });
+      const drawer = doc.createElement('div');
+      drawer.className = 'd-drawer';
+      drawer.style.position = 'fixed';
+      drawer.style.zIndex = '120';
+      doc.body.appendChild(drawer);
+      rect(drawer, 0, 0, 300, 220);
+      /* 浮层刚开：矩形缓存必须作废，否则会拿浮层出现前的旧矩形判让位
+       * （真实链路里由各控件的 MutationObserver 调 invalidate，见 wx-window.js） */
+      win.dycOverlayGuard.invalidate();
+      await sleep(340);
+      assert.equal(box.style.visibility, 'hidden', '抽屉打开时控件仍在浮着（不许压过抽屉）');
+      drawer.remove();
+      win.dycOverlayGuard.invalidate();
+      await sleep(340);
+      assert.notEqual(box.style.visibility, 'hidden', '抽屉关掉后控件没有自己回来');
+    } finally { win.close(); }
+  });
 }
 
 /* ============================================================
@@ -1065,6 +1114,15 @@ async function testListing() {
     const j = js.indexOf('src/live/xhs-locate.js');
     assert.ok(i >= 0, 'manifest 没注入 xhs-auto-loop.js');
     assert.ok(j >= 0 && i > j, '必须排在 xhs-locate 之后（后者提供落点基准）');
+  });
+
+  await check('F3 manifest 同一段注入 overlay-guard.js 且排在控件之前（抽屉让位才有判据）', () => {
+    const block = MANIFEST.content_scripts.find((c) => (c.matches || []).includes('https://pgy.xiaohongshu.com/*'));
+    assert.ok(block, '找不到小红书那段 content_scripts');
+    const g = block.js.indexOf('src/content/overlay-guard.js');
+    const i = block.js.indexOf('src/live/xhs-auto-loop.js');
+    assert.ok(g >= 0, '小红书段没注入 overlay-guard.js —— 控件的抽屉/弹窗让位会静默失效');
+    assert.ok(g < i, 'overlay-guard.js 必须排在 xhs-auto-loop.js 之前，挂载时才拿得到 window.dycOverlayGuard');
   });
 }
 
