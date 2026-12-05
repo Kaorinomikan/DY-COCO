@@ -1093,6 +1093,129 @@ async function testCooldown() {
 }
 
 /* ============================================================
+ * C2. 倒计时口径（2026-12-05 用户：低于 15 秒 / 初次 20 秒 / 时间不准）
+ *
+ * 三条硬口径：
+ *   ① 胶囊数字 = 用户设定，锚点在**确认返回那一刻**：确认中显示「确认中」不倒数，
+ *      确认一落地就从完整设定值数到 0（点击后的 3~3.6 秒验证窗不许吃掉间隔）；
+ *   ② 平台按钮自带的（N秒）读数不许冒充间隔倒计时，只作闸门（显示「等平台」）；
+ *   ③ 平台文案是相对秒数，只减不增 —— 不刷新不许把这一发无限推后，
+ *      回刷（15→8→14）也不许把倒计时往上抬。
+ * ============================================================ */
+async function testCountdown() {
+  console.log('\nC2. 倒计时口径');
+
+  const secs = (t) => {
+    const m = String(t).match(/^(\d+):(\d+)$/);
+    return m ? Number(m[1]) * 60 + Number(m[2]) : null;
+  };
+
+  await check('N1 确认返回后才开始下一轮：确认中不倒数，确认落地从设定值重新起算', async () => {
+    const clock = { now: Date.now() };
+    const { win, doc } = await boot({ lecturing: 'card', clock,
+      store: { dybXhsLoopAuto: true, dybXhsLoopTier: 15 } });
+    try {
+      const a = api(win); win.Math.random = () => 0;          // 15 + 1 = 16 秒整
+      a._tick();                                              // 首拍先把讲解目标落位，免得随后被「重新计时」搅局
+      assert.equal(a.popOnce('自动'), 'pending');
+      await sleep(300);                                       // 悬停 200ms 后点击
+      assert.equal(win.__clicks.pop, 1);
+      const el = doc.querySelector('.clock');
+      assert.equal(el.textContent, '确认中', '确认没返回就开始倒数 ⇒ 间隔被验证窗吃掉');
+      clock.now += 3000; a._checkPending();                   // 确认返回
+      assert.equal(a._state().busy, false);
+      assert.equal(el.textContent, '0:16', '确认落地后没从完整设定值重新起算');
+      for (let i = 1; i <= 4; i++) {
+        clock.now += 1000; a._tick();
+        assert.equal(el.textContent, '0:' + (16 - i), '第 ' + i + ' 秒读数不对');
+      }
+    } finally { win.close(); }
+  });
+
+  await check('N2 平台自带（20秒）冷却不冒充倒计时：0:16 数到 0 后显示「等平台」，冷却结束才弹', async () => {
+    const clock = { now: Date.now() };
+    const { win, doc } = await boot({ lecturing: 'card', clock, popText: '弹卡（20秒）',
+      store: { dybXhsLoopAuto: true, dybXhsLoopTier: 15 } });
+    try {
+      const a = api(win); win.Math.random = () => 0;          // 设定 15 + 1 = 16 秒
+      const el = doc.querySelector('.clock');
+      a._tick();
+      assert.equal(el.textContent, '0:16', '第一眼就是平台的 20 秒 —— 它不该冒充用户的间隔');
+      for (let i = 1; i <= 15; i++) {
+        clock.now += 1000; a._checkPending(); a._tick();
+        assert.equal(el.textContent, '0:' + String(16 - i).padStart(2, '0'),
+          '第 ' + i + ' 秒胶囊成了「' + el.textContent + '」');
+        assert.equal(win.__clicks.pop, 0, '平台冷却中点了');
+      }
+      for (let i = 16; i <= 19; i++) {
+        clock.now += 1000; a._checkPending(); a._tick();
+        assert.equal(el.textContent, '等平台', '平台冷却还剩 ' + (20 - i) + ' 秒，胶囊该说「等平台」');
+        assert.equal(win.__clicks.pop, 0);
+      }
+      assert.match(doc.querySelector('#dyc-xhs-loop-main').title, /平台冷却还剩/,
+        '胶囊悬停文案没说清为什么在等');
+      doc.querySelector('[data-role="pop"]').textContent = '弹卡';   // 平台冷却结束
+      clock.now += 1000; a._tick(); await sleep(300);
+      assert.equal(win.__clicks.pop, 1, '平台冷却结束后没有接着弹');
+    } finally { win.close(); }
+  });
+
+  await check('N3 平台文案停住不刷新 ⇒ 冷却只减不增，不会被每拍重锚成"一直还有 15 秒"', async () => {
+    const clock = { now: Date.now() };
+    const { win, doc } = await boot({ lecturing: 'card', clock,
+      store: { dybXhsLoopAuto: true, dybXhsLoopTier: 15 } });
+    try {
+      const a = api(win); win.Math.random = () => 0;
+      assert.equal(a.popOnce('自动'), 'pending');     // 先真弹一次
+      await sleep(300);
+      assert.equal(win.__clicks.pop, 1);
+      const btn = doc.querySelector('[data-role="pop"]');
+      btn.textContent = '弹卡（15秒）';              // 平台改写后不再刷新（陈旧文案）
+      let anchor = 0, at = 0;
+      for (let i = 1; i <= 8; i++) {
+        clock.now += 1000; a._checkPending(); a._tick();
+        const left = a._state().platformLeft;
+        if (!anchor) {
+          if (left > 0) { anchor = left; at = i; assert.ok(left > 14000 && left <= 15000, '首个读数没锚上：' + left); }
+          continue;                                   // 确认中（busy）不采平台读数
+        }
+        assert.ok(left <= anchor - (i - at) * 1000 + 1,
+          '第 ' + i + ' 秒冷却被重新锚回了 ' + left + 'ms（文案停住 ⇒ 每拍 now+15 秒，循环冻死）');
+      }
+      assert.ok(anchor, '整个观察窗都没读到平台冷却读数');
+    } finally { win.close(); }
+  });
+
+  await check('N4 平台文案回刷（15→8→14）不许把倒计时或冷却抬高', async () => {
+    const clock = { now: Date.now() };
+    const { win, doc } = await boot({ lecturing: 'card', clock,
+      store: { dybXhsLoopAuto: true, dybXhsLoopTier: 15 } });
+    try {
+      const a = api(win); win.Math.random = () => 0;
+      a._tick(); await sleep(300);
+      const el = doc.querySelector('.clock');
+      const btn = doc.querySelector('[data-role="pop"]');
+      btn.textContent = '弹卡（15秒）';
+      let prev = secs(el.textContent);
+      for (let i = 1; i <= 12; i++) {
+        clock.now += 1000;
+        if (i === 5) btn.textContent = '弹卡（8秒）';
+        if (i === 9) btn.textContent = '弹卡（14秒）';   // 平台重渲染把读数刷回去
+        a._checkPending(); a._tick();
+        const cur = secs(el.textContent);
+        if (cur !== null && prev !== null) {
+          assert.ok(cur <= prev, '第 ' + i + ' 秒胶囊往上跳了：' + prev + ' → ' + cur);
+        }
+        if (cur !== null) prev = cur;
+      }
+      assert.equal(prev, secs('0:04'), '12 拍后倒计时没按设定值走到 0:04');
+      assert.ok(a._state().platformLeft <= 4001,
+        '14 秒那条回刷把冷却抬到 ' + a._state().platformLeft + 'ms（应保留更早的 8 秒锚点）');
+    } finally { win.close(); }
+  });
+}
+
+/* ============================================================
  * D. 不在讲时不动作
  * ============================================================ */
 async function testNoLecture() {
@@ -1321,12 +1444,12 @@ async function testAdaptedLoop() {
       const at=a._state().lastPopAt; clock.now+=1000; a._tick(); assert.equal(a._state().lastPopAt,at,'同一条旧提示不能反复续冷却');
     } finally {win.close();}
   });
-  await check('I4 秒档严格等待设定值加随机 0～3 秒，45 秒不会按15秒循环', async () => {
+  await check('I4 秒档严格等待设定值加随机 1～3 秒，45 秒不会按15秒循环', async () => {
     const clock=clockFor(); const {win}=await boot({lecturing:'card',clock,store:{dybXhsLoopAuto:true,dybXhsLoopTier:45}});
     try { const a=api(win); win.Math.random=()=>0; a._tick();
-      assert.equal(a._state().nextAt-clock.now,45000); clock.now+=44999; a._tick(); assert.equal(win.__clicks.pop,0);
+      assert.equal(a._state().nextAt-clock.now,46000); clock.now+=45999; a._tick(); assert.equal(win.__clicks.pop,0);
       clock.now+=1; a._tick(); await sleep(300); assert.equal(win.__clicks.pop,1);
-      for (let j=0;j<4;j++) { win.Math.random=()=> (j+0.1)/4; assert.equal(a._intervalMs(),(45+j)*1000); }
+      for (let j=0;j<3;j++) { win.Math.random=()=> (j+0.1)/3; assert.equal(a._intervalMs(),(46+j)*1000); }
     } finally {win.close();}
   });
   await check('I5 分钟档 1～15 分钟、半分钟步进，独立保存且无秒档随机偏移', async () => {
@@ -1431,7 +1554,7 @@ async function testOfflineAndPanel() {
     try {const main=doc.querySelector('#dyc-xhs-loop-main');doc.querySelector('.power').click();
       assert.equal(api(win)._state().autoOn,true); assert.equal(main.getAttribute('aria-expanded'),'false');
       const input=doc.querySelector('.sec-interval');assert.equal(input.min,'15');input.value='17';input.dispatchEvent(new win.Event('input',{bubbles:true}));
-      assert.equal(api(win)._state().tier,17);assert.ok(api(win)._intervalMs()>=17000 && api(win)._intervalMs()<=20000);
+      assert.equal(api(win)._state().tier,17);assert.ok(api(win)._intervalMs()>=18000 && api(win)._intervalMs()<=20000);
     } finally {win.close();}
   });
 }
@@ -1463,6 +1586,7 @@ async function testOfflineAndPanel() {
   await testPlacement();
   await testLectureDetect();
   await testCooldown();
+  await testCountdown();
   await testNoLecture();
   await testRateLimit();
   await testListing();

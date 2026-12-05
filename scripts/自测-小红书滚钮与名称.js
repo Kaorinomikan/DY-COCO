@@ -233,9 +233,11 @@ async function testScroll() {
     win.close();
   });
 
-  await check('搜索：输入过程中不滚，回车/点搜索按钮后才收回底部', async () => {
-    /* 2026-12-03 用户第二次口径：边打字边把页面拉走很唐突，
-     * 只有真正开始搜商品（回车 / 点搜索按钮）之后才收外框。 */
+  await check('搜索全程不滚外框：输入 / 回车 / 点搜索按钮都不动它', async () => {
+    /* 2026-12-05 用户令：「使用搜索框，进行进入搜索结果的时候，购物车滚动自动
+     * 触底，跟上滑到顶下滑到底的执行的锁定底部是一样的」—— 搜索是看结果，
+     * 外框自己跳到底会把用户正看的位置顶走。
+     * 2026-12-03 的「提交后收底」口径作废，本用例反向守着。 */
     const { win, doc } = makeDom('<!doctype html><body>'
       + '<div id="ctrl" class="control-container">'
       + '<div class="toolbar"><input id="q" placeholder="请输入商品名称、序号或ID">'
@@ -260,17 +262,17 @@ async function testScroll() {
     await sleep(900);
     assert.equal(ctrl.scrollTop, 0, '输入过程中不许滚动外框（太唐突）');
 
-    /* ② 回车提交：开始搜了才归底 */
+    /* ② 回车提交：看结果，外框也不许动 */
     q.value = '连衣裙';
     q.dispatchEvent(new win.KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
-    await sleep(1100);                // 500 落定 + 300 动画 + 余量
-    assert.equal(ctrl.scrollTop, 135, '回车提交搜索后外框必须收回底部');
+    await sleep(1100);                // 旧实现 600ms 收底 + 300ms 动画，留足时间抓回归
+    assert.equal(ctrl.scrollTop, 0, '回车搜索后外框不许自动触底（2026-12-05 用户令）');
 
-    /* ③ 点搜索按钮：同样归底 */
+    /* ③ 点搜索按钮：同样不许动 */
     ctrl.scrollTop = 0;
     doc.getElementById('go').click();
     await sleep(1100);
-    assert.equal(ctrl.scrollTop, 135, '点搜索按钮后外框必须收回底部');
+    assert.equal(ctrl.scrollTop, 0, '点搜索按钮后外框也不许自动触底');
 
     /* ④ 扩展自己的控件不受影响 */
     ctrl.scrollTop = 0;
@@ -281,6 +283,10 @@ async function testScroll() {
     own.dispatchEvent(new win.KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
     await sleep(1100);
     assert.equal(ctrl.scrollTop, 0, '扩展自己的输入框不许触发外框滚动');
+
+    /* ⑤ 防回退：对外暴露的收底入口必须已经摘掉 */
+    assert.equal(typeof win.dycXhsSettleOuter, 'undefined',
+      'dycXhsSettleOuter 必须移除，否则以后又会被搜索链路接回去');
     win.close();
   });
 

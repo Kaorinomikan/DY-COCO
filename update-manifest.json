@@ -1,5 +1,5 @@
 {
-  "version": "26.12.05.1",
+  "version": "26.12.05.2",
   "algorithm": "sha256",
   "files": [
     {
@@ -39,13 +39,13 @@
     },
     {
       "path": "manifest.json",
-      "size": 17660,
-      "sha256": "05012f4985a379c9074263c2eff648809965e298180693c732b9a53a69f5d0de"
+      "size": 17700,
+      "sha256": "052d72c5dfa7b73f170f8b526ed89c509183cdee184235c9b5d578a9250a26f6"
     },
     {
       "path": "src/background/service-worker.js",
       "size": 91710,
-      "sha256": "d2c5003f6648d939c673041541b7b05b3f9a199b099eedfe3b15c00ede11bd43"
+      "sha256": "902652c3229a5aa75ca9761448e3c2a00f720714bfcae13fbf6380bf44a04c52"
     },
     {
       "path": "src/content/anchor.js",
@@ -124,8 +124,8 @@
     },
     {
       "path": "src/content/flags.js",
-      "size": 120325,
-      "sha256": "09e6bf1c534373c08b2c11780381b62a13c7af8417bf56914fd3943bbc9dda6f"
+      "size": 121155,
+      "sha256": "57444a0316bf6775015152d5b9be7f76ebecb3469988475fe1674fc7af7dd7ef"
     },
     {
       "path": "src/content/goods-batch-copy.js",
@@ -404,8 +404,8 @@
     },
     {
       "path": "src/live/xhs-auto-loop.js",
-      "size": 82185,
-      "sha256": "b91048f2440b28deb8146a5395149f9340d3b40f370abee092d451a80f19f37d"
+      "size": 86637,
+      "sha256": "22170ade3238fe182f72f6dbacb4878ad9b9ddd302e931f18357ef95b23e20da"
     },
     {
       "path": "src/live/xhs-auto-refresh.js",
@@ -444,8 +444,13 @@
     },
     {
       "path": "src/live/xhs-scroll.js",
-      "size": 30161,
-      "sha256": "cf23a332e2a6e50440c1619e0759a9299f78c96b37223b299260566f07ccb9b7"
+      "size": 27245,
+      "sha256": "cabe7a50aab0f135ee03853fa8c52a21b2071fa9e8ee4a2975a8d8347f23e915"
+    },
+    {
+      "path": "src/live/xhs-search-flash.js",
+      "size": 25921,
+      "sha256": "12812426692e3cdb458a8385bd66e85f228bf1fc5f2e166937835f5a10931316"
     },
     {
       "path": "src/offscreen/clipboard.js",

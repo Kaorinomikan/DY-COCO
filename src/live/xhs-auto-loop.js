@@ -27,8 +27,13 @@
   var TIERS = [15, 30, 45, 60];
   var TIER_DEF = 30;
 
-  /* 小红书秒档 = 设定值 + 每轮随机 0～3 秒，平台按钮冷却另设硬闸。 */
+  /* 小红书秒档 = 设定值 + 每轮随机 1～3 秒（用户 2026-12-05 定：改掉 0 下限，
+   * 免得上限贴着设定值、两轮只差 0 秒），平台按钮冷却另设硬闸。 */
   var POP_MIN_MS = 15000;
+
+  /** 平台冷却读数的上限：文案里偶尔会命中奇怪数字（毫秒、商品数量等），
+   *  超过这个秒数一律当误读，不许它把循环冻住。 */
+  var PLATFORM_MAX_S = 120;
 
   /* 观察平台是否进入弹卡冷却，仍在讲解本身不算成功凭据。
    *
@@ -405,22 +410,61 @@
   }
 
   function intervalMs() {
-    return mode === 'min' ? minutes * 60000 : (tier + Math.floor(Math.random() * 4)) * 1000;
+    /* 秒档 = 设定值 + 1～3 秒随机；分钟档不加随机（半分钟刻度，随机无意义）。 */
+    return mode === 'min' ? minutes * 60000
+      : (tier + 1 + Math.floor(Math.random() * 3)) * 1000;
   }
 
-  function remaining() { return Math.max(coolLeft(), nextAt ? nextAt - Date.now() : 0,
-    platformWaitUntil - Date.now(), rateLimitUntil - Date.now(), 0); }
+  /* ---------- 两个口径：显示 / 闸门 ----------
+   *
+   * ★ 2026-12-05 用户：「倒计时会出现低于 15 秒的情况」「初次讲解就 20 秒」
+   *   「要等端口确认返回结果再开始下一轮计数，不然时间会越来越短」。
+   *   旧实现把「用户间隔」「15 秒硬闸」「平台冷却文案」「频控退避」全塞进
+   *   remaining()，再原样显示成胶囊倒计时，于是：
+   *     · 点击后的 3~3.6 秒验证窗吃掉间隔，恢复时只剩 0:12（低于设定值）；
+   *     · 平台按钮自己写着 20 秒时，胶囊直接显示 0:20（设定 15 秒）。
+   *   口径统一为两条：
+   *     显示 = intervalLeft()，只认用户设定，锚点是**确认返回那一刻**：
+   *            确认中显示「确认中」，确认一落地就从完整设定值数到 0；
+   *     闸门 = gateLeft()，平台冷却/频控/硬闸只决定「能不能点」，不冒充间隔。 */
 
+  /** 距离下一次弹卡还有多久（用户口径；锚点在确认返回那一刻，见 finishPending） */
+  function intervalLeft(now) {
+    var t = now || Date.now();
+    return nextAt ? Math.max(0, nextAt - t) : 0;
+  }
+
+  /** 功能闸：15 秒硬闸 / 平台冷却 / 频控退避 —— 只看能不能点，不参与显示 */
+  function gateLeft(now) {
+    var t = now || Date.now();
+    return Math.max(coolLeft(t), platformWaitUntil - t, rateLimitUntil - t, 0);
+  }
+
+  function remaining() { return Math.max(intervalLeft(), gateLeft()); }
+
+  /** 平台冷却读数 → 绝对时刻。
+   *
+   * ★ 2026-12-05 复现（假时钟）：文案是**相对秒数**，而这里原来每拍都
+   *   `platformWaitUntil = now + N 秒` 重锚：
+   *     · 文案停在「弹卡（15秒）」6 拍不动 ⇒ 胶囊冻结在 0:15，实际早该弹了；
+   *     · 文案回刷到 14 秒 ⇒ 倒计时跳回 0:14，这一发 24 秒都没弹出去。
+   *   ⇒ 只取历史最小值（只减不增）：文案陈旧时候选值只会变大，不会被采用；
+   *     平台真在倒计时时候选值恒定/递减，取首个最小值即首次读到的那一刻。
+   *   每轮点击都会在 markPop 里清零，重新开始取样。 */
   function syncPlatformCooldown() {
-    platformWaitUntil = 0;
     var card = currentCard();
-    if (!card) return;
+    if (!card) { platformWaitUntil = 0; return; }
+    var secs = 0;
     $$(ACTION_SEL + ',button,[role="button"]', card).some(function (el) {
       if (kindOf(el) !== 'pop' || inOwnUI(el)) return false;
       var m = txt(el).match(/[（(]\s*(\d+(?:\.\d+)?)\s*(?:秒|s)?\s*[）)]/i);
-      if (m) platformWaitUntil = Date.now() + Number(m[1]) * 1000;
-      return !!m;
+      if (!m) return false;
+      secs = Number(m[1]);
+      return true;
     });
+    if (!(secs > 0) || secs > PLATFORM_MAX_S) { platformWaitUntil = 0; return; }
+    var cand = Date.now() + secs * 1000;
+    if (!platformWaitUntil || cand < platformWaitUntil) platformWaitUntil = cand;
   }
 
   function resetSchedule() { nextAt = offAir ? 0 : Date.now() + intervalMs(); paint(); }
@@ -520,6 +564,8 @@
   function markPop(at) {
     lastPopAt = at;
     storedPopAt = at;
+    /* 新一轮点击 ⇒ 平台冷却读数重新取样（见 syncPlatformCooldown 的只减不增） */
+    platformWaitUntil = 0;
     /* 只写本标签页：冷却是最典型的"各干各的"，共享它会让另一个中控台白等 15 秒 */
     sSet(POP_AT_KEY, at);
   }
@@ -543,7 +589,10 @@
     busy = true;
     // 尝试即占用冷却，失败也不连点；成功次数另等平台凭据。
     markPop(now);
-    nextAt = now + intervalMs();
+    /* ★ 2026-12-05 用户：「要等端口确认返回结果再开始下一轮计数，不然时间会越来越短」。
+     *   间隔锚点不在点击这一刻，而在 finishPending（确认结论落地）——
+     *   点击后的 3~3.6 秒验证窗不再吃掉间隔，每轮都从完整设定值重新起算。 */
+    nextAt = 0;
     popWatchStart();
     popClick(true);
     setTimeout(checkPending, POP_VERIFY_MS);
@@ -948,6 +997,9 @@
     busy = false;
     if (ok) { rounds += 1; failures = 0; }
     else { failures += 1; if (!infinite && failures >= 6) setAuto(false, false); }
+    /* 下一轮从这里起算：确认结论已经返回（成功、被拒、未确认都算落地）。
+     * 停止/未开播时归零，别留一个会自己走完的倒计时。 */
+    nextAt = (autoOn && !offAir) ? Date.now() + intervalMs() : 0;
     var apiTxt = apiText(p.api);
     lastFeedback = ok ? ('已确认弹卡' + (p.api && p.api.ok === true ? '（接口回执）' : '')) : why;
     /* 轨迹的结果段只有 80 字（diag.js clamp(result,80)）：决定性信息必须排在最前。
@@ -1199,7 +1251,7 @@
       '<div class="tiers">'];
     for (var i = 0; i < TIERS.length; i++) html.push('<button type="button" class="tier sg" data-tier="' + TIERS[i] + '" aria-pressed="false"><b>' + TIERS[i] + '</b><span class="u">秒</span></button>');
     html.push('</div><input class="sec-interval" type="range" min="15" max="60" step="1" aria-label="秒档间隔">',
-      '<div class="scale"><span>15 秒</span><span>每轮随机加 0～3 秒</span><span>60 秒</span></div></div>',
+      '<div class="scale"><span>15 秒</span><span>每轮随机加 1～3 秒</span><span>60 秒</span></div></div>',
       '<div class="grp" data-mode="min" tabindex="0" role="group" aria-label="分钟档" aria-pressed="false">',
       '<div class="gh"><span class="gh-left"><span class="rd"></span><span class="gt">分钟档</span></span><span class="value min-value"></span><span class="mode-state"></span></div>',
       '<input class="interval" type="range" min="1" max="15" step="0.5" aria-label="分钟档间隔">',
@@ -1370,10 +1422,18 @@
 
   function paint() {
     if (!mainEl) return;
+    var now = Date.now();
     var live = !offAir && liveNow();
-    var left = Math.ceil(remaining() / 1000);
+    var left = Math.ceil(intervalLeft(now) / 1000);
+    var gate = Math.ceil(gateLeft(now) / 1000);
+    var rateLeft = Math.max(0, rateLimitUntil - now);
     var running = autoOn && live;
-    var label = offAir ? '未开播' : !autoOn ? '未开启' : !live ? '待讲解' : busy ? '确认中' : left ? Math.floor(left / 60) + ':' + String(left % 60).padStart(2, '0') : '待弹卡';
+    /* 胶囊数字只认用户设定（intervalLeft），且**从确认返回那一刻起算**：
+     * 确认中显示「确认中」不倒数，确认一落地就从完整设定值重新数到 0。 */
+    var label = offAir ? '未开播' : !autoOn ? '未开启' : !live ? '待讲解'
+      : busy ? '确认中'
+      : left ? Math.floor(left / 60) + ':' + String(left % 60).padStart(2, '0')
+      : rateLeft > 0 ? '限频' : gate > 0 ? '等平台' : '待弹卡';
     mainEl.querySelector('.clock').textContent = label;
     boxEl.classList.toggle('on', running);
     boxEl.classList.toggle('wait', autoOn && !offAir && !live);
@@ -1384,7 +1444,11 @@
     power.title = autoOn ? '停止自动循环讲解' : '开启自动循环讲解，未开播时等待';
     var status = offAir ? '未开播，循环已暂停；开播后重新计时。'
       : !autoOn ? '自动循环未开启。' : !live ? '等待讲解中的商品。'
-      : busy ? '等待平台确认本次弹卡。' : left ? '讲解中，' + left + ' 秒后检查弹卡。' : '讲解中，等待平台允许弹卡。';
+      : busy ? '正在确认本次弹卡，确认返回后开始下一轮计时。'
+      : left ? '讲解中，' + left + ' 秒后检查弹卡。'
+      : rateLeft > 0 ? '平台限频，' + Math.ceil(rateLeft / 1000) + ' 秒后再试。'
+      : gate > 0 ? '讲解中，平台冷却还剩 ' + gate + ' 秒。'
+      : '讲解中，等待平台允许弹卡。';
     mainEl.title = status + ' 点击展开设置';
     if (panelEl) {
       $$('.tier', panelEl).forEach(function (b) { b.setAttribute('aria-pressed', String(Number(b.getAttribute('data-tier')) === tier)); });
@@ -1393,9 +1457,13 @@
       secondsRange.style.setProperty('--fill', ((tier - 15) / 45 * 100) + '%');
       var minuteRange = panelEl.querySelector('.interval'); minuteRange.value = minutes;
       minuteRange.style.setProperty('--fill', ((minutes - 1) / 14 * 100) + '%');
-      panelEl.querySelector('.sec-value').textContent = tier + ' 秒 + 0～3 秒';
+      panelEl.querySelector('.sec-value').textContent = tier + ' 秒 + 1～3 秒';
       panelEl.querySelector('.min-value').textContent = minutes + ' 分钟';
-      panelEl.querySelector('.interval-label').textContent = mode === 'min' ? '每 ' + minutes + ' 分钟弹卡' : '每 ' + tier + '～' + (tier + 3) + ' 秒弹卡';
+      panelEl.querySelector('.interval-label').textContent = mode === 'min'
+        ? '每 ' + minutes + ' 分钟弹卡'
+        /* 秒档写「确认后」：计时锚点是平台确认返回那一刻，不是点击那一刻，
+         * 加上 3~4 秒确认窗，两轮实际相隔 19~22 秒 —— 文案不能只写间隔。 */
+        : '确认后 ' + (tier + 1) + '～' + (tier + 3) + ' 秒再弹';
       panelEl.querySelector('.count').textContent = '已弹 ' + rounds + ' 次';
       $$('[data-mode]', panelEl).forEach(function (group) {
         var selected = group.getAttribute('data-mode') === mode;
@@ -1704,7 +1772,9 @@
     _state: function () {
       return { tier: tier, autoOn: autoOn, lastPopAt: lastPopAt, rounds: rounds, busy: busy,
         nextAt: nextAt, mode: mode, minutes: minutes, infinite: infinite, failures: failures, beat: beatStatus, offAir: offAir,
-        rateLeft: Math.max(0, rateLimitUntil - Date.now()) };
+        rateLeft: Math.max(0, rateLimitUntil - Date.now()),
+        /* 两个口径分开暴露，供自测锁住「显示不掺平台闸」这条线 */
+        intervalLeft: intervalLeft(), platformLeft: Math.max(0, platformWaitUntil - Date.now()) };
     },
     POP_MIN_MS: POP_MIN_MS
   };

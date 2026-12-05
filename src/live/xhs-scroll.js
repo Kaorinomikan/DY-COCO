@@ -63,9 +63,9 @@
  *   中间某处。用户明确：**外框只负责停在底部**，上下滑动全部交给商品列表。
  *   现在：
  *     ① goalFor() 给每个目标单独定落点 —— 外框恒 maxTop，列表按方向；
- *     ② 定位、搜索提交（回车 / 点搜索按钮）之后同样把外框收回底部；
- *        输入过程中不滚 —— 边打字边拉页面太唐突（用户 2026-12-03 第二次口径）；
- *     ③ 外框与主目标是同一节点时（列表不可滚）仍按方向，避免功能失效。
+ *     ② 外框与主目标是同一节点时（列表不可滚）仍按方向，避免功能失效。
+ *   2026-12-05 用户令修正：**搜索不再收底** —— 回车 / 点搜索按钮都不动外框
+ *     （搜索是看结果，外框跳到底会把用户正看的位置顶走）；序号定位仍由它自己收底。
  * ============================================================
  */
 (function () {
@@ -277,25 +277,6 @@
     return scrollTargets().find(function (el) {
       return !el.isConnected || Math.abs(el.scrollTop - goalFor(el, want)) > 8;
     });
-  }
-
-  /** 把外框收到底部（供本文件的按钮与定位/搜索复用）。
-   *  @param {boolean} instant true = 立即写值 —— 定位要先稳定外框，
-   *         再据此计算列表的可见区；动画版用于按钮与搜索后的收尾。 */
-  function settleOuter(instant) {
-    var outer = outerEl();
-    if (!outer || !scrollableBy(outer)) return false;
-    var goal = maxTop(outer);
-    if (instant) {
-      cancelAnims();
-      try { outer.scrollTop = goal; } catch (e) { return false; }
-      if (Math.abs(outer.scrollTop - goal) > 4) {
-        try { outer.scrollTo(0, goal); } catch (e2) { return false; }
-      }
-      return true;
-    }
-    animateTo(outer, goal);
-    return true;
   }
 
   function describeEl(el) {
@@ -593,72 +574,13 @@
     paint();
   }
 
-  /* ---------- 搜索「提交」后把外框收回底部 ----------
-   * 2026-12-03 用户令（第二次）：不要在输入过程中滚动 —— 边打字边把页面
-   *   拉走很唐突。只有**真正开始搜商品**（回车提交 / 点搜索按钮）之后，
-   *   才把外框收到底部。
-   * 只认 .control-container 里的输入与按钮，跳过扩展自己的控件
-   *   （序号定位输入框等）。 */
-  var SEARCH_SETTLE_MS = 600;      // 等平台过滤、列表重排落定后一次到位
-  var searchTimer = null;
-
-  function isOwnControl(el) {
-    var n = el;
-    while (n && n !== document.body) {
-      if (n.getAttribute && n.getAttribute('data-dyc-skip') !== null) return true;
-      var id = n.id || '';
-      if (id.indexOf('dyc-') === 0 || id.indexOf('dyb-') === 0) return true;
-      n = n.parentNode;
-    }
-    return false;
-  }
-
-  /** 元素是否落在页面最外框里（抽屉/弹窗里的搜索框不归这里管）。 */
-  function inOuter(el) {
-    var outer = outerEl();
-    return !!(outer && el && el.nodeType === 1 && outer.contains(el) && !isOwnControl(el));
-  }
-
-  /** 点击目标是不是「搜索」按钮：文案/aria/title/类名任一带搜索语义。 */
-  function isSearchButton(el) {
-    var btn = null;
-    try { btn = el.closest('button,[role="button"],a'); } catch (e) { btn = null; }
-    if (!btn && el.tagName === 'BUTTON') btn = el;
-    if (!btn) return false;
-    var hint = [
-      btn.getAttribute('aria-label'), btn.getAttribute('title'),
-      typeof btn.className === 'string' ? btn.className : '',
-      btn.textContent
-    ].join(' ');
-    return /搜索|search/i.test(hint);
-  }
-
-  function scheduleSettle() {
-    if (searchTimer) clearTimeout(searchTimer);
-    searchTimer = setTimeout(function () {
-      searchTimer = null;
-      settleOuter(false);
-    }, SEARCH_SETTLE_MS);
-  }
-
-  /** 回车提交：输入框内按 Enter 才算开始搜。 */
-  function onSearchKey(ev) {
-    if (ev.key !== 'Enter' || !onCtrlPage()) return;
-    var t = ev.target;
-    if (!t || (t.tagName !== 'INPUT' && t.tagName !== 'TEXTAREA')) return;
-    if (!inOuter(t)) return;
-    scheduleSettle();
-  }
-
-  /** 点搜索按钮：点输入框本身不算，必须有搜索语义的按钮。 */
-  function onSearchClick(ev) {
-    if (!onCtrlPage()) return;
-    var t = ev.target;
-    if (!t || t.nodeType !== 1) return;
-    if (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA') return;
-    if (!inOuter(t) || !isSearchButton(t)) return;
-    scheduleSettle();
-  }
+  /* 【2026-12-05 用户令：搜索不再收底】
+   *   用户原话：「使用搜索框，进行进入搜索结果的时候，购物车滚动自动触底，
+   *   跟上滑到顶下滑到底的执行的锁定底部是一样的」—— 搜索是看结果，不是
+   *   回购物车底部；外框自己跳到底会把用户正看的位置顶走。
+   *   所以删掉「回车 / 点搜索按钮 → settleOuter」整块（2026-12-03 的第二次口径
+   *   作废）。外框的落点只由滚动按钮与序号定位决定，搜索全程不碰它。
+   *   ⚠️ 别再加回来：`window.dycXhsSettleOuter` 一并移除，自测有一条硬断言守着。 */
 
   function start() {
     if (started) return;
@@ -674,11 +596,6 @@
       dycWatchFlags(function (f) { flags = f || {}; flagsReady = true; apply(); });
     }
     window.addEventListener('dyc:pagechange', apply);
-    /* 与按钮开关无关：搜索「提交」、定位都要求外框停在购物车底部。
-     * 只认回车与搜索按钮，输入过程中不滚（2026-12-03 用户令）。 */
-    document.addEventListener('keydown', onSearchKey, true);
-    document.addEventListener('click', onSearchClick, true);
-    window.dycXhsSettleOuter = settleOuter;
   }
 
   (function waitForFlags() {
