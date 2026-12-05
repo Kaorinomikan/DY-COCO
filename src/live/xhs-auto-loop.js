@@ -90,6 +90,21 @@
   var RATE_LIMIT_RE = /频繁|太快|过快|请稍后再试|稍后再试|稍候再试|秒后再试|请勿重复/;
   var RATE_WINDOW_MS = 12000;
 
+  /* 频控退避（2026-12-05 真机「操作频繁，请稍后再试」）：
+   * 直提绕过了按钮，看不到平台自己的冷却文案 —— syncPlatformCooldown 每拍
+   * 还会把 platformWaitUntil 清零重算，往里写会被冲掉。所以频控窗口只能从
+   * **接口回执的拒绝原话**里学：命中限频词就把下一发推迟，别在同一窗口里
+   * 再撞一次（真机 15 秒一弹，第三发 14 秒时被拒）。平台原话带秒数就照它
+   * 说的，没带用缺省 20 秒。 */
+  var RATE_BACKOFF_MS = 20000;
+  var rateLimitUntil = 0;
+  function armRateBackoff(msg) {
+    var m = String(msg == null ? '' : msg).match(/(\d+(?:\.\d+)?)\s*(?:秒|s)/i);
+    var ms = m ? Math.ceil(Number(m[1]) * 1000) : RATE_BACKOFF_MS;
+    rateLimitUntil = Date.now() + ms;
+    return ms;
+  }
+
   /* ==========================================================
    * 二、状态
    * ========================================================== */
@@ -223,7 +238,7 @@
   function refreshBroadcast() {
     offAir = detectOffAir();
     if (offAir) {
-      nextAt = 0; platformWaitUntil = 0; lastLectureKey = '';
+      nextAt = 0; platformWaitUntil = 0; rateLimitUntil = 0; lastLectureKey = '';
       pendingPop = null; busy = false; liveCache = false; liveAt = 0;
     }
     updateBeat();
@@ -393,7 +408,8 @@
     return mode === 'min' ? minutes * 60000 : (tier + Math.floor(Math.random() * 4)) * 1000;
   }
 
-  function remaining() { return Math.max(coolLeft(), nextAt ? nextAt - Date.now() : 0, platformWaitUntil - Date.now(), 0); }
+  function remaining() { return Math.max(coolLeft(), nextAt ? nextAt - Date.now() : 0,
+    platformWaitUntil - Date.now(), rateLimitUntil - Date.now(), 0); }
 
   function syncPlatformCooldown() {
     platformWaitUntil = 0;
@@ -589,11 +605,15 @@
      * undefined 抛 TypeError，整个点击回调死掉（铁律 24 的同类坑） */
     var p = pendingPop;
     var direct = window.__DYC_XHS_CARD_DIRECT__;
-    /* direct 缺失/没学过参数/探针未应答 ⇒ return false 走接管路径，
+    /* direct 缺失/探针未应答 ⇒ return false 走接管路径，
      * 归因由 firePop 统一写（这里写会把接管整条链吞掉 —— r16 自测 C22/C27 抓住） */
     if (!direct || typeof direct.pop !== 'function') return false;
-    if (!learnedParams()) return false;
     if (!popupProbe.ready) return false;
+    /* ★ 2026-12-05 摘掉「必须先学过参数」的闸：学习值只剩锦上添花。
+     *   room_id 由 stock 探针从页面本场请求里持续采集（小黄车列表 / 实时数据
+     *   每轮都带，开播瞬间就有，2 小时会话级新鲜度）；operate_source 学不到就
+     *   用缺省 3（2026-12-03 真机从真实弹卡请求里学到的值）。没学过也要直提 ——
+     *   弹卡按钮已经变成无处理器的 div，点击这条路本来就是死的。 */
     /* 直提是 search + popup 两段网络，观察窗放宽到 6 秒；不做悬停重点（防双弹） */
     p.retried = true;
     p.deadline = Date.now() + 3600;
@@ -615,6 +635,8 @@
         return;
       }
       pendingPop.api = { t: Date.now(), status: res.status, ok: res.ok, code: '', msg: res.why };
+      /* room 来源跟在现场：再出「回执成功但观众端没效果」，对得上号（2026-12-05） */
+      p.react = '已直提' + (res.room && res.room !== '无' ? '(room:' + res.room + ')' : '(room:无)');
       inspectPending();
     }).catch(function () {
       if (!pendingPop || pendingPop !== p) return;
@@ -629,16 +651,13 @@
     if (!pendingPop) return;
     if (fireDirect()) return;
     /* 归因（r14 现场「未确认」连 react 段都没有，就是 fireDirect 提前
-     * return false 时不写任何线索造成的）。注意：没学过参数时接管路径
-     * 仍然可用（它不依赖学习值），所以这里只标注、不提前 return。 */
-    /* 探针未应答 ⇒ 接管通道必然无应答，立即合成点击（别再白等 400ms）；
-     * 没学过参数只是归因，接管不依赖学习值，继续走接管。 */
+     * return false 时不写任何线索造成的）。 */
+    /* 探针未应答 ⇒ 接管通道必然无应答，立即合成点击（别再白等 400ms）。 */
     if (!popupProbe.ready) {
       pendingPop.react = '直提:通道未就绪';
       synthClickNow();
       return;
     }
-    if (!learnedParams()) pendingPop.react = '直提:没学过参数';
     var id = ++reactSeq;
     var text = clean(txt(btn)).slice(0, 4) || '弹卡';
     var settled = false;
@@ -648,7 +667,9 @@
       settled = true;
       delete reactWait[id];
       pendingPop.react = (ok ? '已接管' : '失败') + (why ? ':' + why : '');
-      if (fp) pendingPop.fp = String(fp).slice(0, 18);      // 机制指纹，只在失败时有意义
+      /* fp 2026-12-05 从 18 放宽到 40：fpChain 本身就产 40 字，18 正好把
+       * up2 的键数截掉（12-05 现场「up2:」后面是空的，白丢一层证据） */
+      if (fp) pendingPop.fp = String(fp).slice(0, 40);      // 机制指纹，只在失败时有意义
       /* 接管成功：平台处理器已被直接调用，不再补合成点击（否则可能弹两次） */
       if (ok) { inspectPending(); return; }
       synthClickNow();
@@ -907,6 +928,11 @@
       /* 平台原话可能很长（80 字上限），统一走 detail / 消息盒子，
        * 轨迹结果段只留结论 —— 否则又把决定性信息挤出 80 字窗口。 */
       why = '平台拒绝弹卡';
+      /* ★ 频控拒绝（2026-12-05）：推迟下一发，别在同一窗口里再撞一次。
+       *   推迟秒数写进现场 —— 用户看得见为什么下一轮变慢了。 */
+      if (RATE_LIMIT_RE.test(String(api.msg || ''))) {
+        pendingPop.rateWait = Math.round(armRateBackoff(api.msg) / 1000);
+      }
     } else {
       ok = !!(same && (pendingPop.cooling || pendingPop.grey) && !pendingPop.rejected);
       why = pendingPop.rejected || (!same ? '讲解商品已变化' : (pendingPop.miss || '平台未确认弹卡'));
@@ -951,8 +977,9 @@
           : '平台弹卡按钮已进入冷却，确认本次弹卡。')
         : why + '（' + apiTxt + '），本次未计数；'
           + (autoOn ? '等待下个间隔再检查。' : '连续失败已停止循环。')
+          + (p.rateWait ? ' 已把下轮推迟 ' + p.rateWait + ' 秒，避开平台频控。' : '')
           + (popupProbe.ready && !learnedParams()
-            ? ' 手动点一次「弹卡」，助手即可学会直提参数（只学这一次）。' : '')
+            ? ' 直提已不强求学习值：场次号由页面本场请求自动提供，缺省 operate_source=3。' : '')
           + (detail ? ' 卡内按钮：' + detail + '。' : '')
           + (p.toasts.length ? ' 平台提示：' + p.toasts.join(' / ') + '。' : '')
     });
@@ -1676,7 +1703,8 @@
     _setAuto: setAuto,
     _state: function () {
       return { tier: tier, autoOn: autoOn, lastPopAt: lastPopAt, rounds: rounds, busy: busy,
-        nextAt: nextAt, mode: mode, minutes: minutes, infinite: infinite, failures: failures, beat: beatStatus, offAir: offAir };
+        nextAt: nextAt, mode: mode, minutes: minutes, infinite: infinite, failures: failures, beat: beatStatus, offAir: offAir,
+        rateLeft: Math.max(0, rateLimitUntil - Date.now()) };
     },
     POP_MIN_MS: POP_MIN_MS
   };

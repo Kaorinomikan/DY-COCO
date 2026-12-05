@@ -1448,6 +1448,109 @@ const HTML = `<!doctype html><html><body>
     w14.close();
   }
 
+  console.log('\n【十三】被平台抽屉压住时降层；自己就在抽屉里则不降（2026-12-05）');
+  {
+    /* 用户原话「按钮覆盖在抽屉」。判据不再自己认「预览关闭按钮」，
+       改问 overlay-guard 的 covering()（抽屉 / 弹窗 / 下拉 / 大图预览唯一真源）。
+       三件事分别钉住：
+         ① 抽屉压住按钮 ⇒ 内联层级压到 0（不再压过抽屉）；
+         ② 抽屉关掉 ⇒ 清空内联，回到平时的 21 亿（防「指针指上去就闪」）；
+         ③ 按钮自己就在抽屉里 ⇒ **不降** —— 2026-11-23 用户「浮动框里也要能
+            粘贴图片」的前提，降了就会被抽屉内层盖住、点不到。 */
+    const html15 = `<!doctype html><html><body>
+      <div id="goodsEditScrollContainer">
+        <div id="drawerTile"><input type="file" accept="image/*" style="display:none"></div>
+        <div id="drawer" class="ecom-g-drawer"></div>
+      </div>
+    </body></html>`;
+    const dom15 = new JSDOM(html15, { url: 'https://fxg.jinritemai.com/ffa/g/create', runScripts: 'outside-only' });
+    const w15 = dom15.window;
+    const d15 = w15.document;
+    w15.chrome = { runtime: { id: 'selftest15', lastError: null, sendMessage(m, cb) { setTimeout(() => cb({ ok: false }), 0); } } };
+    w15.dycReadFlags = () => Promise.resolve({ goodsImagePaste: true, sizeChartPaste: false });
+    w15.dycWatchFlags = () => {};
+    w15.isVisible = () => true;
+    w15.findAllByText = () => [];
+    w15.debugLog = () => {};
+    w15.setStatus = () => {};
+    w15.DYC_PAGE_PATTERNS = { goodsEdit: /^https:\/\/fxg\.jinritemai\.com\/ffa\/g\/create/ };
+    const RECTS15 = { drawerTile: [97, 97] };
+    w15.Element.prototype.getBoundingClientRect = function () {
+      if (this.classList && this.classList.contains('dyc-imgpaste-btn')) {
+        return { width: 85, height: 24, top: 100, left: 100, right: 185, bottom: 124, x: 100, y: 100 };
+      }
+      const box = RECTS15[this.id];
+      const w = box ? box[0] : 0;
+      const h = box ? box[1] : 0;
+      return { width: w, height: h, top: 0, left: 0, right: w, bottom: h, x: 0, y: 0 };
+    };
+    let coveringEl = null;
+    w15.dycOverlayGuard = { covering: () => coveringEl };
+    w15.eval(read(SRC_UNDER_TEST));
+    await sleep(400);
+
+    const btn15 = d15.querySelector('#drawerTile .dyc-imgpaste-btn');
+    check('前提：编辑区按钮已挂上', () => {
+      assert.ok(btn15, '按钮没挂上，后面三条断言没意义');
+      assert.equal(btn15.style.zIndex, '', '没有浮层时不该动层级');
+    });
+
+    // ① 抽屉压住按钮
+    coveringEl = d15.getElementById('drawer');
+    d15.body.appendChild(d15.createElement('i'));      // 制造一次 DOM 变更，触发重扫
+    await sleep(700);
+    check('被抽屉压住 ⇒ 内联层级压到 0', () => {
+      assert.equal(btn15.style.zIndex, '0', '按钮还压在抽屉上面');
+    });
+
+    // ② 抽屉关掉
+    coveringEl = null;
+    d15.body.appendChild(d15.createElement('i'));
+    await sleep(700);
+    check('抽屉关掉 ⇒ 清空内联，回到样式表高值', () => {
+      assert.equal(btn15.style.zIndex, '', '抽屉关了还没恢复，平时的防闪层级丢了');
+    });
+
+    // ③ 按钮自己就在抽屉里（照挂）
+    coveringEl = d15.getElementById('drawer');
+    d15.getElementById('drawer').appendChild(d15.getElementById('drawerTile'));
+    d15.body.appendChild(d15.createElement('i'));
+    await sleep(700);
+    check('按钮就在抽屉里 ⇒ 不降层（浮层内照挂，仍可点）', () => {
+      assert.equal(btn15.style.zIndex, '', '自己就在这层里还被降层 —— 会被抽屉内层盖住点不到');
+    });
+
+    /* ④ 类名认不出的大浮层：图片编辑抽屉的类名里一个词根都不沾，
+          overlay-guard 的浮层表认不到，靠「浮起来 + 铺满小半个屏幕 + 完整盖住」
+          兜底。截图里那 5 颗「粘贴图片」浮在编辑抽屉上就是这一档。 */
+    coveringEl = null;
+    const layer = d15.createElement('div');
+    layer.id = 'bigLayer';
+    layer.style.position = 'fixed';
+    RECTS15.bigLayer = [1024, 768];
+    d15.body.appendChild(layer);
+    d15.elementsFromPoint = () => [btn15, layer];
+    d15.body.appendChild(d15.createElement('i'));
+    await sleep(700);
+    check('认不出类名的整块浮层压过来 ⇒ 也降层', () => {
+      assert.equal(btn15.style.zIndex, '0', '编辑抽屉开着，按钮还浮在上面');
+    });
+
+    /* ⑤ 反例：命中到正文层（static）⇒ 说明上面没有浮层，不许降
+          （降了就会被平台悬停遮罩盖住，2026-11-22 的「指针指上去就闪」会回归） */
+    RECTS15.flowLayer = [1024, 768];
+    const flow = d15.createElement('div');
+    flow.id = 'flowLayer';
+    d15.body.appendChild(flow);
+    d15.elementsFromPoint = () => [btn15, flow];
+    d15.body.appendChild(d15.createElement('i'));
+    await sleep(700);
+    check('正文层（static）不算浮层 ⇒ 不降层', () => {
+      assert.equal(btn15.style.zIndex, '', '把正文层当浮层，平时就会无故降层');
+    });
+    w15.close();
+  }
+
   console.log('\n────────────────────────────────────────');
   console.log('  通过 ' + pass + ' / 失败 ' + fail);
   if (fail) {

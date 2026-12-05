@@ -32,7 +32,10 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # git 路径自动探测(2026-10-14 修,原因见 中文工具.sh)
 GIT="$(ls -d C:/Users/79412/.workbuddy/binaries/PortableGit/versions/*/cmd/git.exe 2>/dev/null | sort -V | tail -1)"
 [ -n "$GIT" ] || GIT="$(command -v git)"
-NODE_BIN="C:/Users/79412/.workbuddy/binaries/node/versions/22.22.2-6/node.exe"
+# node 路径同样自动探测(2026-12-05 修:原来写死 22.22.2-6,本机升版后闸门报
+# FileNotFoundError —— 开发日志 2026-11-27 记的「待修基建」)。DYC_NODE 优先。
+NODE_BIN="${DYC_NODE:-$(ls -d C:/Users/79412/.workbuddy/binaries/node/versions/*/node.exe 2>/dev/null | sort -V | tail -1)}"
+[ -n "$NODE_BIN" ] || NODE_BIN="$(command -v node)"
 REPO="C:/Develop project/DY-COCO"
 WT_ROOT="C:/Develop project/DY-COCO/.worktrees"
 # 2026-10-13 用户定:桌面**只保留一个**测试档 COCO TEST,旧档「DY-COCO-调试」取消生成。

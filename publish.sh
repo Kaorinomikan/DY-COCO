@@ -120,7 +120,12 @@ echo "===== 0/6 更新说明预整理 ====="
 # 并把这个改动提交进去 —— 否则后面的「工作区必须干净」会让它无处安放，
 # 或者更糟：推上去的还是旧文案。
 # 阈值与判据只在 scripts/check-product-copy.js 定义，这里不复制规则。
-COPY_NODE="${COPY_NODE:-C:/Users/79412/.workbuddy/binaries/node/versions/22.22.2-6/node.exe}"
+# node 路径自动探测(2026-12-05 修,与 next-version.sh 的 GIT 探测同款):
+# 原先写死 22.22.2-6,环境升到 22.23.4-6 后 copy 闸门全挂,还把「调不起 node」
+# 误报成「更新说明缺一句话」—— 空结果必须先排除工具缺失。
+COPY_NODE="${COPY_NODE:-$(ls -d C:/Users/79412/.workbuddy/binaries/node/versions/*/node.exe 2>/dev/null | sort -V | tail -1)}"
+[ -n "$COPY_NODE" ] || COPY_NODE="$(command -v node)"
+[ -x "$COPY_NODE" ] || { echo "[中止] 找不到可用的 node(可设 COPY_NODE 环境变量指定)"; exit 1; }
 PRE_BASE=$("$GIT" describe --tags --match 'v[0-9]*' HEAD 2>/dev/null || true)
 if [ "$DRY_RUN" = "1" ]; then
   echo "[预演] 跳过自动整理（不改文件、不提交）；4/6 仍会检查，但措辞类问题不中止。"

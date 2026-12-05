@@ -8,11 +8,33 @@
 from pathlib import Path
 import argparse
 import os
+import re
 import subprocess
 import sys
 
 ROOT = Path(os.environ.get('DYC_SYNTAX_ROOT', Path(__file__).resolve().parents[1]))
-NODE = os.environ.get('DYC_NODE', 'C:/Users/79412/.workbuddy/binaries/node/versions/22.22.2-6/node.exe')
+
+
+def find_node():
+    """node 路径：先认 DYC_NODE，再挑本机 versions/ 下最高的那版，最后退回 PATH。
+
+    2026-12-05 修：原来写死 22.22.2-6，本机升到 22.23.4-6 后闸门报
+    FileNotFoundError（开发日志 2026-11-27 已记为「待修基建」）。
+    与 find_git 同一思路，区别是版本要按数字比 —— 字符串序会把 9 排在 22 后面。
+    """
+    configured = os.environ.get('DYC_NODE')
+    if configured:
+        return configured
+    base = Path.home() / '.workbuddy/binaries/node/versions'
+    if base.is_dir():
+        candidates = sorted(base.glob('*/node.exe'),
+                            key=lambda p: [int(n) for n in re.findall(r'\d+', p.parts[-2])])
+        if candidates:
+            return str(candidates[-1])
+    return 'node'
+
+
+NODE = find_node()
 
 
 def find_git():

@@ -34,6 +34,12 @@
  *   · 平台 tooltip（`.auxo-tooltip`，鼠标停在任何按钮上都会飘）**不算浮层**，
  *     否则正常浏览页面时控件会一直闪没。
  *
+ * 2026-12-05 补一档「大图预览」（用户原话：「修复这个挡住图片的问题」）：
+ *   小红书中控台悬停/点开商品图会弹出一张大图，它不是 modal/popover 类名，
+ *   上面的选择器表一个都认不到 ⇒ 胶囊（z-index 2.1e9）照样压在图上面。
+ *   这一档不认类名，只认「控件正下方紧贴着一张浮起来的大图」（判据见
+ *   bigImageHit）：预览浮图的类名每个平台都不一样，认几何比认类名耐改版。
+ *
  * 开关：**无**（2026-11-02 起）。原 `overlayYield` 开关已撤下 ——
  *   用户原话「删掉这个菜单可选项，这个功能不做选择，已经写入各个浮动按钮的
  *   底层且默认执行了」。让位行为恒生效，模块内不再有可关的开关状态。
@@ -57,6 +63,10 @@
   var MIN_SIDE = 8;
   /** 浮层总面积下限：再小的是角标、气泡尾巴、1px 描边层（576 = 24 × 24） */
   var MIN_AREA = 576;
+  /** 大图预览：图本身面积达视口这个比例才算「一张大图」（6% ≈ 294×294） */
+  var BIG_IMG_RATIO = 0.06;
+  /** 大图预览：沿控件横向中线取 5 点采样，命中这个数（含）以上才让位 */
+  var BIG_IMG_HITS = 3;
 
   /* ---------- 浮层候选选择器 ----------
    * 分两档，因为「认错了」的代价不对称：
@@ -168,7 +178,12 @@
         el.__dycOvSeen = token;
         if (!isPanel(el, strict)) continue;
         var r = clipRect(el);
-        if (r) out.push(r);
+        if (!r) continue;
+        /* 矩形上挂一份元素引用：covering() 要回答「是哪一层盖住我」，
+         * 调用方靠它区分「被抽屉压住」和「自己就在抽屉里」（2026-12-05）。
+         * 引用只随 400ms 的矩形缓存一起活，不额外持有节点。 */
+        r.el = el;
+        out.push(r);
       }
     }
   }
@@ -188,21 +203,119 @@
     rectAt = 0;
   }
 
+  /* ==========================================================
+   * 大图预览（2026-12-05）
+   * ----------------------------------------------------------
+   * 判据三条，全部可以机械说清：
+   *   ① 沿控件横向中线取 5 个点，各自问 elementsFromPoint「我下面紧贴着谁」；
+   *   ② 跳过我们自己的节点（控件自己的按钮、消息盒子、调试面板）；
+   *   ③ 紧贴控件的那一层若是 img（或只装一张大图的浮层），这张图面积
+   *      ≥ 视口 6%，且**浮起来**（6 层内有 fixed/absolute 祖先）⇒ 该点命中。
+   *   5 点命中 ≥ 3 点（控件至少一半宽度压在图上看）⇒ 让位。
+   *
+   * 为什么要求「浮起来」：正文里的大图（商品主图、直播大屏）也会被浮动控件
+   *   压到，但那是正常排版；认成浮层等于控件永久消失 —— 见 isPanel 同款教训。
+   * 为什么量交集而不是比浮层面积：预览浮图常只有视口 8%，比老口径 12% 还小；
+   *   而「挡不挡我」只取决于我这条 30px 高的控件压没压在图上。
+   * 代价：每次心跳多 5 次命中测试（只读布局、不写），与控件数量同阶，
+   *   远小于扫一遍选择器表。
+   * ========================================================== */
+
+  /** 元素面积（视口坐标；量不到按 0 算，判据自然不成立） */
+  function areaOf(el) {
+    var r = null;
+    try { r = el && el.getBoundingClientRect ? el.getBoundingClientRect() : null; } catch (e) { return 0; }
+    if (!r || !(r.width > 0) || !(r.height > 0)) return 0;
+    return r.width * r.height;
+  }
+
+  /** 这个节点算不算「一张大图」：img 本身，或只装一张大图的浮层容器 */
+  function bigImageOf(el, minArea) {
+    if (!el || el.nodeType !== 1) return null;
+    if (String(el.tagName).toUpperCase() === 'IMG') return el;
+    var own = areaOf(el);
+    /* 容器比一张大图还大好几倍 ⇒ 那是页面容器（列表、正文），不是「只装一张图
+     * 的浮层」。先按面积挡掉，别进它子树里翻图 —— 一个 8000 节点的容器里
+     * 没有 img 时，querySelector 要整棵扫完。 */
+    if (!(own > 0) || own > minArea * 6) return null;
+    var img = null;
+    try { img = el.querySelector ? el.querySelector('img') : null; } catch (e) { return null; }
+    if (!img) return null;
+    // 容器里还有别的东西（图只占小半）⇒ 同样不是「只装一张图的浮层」
+    return areaOf(img) >= own * 0.5 ? img : null;
+  }
+
+  /** 这张图浮起来了吗（6 层内有 fixed/absolute 祖先）—— 正文里的大图不算 */
+  function isFloatingImg(el) {
+    for (var i = 0; el && el.nodeType === 1 && i < 6; i++, el = el.parentElement) {
+      var cs = null;
+      try { cs = window.getComputedStyle ? window.getComputedStyle(el) : null; } catch (e) { return false; }
+      if (cs && (cs.position === 'fixed' || cs.position === 'absolute')) return true;
+      if (el === document.body || el === document.documentElement) break;
+    }
+    return false;
+  }
+
+  /** 这个节点是不是我们自己的（含控件内部按钮：祖先里有已托管控件） */
+  function isOursDeep(el) {
+    for (var i = 0; el && el.nodeType === 1 && i < 8; i++, el = el.parentElement) {
+      if (isOurNode(el) || el.__dycGuardBound) return true;
+      if (el === document.body || el === document.documentElement) break;
+    }
+    return false;
+  }
+
+  /** 控件正下方压着的那张「浮起来的大图」（没有则 null） */
+  function bigImageHit(rect) {
+    var efp = document.elementsFromPoint;
+    if (typeof efp !== 'function') return null;   // 老内核没有就走原判据
+    var w = rect.right - rect.left;
+    var h = rect.bottom - rect.top;
+    if (!(w > 0) || !(h > 0)) return null;
+    var vw = window.innerWidth || document.documentElement.clientWidth || 1600;
+    var vh = window.innerHeight || document.documentElement.clientHeight || 900;
+    var minArea = vw * vh * BIG_IMG_RATIO;
+    var y = rect.top + h / 2;
+    var hits = 0;
+    var first = null;
+    for (var i = 0; i < 5; i++) {
+      var stack = null;
+      try { stack = efp.call(document, rect.left + w * (0.1 + i * 0.2), y); } catch (e) { return null; }
+      if (!stack || !stack.length) continue;
+      var under = null;
+      for (var k = 0; k < stack.length; k++) {
+        if (isOursDeep(stack[k])) continue;
+        under = stack[k];
+        break;
+      }
+      if (!under) continue;
+      var img = bigImageOf(under, minArea);
+      if (!img) continue;
+      if (areaOf(img) < minArea) continue;
+      if (!isFloatingImg(img)) continue;
+      if (!first) first = img;
+      hits++;
+    }
+    return hits >= BIG_IMG_HITS ? first : null;
+  }
+
   /**
-   * 这块区域有没有被平台浮层**真的盖住**。
+   * 盖住这块区域的平台浮层（返回**元素本身**，没有则 null）。
+   *
+   * covers() 是它的布尔版；goods-image-paste 需要知道「是哪一层」，才能区分
+   * 「被抽屉压住（该降层）」和「自己就在抽屉里（照挂，别动）」（2026-12-05）。
    *
    * @param {{left:number,top:number,right:number,bottom:number,width?:number,height?:number}} rect
    *        视口坐标下的矩形（getBoundingClientRect 的返回值可直接传）
    * @param {number} [ratio] 重叠比例门槛，缺省 COVER_RATIO(0.35)
-   * @return {boolean} true = 该让位
+   * @return {Element|null}
    */
-  function covers(rect, ratio) {
-    if (!rect) return false;
+  function covering(rect, ratio) {
+    if (!rect) return null;
     var w0 = rect.width != null ? rect.width : (rect.right - rect.left);
     var h0 = rect.height != null ? rect.height : (rect.bottom - rect.top);
-    if (!(w0 > 0) || !(h0 > 0)) return false;
+    if (!(w0 > 0) || !(h0 > 0)) return null;
     var list = panelRects();
-    if (!list.length) return false;
     var need = w0 * h0 * (typeof ratio === 'number' ? ratio : COVER_RATIO);
     for (var i = 0; i < list.length; i++) {
       var o = list[i];
@@ -210,9 +323,15 @@
       if (w <= 0) continue;
       var h = (rect.bottom < o.bottom ? rect.bottom : o.bottom) - (rect.top > o.top ? rect.top : o.top);
       if (h <= 0) continue;
-      if (w * h >= need) return true;
+      if (w * h >= need) return o.el || null;
     }
-    return false;
+    // 浮层表认不到的「大图预览」（2026-12-05）：按几何再判一次
+    return bigImageHit(rect);
+  }
+
+  /** 这块区域有没有被平台浮层**真的盖住**（covering 的布尔版） */
+  function covers(rect, ratio) {
+    return !!covering(rect, ratio);
   }
 
   /* ==========================================================
@@ -308,6 +427,7 @@
 
   window.dycOverlayGuard = {
     covers: covers,
+    covering: covering,
     bind: bind,
     unbind: unbind,
     invalidate: invalidate,

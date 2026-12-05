@@ -74,10 +74,14 @@
    * 悬停遮罩/工具条层级很高，按钮压不过去就会被盖住再露出。
    * 但高层级又会穿透图片大图预览浮层（2026-11-24 用户报「按钮浮在图上」）。
    *
-   * 所以层级只在「预览打开的那段时间」动态降级（JS 写内联 z-index:0），
-   * 预览一关立刻清空内联、回到这里的高值。不要在这里直接写小值，
+   * 所以层级只在「被平台浮层压住的那段时间」动态降级（JS 写内联 z-index:0），
+   * 浮层一关立刻清空内联、回到这里的高值。不要在这里直接写小值，
    * 也不要把 style.css 里那条 21 亿删掉 —— 两条是同源双份（普通 DOM /
-   * Shadow DOM 各一份），删哪一份都会在对应路径上重新出现「闪」或「浮」。 */
+   * Shadow DOM 各一份），删哪一份都会在对应路径上重新出现「闪」或「浮」。
+   *
+   * 2026-12-05 扩到「任何平台浮层」：用户报「按钮覆盖在抽屉」。判据从
+   * 「预览关闭按钮在不在」改成问 overlay-guard 的 covering()，抽屉 / 弹窗 /
+   * 下拉 / 大图预览一次覆盖；按钮自己就在那层里（照挂）时不降。 */
   var shadowCss = '.dyc-imgpaste-btn{all:initial;position:absolute;left:6px;right:6px;bottom:6px;box-sizing:border-box;height:24px;margin:0;padding:0 4px;border:1px solid #d6e2ff;border-radius:6px;background:#eef3ff;color:#1664ff;font:12px/22px "Microsoft YaHei",sans-serif;text-align:center;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;cursor:pointer;z-index:2147483000}'
     + '.dyc-imgpaste-btn:hover{background:#1664ff;border-color:#1664ff;color:#fff}'
     + '.dyc-imgpaste-btn:disabled{opacity:.6;cursor:default}'
@@ -601,8 +605,8 @@
       if (r.height > 0 && r.height < 90) btn.classList.add('is-compact');
     }
 
-    /* 预览若正开着，新挂的按钮也要立刻让位（2026-11-24） */
-    setPreviewZ(btn, previewing);
+    /* 挂上时如果正被平台浮层压着（预览 / 抽屉 / 大图），立刻降层（2026-12-05） */
+    setPreviewZ(btn, shouldDropZ(btn));
 
     armTileGuard(tile, mode);
   }
@@ -815,7 +819,6 @@
    * ========================================================== */
   var PREVIEW_CLOSE_SEL = '.img-preview-close,'
     + '[class*="previewClose"],[class*="preview-close"],[class*="PreviewClose"]';
-  var previewing = false;
 
   function previewOpen() {
     try { return !!document.querySelector(PREVIEW_CLOSE_SEL); } catch (e) { return false; }
@@ -823,16 +826,99 @@
 
   function setPreviewZ(btn, on) {
     if (!btn) return;
-    try { btn.style.zIndex = on ? '0' : ''; } catch (e) { /* 只读节点 */ }
+    var want = on ? '0' : '';
+    /* 只写「状态真的变了」那一次：每轮重扫都写内联会打断平台的过渡 */
+    if ((btn.style.zIndex || '') === want) return;
+    try { btn.style.zIndex = want; } catch (e) { /* 只读节点 */ }
   }
 
-  /** 状态变了才动 DOM：每轮重扫都会调，不能每次都写内联（会打断平台的过渡） */
+  /**
+   * 这枚按钮现在该不该降层（2026-12-05 用户报「按钮覆盖在抽屉」）。
+   *
+   * 判据交给 overlay-guard（浮层判定的唯一真源：抽屉 / 弹窗 / 下拉 / 大图预览
+   * 都在它那儿认），这里只回答两件事：
+   *   ① 有没有平台浮层**压在按钮上** —— 没有就不动。平时的 21 亿层级是为了防
+   *      「指针指上去就闪」（2026-11-22 平台悬停遮罩层级高），不能无缘无故降；
+   *   ② 按钮**自己是不是就在那层里面** —— 在（图格挂在抽屉/弹窗里）就不降，
+   *      这是 2026-11-23 用户「浮动框里也要能粘贴图片」的前提。
+   * 让位形态仍是**降层**，不是收起：按钮留在原位、仍可点，只是不再压过抽屉。
+   */
+  /**
+   * 认不出类名的大浮层兜底（2026-12-05）。
+   *
+   * overlay-guard 的浮层表靠类名词根认（drawer / modal / panel / popup…），
+   * 平台换个名字就漏 —— 图片编辑抽屉就是这种：类名里一个词根都不沾。
+   * 这里用命中测试兜一层：按钮正上方**紧贴着**的那一层，若
+   *   · 浮起来（fixed / absolute）
+   *   · 铺满小半个屏幕（面积 ≥ 视口 30%）
+   *   · 完整盖住按钮（抽屉/编辑器整块压过来；只擦到边不算）
+   * 就按抽屉/弹窗处理。
+   *
+   * 为什么只在这一侧做、不放回 overlay-guard：这里的动作是**降层**（按钮留在
+   * 原位仍可点），猜错最坏是「被平台悬停遮罩盖住」；而 overlay-guard 的让位
+   * 是隐藏，猜错就是控件永久消失。代价不对称，判据就不能共用一档。
+   */
+  /** 按钮的视口矩形；量不到（未渲染 / 尺寸 0）返回 null，一律按「没被压住」处理 */
+  function btnRect(btn) {
+    var r = null;
+    try { r = btn.getBoundingClientRect(); } catch (e) { return null; }
+    if (!r || !(r.width > 0) || !(r.height > 0)) return null;
+    return r;
+  }
+
+  function bigLayerCovers(btn) {
+    var efp = document.elementsFromPoint;
+    if (typeof efp !== 'function') return false;
+    var r = btnRect(btn);
+    if (!r) return false;
+    var vw = window.innerWidth || 1600;
+    var vh = window.innerHeight || 900;
+    var minArea = vw * vh * 0.3;
+    var stack = null;
+    try { stack = efp.call(document, r.left + r.width / 2, r.top + r.height / 2); } catch (e) { return false; }
+    if (!stack || !stack.length) return false;
+    for (var i = 0; i < stack.length; i++) {
+      var el = stack[i];
+      if (!el || el.nodeType !== 1) continue;
+      if (el === btn) continue;
+      try { if (el.contains && el.contains(btn)) continue; } catch (e) { /* 跨 shadow 读不到就按「不是祖先」处理 */ }
+      var id = el.id ? String(el.id) : '';
+      if (/^(dyc|dyb)[-_]/.test(id)) continue;    // 自己的面板（调试面板/状态条）不算
+      var cs = null;
+      try { cs = window.getComputedStyle ? window.getComputedStyle(el) : null; } catch (e) { return false; }
+      if (!cs) return false;
+      // 命中到正文层 ⇒ 按钮上面没有浮层，到此为止
+      if (cs.position !== 'fixed' && cs.position !== 'absolute') return false;
+      var b = null;
+      try { b = el.getBoundingClientRect(); } catch (e) { return false; }
+      if (!b || b.width * b.height < minArea) return false;
+      return b.left <= r.left && b.right >= r.right && b.top <= r.top && b.bottom >= r.bottom;
+    }
+    return false;
+  }
+
+  function shouldDropZ(btn) {
+    var g = window.dycOverlayGuard;
+    if (g && typeof g.covering === 'function') {
+      var r = btnRect(btn);
+      if (!r) return false;
+      var p = null;
+      try { p = g.covering(r); } catch (e) { p = null; }
+      if (p) {
+        try {
+          if (p.contains && p.contains(btn)) return false;
+        } catch (e) { /* 跨 shadow 读不到就当不在里面 */ }
+        return true;
+      }
+      return bigLayerCovers(btn);
+    }
+    return previewOpen() || bigLayerCovers(btn);   // 没有 overlay-guard 的页面退回老判据
+  }
+
+  /** 每轮重扫都调；真正写内联的动作在 setPreviewZ 里按状态变化收敛 */
   function syncPreviewLayer() {
-    var now = previewOpen();
-    if (now === previewing) return;
-    previewing = now;
     var list = queryRoots('.' + BTN_CLASS);
-    for (var i = 0; i < list.length; i++) setPreviewZ(list[i], now);
+    for (var i = 0; i < list.length; i++) setPreviewZ(list[i], shouldDropZ(list[i]));
   }
 
   function scan() {

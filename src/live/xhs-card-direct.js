@@ -36,11 +36,22 @@
   var DEFAULT_SCENE = '6';
   var LEARN_KEY = 'dycXhsPopupParams';
 
+  /* 本页装载时刻：学习值里的 room_id 只有「本次装载之后」学的才可信。
+   * ★ 2026-12-05 用户问对了一个真坑：room_id 每场直播都变，而学习值存
+   *   sessionStorage（标签页不关就能活到第二天）—— 昨天学的场次号今天还在，
+   *   它优先级又压过页面实时采集的场次，新场次第一发直提就打错房间。
+   * ⇒ room_id 跨会话一律作废；os 不随场次变，可以跨会话用。 */
+  var BOOT = Date.now();
+
   function learned() {
     try {
       var raw = sessionStorage.getItem(LEARN_KEY);
       var j = raw ? JSON.parse(raw) : null;
-      return (j && j.os) ? j : null;
+      if (!j || !(j.os || j.room_id)) return null;
+      /* room_id 有学习值就算有料 —— os 可以缺省 3，不再因为「没手动点过
+       * 弹卡」把整条直提路堵死（2026-12-05）。 */
+      if (j.room_id && !(j.t >= BOOT)) j = { os: j.os };   // 跨会话的场次号作废
+      return j;
     } catch (e) { return null; }
   }
 
@@ -86,7 +97,9 @@
     var probe = window.__DYC_STOCK_PROBE__;
     var learn = learned();
     if (!probe || typeof probe.sendRequest !== 'function') return null;
-    if (!learn || !learn.os) return null;
+    /* ★ 2026-12-05 摘掉「必须学过 os」的闸：os 学不到用缺省 3（2026-12-03
+     *   真机从真实弹卡请求里学到的值），room_id 由 stock 探针从页面本场请求
+     *   里持续采集。弹卡按钮已变成无处理器的 div，学习值不再是直提的前提。 */
 
     var params = (typeof probe.apiParams === 'function') ? await probe.apiParams() : null;
 
@@ -100,11 +113,14 @@
       if (r && r.id) { query = r.id; idFrom = r.from; }
     } catch (e) { /* 读不到就按原 key 查 */ }
 
-    /* room_id 一律用**学习值**（来自用户真实弹卡请求 = 本场直播），apiParams 只兜底。
-     * 真机 2026-12-03：直提回执 success 但观众端无弹卡效果 —— apiParams 抄的是
-     * 商品池请求参数，直播开播后那可能是备播池的 room_id；加车也踩过同款坑
-     * （不带本场 room_id 时服务端把写操作当成改备播内容，HTTP 200 照样 success）。 */
-    var roomId = learn.room_id || (params && params.room_id) || '';
+    /* room_id 优先**学习值**（来自用户真实弹卡请求 = 本场直播），apiParams 兜底。
+     * 真机 2026-12-03：直提回执 success 但观众端无弹卡效果 —— 当时 apiParams 抄的
+     * 是开播前的商品池参数（备播池 room_id）；stock 探针 2026-12-03 起已改成
+     * 「从任意本站请求里抓 room_id，开播瞬间就有」，兜底值同样是本场数据。
+     * 用了哪个来源必须写进现场 —— 再出「success 但没效果」一眼就能对上号。 */
+    var roomId = (learn && learn.room_id) || (params && params.room_id) || '';
+    var roomSrc = (learn && learn.room_id) ? 'learn'
+      : (params && params.room_id) ? 'page' : '无';
     if (params && roomId) params.room_id = roomId;      // search 与 popup 必须同一场次
     var searched = await probe.sendRequest(searchUrl(query, params), { credentials: true });
     var root = parseReply(searched);
@@ -124,14 +140,14 @@
     var gid = hit.goods_id || {};
     var contractId = gid.contract_id || '';
     if (!contractId) return { ok: false, cond: true, why: '响应缺contract_id' };
-    if (!roomId) return { ok: false, cond: true, why: '缺room_id(参数与学习值都没有)' };
+    if (!roomId) return { ok: false, cond: true, why: '缺room_id(学习值与页面请求都没有)' };
 
     var reply = await probe.sendRequest(API_HOST + API_POPUP, {
       method: 'POST',
       body: JSON.stringify({
         room_id: roomId,
         contract_id: contractId,
-        operate_source: Number(learn.os) || 3
+        operate_source: (learn && learn.os) ? Number(learn.os) : 3   // 学不到用缺省 3
       }),
       credentials: true
     });
@@ -140,6 +156,8 @@
     var box = (pj.data && pj.data.result) || null;
     var ok = (box && box.success === true) || pj.success === true;
     var why = (box && (box.message || box.code)) || pj.msg || '';
-    return { ok: ok === true, status: (reply && reply.status) || 0, why: String(why).slice(0, 60) };
+    /* room 来源跟在现场：再出「success 但观众端没效果」，一眼对上是哪个来源 */
+    return { ok: ok === true, status: (reply && reply.status) || 0,
+      why: String(why).slice(0, 60), room: roomSrc };
   }
 })();

@@ -18,6 +18,8 @@
  *   I. 无开关（2026-11-02 撤掉「浮层让位」菜单项）：让位恒定生效，
  *      对外不再暴露 setFlag / enabled，源码里也没有可关的开关状态
  *   J. 源码红线：tooltip 不进判据、COVER_RATIO 与选择器表保持本期口径
+ *   K. 大图预览（2026-12-05）：控件压在一张「浮起来的大图」上就让位；
+ *      正文里的大图、缩略图、带小图的列表容器一律不算（控件不能永久消失）
  *
  * 做法与 scripts/自测-小黄车自动刷新.js 同源：按函数名抠出源码 → 最小 DOM 垫片上求值
  * → 断言。源码一改自测自动跟着变，不会出现「测试绿了线上还错」。
@@ -42,7 +44,7 @@ class FakeEl {
   constructor(opts) {
     const o = opts || {};
     this.nodeType = 1;
-    this.tagName = 'DIV';
+    this.tagName = o.tag || 'DIV';
     this.className = o.cls || '';
     this.id = o.id || '';
     this._rect = o.rect || { left: 0, top: 0, width: 0, height: 0, right: 0, bottom: 0 };
@@ -54,8 +56,17 @@ class FakeEl {
       zIndex: 'auto'
     }, o.cs || {});
     this.style = {};
+    this.parentElement = o.parent || null;
+    this._img = o.img || null;          // 只装一张图时，querySelector('img') 返回它
   }
   getBoundingClientRect() { return this._rect; }
+  querySelector(sel) { return sel === 'img' ? (this._img || null) : null; }
+}
+
+/** 把子节点挂到父节点上（造 fixed/absolute 祖先链用） */
+function attach(parent, child) {
+  child.parentElement = parent;
+  return child;
 }
 
 function rect(left, top, width, height) {
@@ -64,10 +75,13 @@ function rect(left, top, width, height) {
 
 /** 每个用例自己摆一份「页面」：选择器 → 节点数组 */
 let registry = {};
+/** 命中测试垫片：用例设成 (x, y) => [最上层, …, 最下层]，不设则视为「什么都没压」 */
+let efpStub = null;
 const doc = {
   querySelectorAll(sel) { return registry[sel] || []; },
   documentElement: { clientWidth: 1600, clientHeight: 900 },
-  hidden: false
+  hidden: false,
+  elementsFromPoint(x, y) { return efpStub ? efpStub(x, y) : []; }
 };
 const win = {
   innerWidth: 1600,
@@ -116,11 +130,13 @@ function sliceVar(src, name) {
 
 const FN_NAMES = [
   'classStr', 'isOurNode', 'isPanel', 'clipRect', 'scan', 'collectPanels',
-  'panelRects', 'invalidate', 'covers', 'applyOne', 'tick', 'stopPump',
-  'startPump', 'bind', 'unbind'
+  'panelRects', 'invalidate', 'areaOf', 'bigImageOf', 'isFloatingImg',
+  'isOursDeep', 'bigImageHit', 'covering', 'covers', 'applyOne', 'tick',
+  'stopPump', 'startPump', 'bind', 'unbind'
 ];
 const VAR_NAMES = [
   'CACHE_MS', 'PUMP_MS', 'COVER_RATIO', 'MIN_SIDE', 'MIN_AREA',
+  'BIG_IMG_RATIO', 'BIG_IMG_HITS',
   'PANEL_SEL_STRONG', 'PANEL_SEL_WEAK', 'boundEls', 'rectCache', 'rectAt',
   'pumpTimer', 'seenToken'
 ];
@@ -140,6 +156,7 @@ function buildModule() {
 /** 每个用例拿一份干净的模块实例（模块内状态 = 变量，不能跨用例串味） */
 function fresh() {
   registry = {};
+  efpStub = null;
   doc.hidden = false;
   win.innerWidth = 1600;
   win.innerHeight = 900;
@@ -424,6 +441,108 @@ group('J. 源码红线');
     /el\.style\.visibility = 'hidden'/.test(src) && !/applyOne[\s\S]{0,400}el\.style\.display/.test(src));
   ok('J7 后台标签页不做无用功', /document\.hidden/.test(src));
   summaryLine('J1~J7 源码红线', true);
+}
+
+/* ---------- K. 大图预览（2026-12-05） ---------- */
+group('K. 大图预览让位：控件压在大图上就藏');
+{
+  const { m } = fresh();
+  const ctrl = rect(300, 280, 224, 30);            // 小红书中控台「循环讲解」胶囊
+  const list = new FakeEl({ rect: rect(200, 300, 1112, 659) });   // 下面那层商品列表
+
+  // 悬停弹出的预览大图：387×347（≈ 视口 8.5%），包在一个 absolute 浮层里
+  const wrap = new FakeEl({ rect: rect(213, 120, 387, 347), cs: { position: 'absolute', zIndex: '300' } });
+  const img = attach(wrap, new FakeEl({ tag: 'IMG', rect: rect(213, 120, 387, 347) }));
+
+  // K1 整条胶囊都压在图上看 ⇒ 让位
+  efpStub = () => [img];
+  const k1 = m.covers(ctrl);
+  ok('K1 胶囊整条压在预览大图上 ⇒ true', k1 === true, '得到 ' + k1);
+
+  // K2 图只压住胶囊最左边一小段（≤ 344px）⇒ 不该让位（别「一开预览全藏」）
+  efpStub = (x) => (x <= 344 ? [img] : [list]);
+  const k2 = m.covers(ctrl);
+  ok('K2 图只压住左端一小段 ⇒ false', k2 === false, '得到 ' + k2);
+
+  // K3 页面正文里的大图（祖先全 static）⇒ 不算浮层，控件不能永久消失
+  const flowImg = new FakeEl({ tag: 'IMG', rect: rect(0, 0, 800, 800) });
+  attach(new FakeEl({ rect: rect(0, 0, 800, 800) }), flowImg);
+  efpStub = () => [flowImg];
+  const k3 = m.covers(ctrl);
+  ok('K3 正文里的大图（没浮起来）⇒ false', k3 === false, '得到 ' + k3);
+
+  // K4 缩略图尺寸（64×64）即便浮起来也不算大图
+  const thumb = new FakeEl({ tag: 'IMG', rect: rect(300, 280, 64, 64) });
+  attach(new FakeEl({ rect: rect(300, 280, 64, 64), cs: { position: 'absolute', zIndex: '5' } }), thumb);
+  efpStub = () => [thumb];
+  const k4 = m.covers(ctrl);
+  ok('K4 64×64 缩略图 ⇒ false', k4 === false, '得到 ' + k4);
+
+  // K5 栈顶是我们自己的状态条（dyb-）⇒ 跳过它，照样认出下面的大图
+  const bar = new FakeEl({ id: 'dyb-status-bar', rect: rect(0, 880, 133, 29), cs: { position: 'fixed' } });
+  efpStub = () => [bar, img];
+  const k5 = m.covers(ctrl);
+  ok('K5 自家节点压在栈顶也认得出大图 ⇒ true', k5 === true, '得到 ' + k5);
+
+  // K6 栈顶是「只装一张图的浮层容器」⇒ 也算（图不一定直接命中 img）
+  const wrap2 = new FakeEl({ rect: rect(200, 100, 400, 360), cs: { position: 'fixed', zIndex: '900' } });
+  const inner = new FakeEl({ tag: 'IMG', rect: rect(205, 105, 390, 350) });
+  attach(wrap2, inner);
+  wrap2._img = inner;
+  efpStub = () => [wrap2];
+  const k6 = m.covers(ctrl);
+  ok('K6 浮层容器只装一张大图 ⇒ true', k6 === true, '得到 ' + k6);
+
+  // K7 商品列表容器（1112×659，里面 125 张缩略图）⇒ 不能误判成「一张大图」
+  const bigList = new FakeEl({ rect: rect(200, 300, 1112, 659), img: thumb });
+  efpStub = () => [bigList];
+  const k7 = m.covers(ctrl);
+  ok('K7 列表容器里有小缩略图 ⇒ false', k7 === false, '得到 ' + k7);
+
+  // K8 老内核没有 elementsFromPoint ⇒ 退回原判据，不报错
+  const saved = doc.elementsFromPoint;
+  doc.elementsFromPoint = undefined;
+  efpStub = () => [img];
+  const k8 = m.covers(ctrl);
+  doc.elementsFromPoint = saved;
+  ok('K8 无 elementsFromPoint ⇒ false（不抛错）', k8 === false, '得到 ' + k8);
+
+  // K9 口径红线：图面积门槛 6% 视口、5 点命中 3 点
+  ok('K9 门槛口径 6% / 3 点', m.BIG_IMG_RATIO === 0.06 && m.BIG_IMG_HITS === 3,
+    '得到 ' + m.BIG_IMG_RATIO + ' / ' + m.BIG_IMG_HITS);
+
+  summaryLine('K1~K9 大图预览让位', k1 === true && k2 === false && k3 === false && k4 === false &&
+    k5 === true && k6 === true && k7 === false && k8 === false);
+}
+
+/* ---------- L. covering()：回答「是哪一层」（2026-12-05） ---------- */
+group('L. covering 返回盖住我的那一层');
+{
+  const { m } = fresh();
+  const ctrl = rect(780, 820, 40, 40);
+  const drawer = new FakeEl({
+    cls: 'ecom-g-drawer',
+    rect: rect(600, 700, 600, 400),
+    cs: { position: 'fixed', zIndex: '1000' }
+  });
+  registry['[class*="drawer"]'] = [drawer];
+  m.invalidate();
+  const l1 = m.covering(ctrl);
+  ok('L1 被抽屉压住 ⇒ 返回抽屉节点本身', l1 === drawer, '得到 ' + (l1 && l1.className));
+  ok('L1b covers 仍是布尔版（行为不变）', m.covers(ctrl) === true);
+
+  // L2 没压住 ⇒ null（调用方据此「不动它」）
+  const l2 = m.covering(rect(100, 100, 40, 40));
+  ok('L2 没压住 ⇒ null', l2 === null);
+
+  // L3 大图预览那档也要返回图元素 —— 调用方靠它判「自己不在图里」
+  const wrap = new FakeEl({ rect: rect(213, 120, 387, 347), cs: { position: 'absolute', zIndex: '300' } });
+  const img = attach(wrap, new FakeEl({ tag: 'IMG', rect: rect(213, 120, 387, 347) }));
+  efpStub = () => [img];
+  const l3 = m.covering(rect(300, 280, 224, 30));
+  ok('L3 大图预览 ⇒ 返回 img 元素', l3 === img, '得到 ' + (l3 && l3.tagName));
+
+  summaryLine('L1~L3 covering 返回元素', l1 === drawer && l2 === null && l3 === img);
 }
 
 /* ============================================================

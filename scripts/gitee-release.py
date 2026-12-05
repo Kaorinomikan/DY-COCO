@@ -253,6 +253,19 @@ def zip_version(zip_path):
         return "ERROR:" + str(e)
 
 
+def asset_version(path, expect):
+    """读附件内的版本号：zip 走 manifest.json；exe 找内嵌的版本常量
+    （.NET 程序集里的字符串常量是 UTF-16LE）。校验不过就不许上传。"""
+    if path.lower().endswith(".zip"):
+        return zip_version(path)
+    try:
+        with open(path, "rb") as f:
+            blob = f.read()
+        return expect if expect.encode("utf-16-le") in blob else ""
+    except Exception as e:
+        return "ERROR:" + str(e)
+
+
 def build_notes(version, notes_file):
     """发行版说明：优先用 RELEASE_NOTES.md，否则用 git 提交记录自动生成。"""
     if notes_file and os.path.exists(notes_file):
@@ -362,8 +375,10 @@ def probe_download(owner, repo, tag, filename, timeout=30):
           …/attach_files/<id>/download/<文件名>
         附件不在（含「发行版在但文件名写错」）→ 直接 404 + application/json。
     """
+    # 文件名可能是中文（如 exe 安装器），URL 路径必须逐段编码，否则 http 层直接 ASCII 报错
+    safe_name = urllib.parse.quote(filename)
     url = "https://gitee.com/%s/%s/releases/download/%s/%s" % (
-        owner, repo, tag, filename)
+        owner, repo, tag, safe_name)
     req = urllib.request.Request(url, method="HEAD")
     req.add_header("User-Agent", "DY-COCO-release/1.0")
     opener = urllib.request.build_opener(_NoRedirect)
@@ -437,7 +452,7 @@ def do_preflight(owner, repo, token):
     return 1
 
 
-def do_audit(version, tag, owner, repo, token):
+def do_audit(version, tag, owner, repo, token, asset_name=None):
     """核对「远端标签」与「发行版」是否配套。只读，退出码即结论。
 
     背景：Gitee 上 git 标签与发行版是两样东西，只推标签不会有下载链接。
@@ -477,7 +492,7 @@ def do_audit(version, tag, owner, repo, token):
     #   · 附件列表接口不带令牌会被匿名限流误伤（2026-10-11 就是这么误报的）；
     #   · 直下链接探测验的正是「商家点开能不能下载」这个最终结果，
     #     而且不占 API 额度。API 列表只作补充信息打印。
-    want = "DY-COCO-%s.zip" % tag
+    want = asset_name or ("DY-COCO-%s.zip" % tag)
     url = "https://gitee.com/%s/%s/releases/download/%s/%s" % (owner, repo, tag, want)
     ok, detail = probe_download(owner, repo, tag, want)
 
@@ -499,15 +514,15 @@ def do_audit(version, tag, owner, repo, token):
     return 0
 
 
-def upload_asset(owner, repo, release_id, zip_path, token):
+def upload_asset(owner, repo, release_id, asset_path, token, mime="application/zip"):
     """上传附件。token 同时放 query 与 form field，规避接口细节差异。"""
-    filename = os.path.basename(zip_path)
-    with open(zip_path, "rb") as f:
+    filename = os.path.basename(asset_path)
+    with open(asset_path, "rb") as f:
         blob = f.read()
 
     body, ctype = build_multipart(
         [("access_token", token)],
-        [("file", filename, blob, "application/zip")],
+        [("file", filename, blob, mime)],
     )
     url = "%s/repos/%s/%s/releases/%s/attach_files?access_token=%s" % (
         API, owner, repo, release_id, urllib.parse.quote(token))
@@ -534,6 +549,10 @@ def main():
     ap.add_argument("--audit", action="store_true",
                     help="只核对远端「标签 vs 发行版」是否配套（发布后的闸门）")
     ap.add_argument("--notes", default=None, help="发行版说明文件（默认用 RELEASE_NOTES.md）")
+    ap.add_argument("--asset", default=None,
+                    help="附件文件（默认 dist/DY-COCO-v<标签>.zip；exe 安装器传它的路径）")
+    ap.add_argument("--asset-name", default=None,
+                    help="附件在下载链接里的名字（默认用附件文件名）")
     ap.add_argument("--commitish", default=None, help="发行版指向的分支/提交（默认当前分支）")
     ap.add_argument("--token", default=None, help="直接指定令牌（优先级最高，仅调试用）")
     args = ap.parse_args()
@@ -607,24 +626,33 @@ def main():
         print("令牌     ：已载入（来源：%s，长度 %d）" % (token_src, len(token)))
         if args.preflight:
             return do_preflight(owner, repo, token)
-        return do_audit(version, tag, owner, repo, token)
+        return do_audit(version, tag, owner, repo, token, args.asset_name)
 
-    # --- 3. 分发包 ---
-    zip_path = os.path.join(DIST_DIR, "DY-COCO-%s.zip" % tag)
-    if not os.path.isfile(zip_path):
-        print("[中止] 找不到分发包：%s" % zip_path)
-        print("       请先运行：python scripts/make-dist.py")
-        return 1
-    size_kb = os.path.getsize(zip_path) / 1024.0
-    print("分发包   ：%s（%.1f KB）" % (zip_path, size_kb))
+    # --- 3. 分发包（默认 zip；--asset 可指定其它文件，如 exe 安装器）---
+    if args.asset:
+        asset_path = args.asset
+        if not os.path.isfile(asset_path):
+            print("[中止] 找不到附件文件：%s" % asset_path)
+            return 1
+    else:
+        asset_path = os.path.join(DIST_DIR, "DY-COCO-%s.zip" % tag)
+        if not os.path.isfile(asset_path):
+            print("[中止] 找不到分发包：%s" % asset_path)
+            print("       请先运行：python scripts/make-dist.py")
+            return 1
+    size_kb = os.path.getsize(asset_path) / 1024.0
+    print("分发包   ：%s（%.1f KB）" % (asset_path, size_kb))
 
-    # 【硬性闸门】包内版本必须等于待发布版本
-    inner = zip_version(zip_path)
+    # 【硬性闸门】附件内版本必须等于待发布版本
+    inner = asset_version(asset_path, version)
     if inner != version:
-        print("[中止] 分发包内 manifest 的版本是 %r，与待发布版本 %r 不一致。" % (inner, version))
-        print("       多半是拿旧包当新版本发。请重新运行 scripts/make-dist.py。")
+        print("[中止] 附件内的版本是 %r，与待发布版本 %r 不一致。" % (inner, version))
+        print("       多半是拿旧包当新版本发。请重新生成对应产物。")
         return 1
     print("包内版本 ：%s  ✓ 与待发布版本一致" % inner)
+
+    target = args.asset_name or os.path.basename(asset_path)
+    mime = "application/octet-stream" if asset_path.lower().endswith(".exe") else "application/zip"
 
     # --- 4. 分支与说明 ---
     commitish = args.commitish or run_git(["rev-parse", "--abbrev-ref", "HEAD"]) or "main"
@@ -634,8 +662,8 @@ def main():
     print("目标分支 ：%s" % commitish)
     print("说明字数 ：%d" % len(notes))
 
-    download_url = "https://gitee.com/%s/%s/releases/download/%s/DY-COCO-%s.zip" % (
-        owner, repo, tag, tag)
+    download_url = "https://gitee.com/%s/%s/releases/download/%s/%s" % (
+        owner, repo, tag, urllib.parse.quote(target))
     page_url = "https://gitee.com/%s/%s/releases/tag/%s" % (owner, repo, tag)
     latest_url = "https://gitee.com/%s/%s/releases/latest" % (owner, repo)
 
@@ -644,7 +672,7 @@ def main():
         print()
         print("----- dry-run：本地校验全部通过，未发任何网络请求 -----")
         print("将创建发行版：%s" % tag)
-        print("将上传附件  ：%s" % os.path.basename(zip_path))
+        print("将上传附件  ：%s" % target)
         print("商家下载链接：%s" % download_url)
         print("发行版页面  ：%s  （仅人工浏览，别给商家）" % latest_url)
         return 0
@@ -690,12 +718,11 @@ def main():
     # --- 7. 上传附件 ---
     existing = [a.get("name") or a.get("attach_file_name")
                 for a in list_assets(owner, repo, release_id, token)]
-    target = os.path.basename(zip_path)
     if target in existing:
         print("[2/3] 附件 %s 已存在，跳过上传" % target)
     else:
         print("[2/3] 上传附件 %s ..." % target)
-        ok, msg = upload_asset(owner, repo, release_id, zip_path, token)
+        ok, msg = upload_asset(owner, repo, release_id, asset_path, token, mime)
         if not ok:
             print("[中止] 上传失败：%s" % msg)
             return 1

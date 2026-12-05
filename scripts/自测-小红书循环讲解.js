@@ -770,7 +770,7 @@ async function testCooldown() {
       stubProbe(win, {});
       fireReceipt(win, { kind: 'ready' });
       win.sessionStorage.setItem('dycXhsPopupParams',
-        JSON.stringify({ os: '3', room_id: 'R9', contract_id: 'CT9' }));
+        JSON.stringify({ os: '3', room_id: 'R9', contract_id: 'CT9', t: Date.now() }));
       const a = api(win);
       assert.equal(a.popOnce('自动'), 'pending');
       await sleep(400);
@@ -789,7 +789,7 @@ async function testCooldown() {
       stubProbe(win, { popOk: false });
       fireReceipt(win, { kind: 'ready' });
       win.sessionStorage.setItem('dycXhsPopupParams',
-        JSON.stringify({ os: '3', room_id: 'R9', contract_id: 'CT9' }));
+        JSON.stringify({ os: '3', room_id: 'R9', contract_id: 'CT9', t: Date.now() }));
       const a = api(win);
       assert.equal(a.popOnce('自动'), 'pending');
       await sleep(4200);
@@ -821,7 +821,7 @@ async function testCooldown() {
       };
       fireReceipt(win, { kind: 'ready' });
       win.sessionStorage.setItem('dycXhsPopupParams',
-        JSON.stringify({ os: '3', room_id: 'R9', contract_id: 'CT9' }));
+        JSON.stringify({ os: '3', room_id: 'R9', contract_id: 'CT9', t: Date.now() }));
       const a = api(win);
       win.__notes = [];
       win.__dycDiag = { note: (src, detail, result) => win.__notes.push({ src, detail, result }) };
@@ -845,7 +845,7 @@ async function testCooldown() {
       };
       fireReceipt(win, { kind: 'ready' });
       win.sessionStorage.setItem('dycXhsPopupParams',
-        JSON.stringify({ os: '3', room_id: 'R9', contract_id: 'CT9' }));
+        JSON.stringify({ os: '3', room_id: 'R9', contract_id: 'CT9', t: Date.now() }));
       const a = api(win);
       win.__notes = [];
       win.__dycDiag = { note: (src, detail, result) => win.__notes.push({ src, detail, result }) };
@@ -887,7 +887,7 @@ async function testCooldown() {
       };
       fireReceipt(win, { kind: 'ready' });
       win.sessionStorage.setItem('dycXhsPopupParams',
-        JSON.stringify({ os: '3', room_id: 'R9', contract_id: 'CT9' }));
+        JSON.stringify({ os: '3', room_id: 'R9', contract_id: 'CT9', t: Date.now() }));
       const a = api(win);
       win.__notes = [];
       win.__dycDiag = { note: (src, detail, result) => win.__notes.push({ src, detail, result }) };
@@ -908,6 +908,136 @@ async function testCooldown() {
       assert.equal(popupBody.contract_id, 'CT9');
       assert.equal(popupBody.operate_source, 3);
       assert.equal(a._state().rounds, 1);
+    } finally { win.close(); }
+  });
+
+  await check('C31 没学过参数 ⇒ 直提照发（os 缺省 3，room 用页面本场请求的）', async () => {
+    /* 2026-12-05 真机：弹卡按钮已变成无处理器的 div，点击这条路是死的；
+     * 而直提原来被「必须先学过参数」闸死 —— 用户没手动点过弹卡，
+     * 直提永远不跑，循环每 17 秒空转一次。学习值从前提降级为锦上添花。 */
+    const { win } = await boot({ lecturing: 'card' });
+    try {
+      win.eval(MAIN_NET); win.eval(DIRECT_SRC);
+      let popupBody = null;
+      win.__DYC_STOCK_PROBE__ = {
+        apiParams: async () => ({ room_id: 'R9', scene_id: '6' }),
+        sendRequest: async (url, opt) => {
+          if (/cps_goods\/search/.test(url)) return { status: 200, text: JSON.stringify({
+            data: { items: [{ goods_id: { new_item_id: 'K1', contract_id: 'CT9' },
+                              goods_view_info: { title: '商品甲' } }] }
+          }) };
+          if (/card\/popup/.test(url)) {
+            popupBody = JSON.parse(opt.body);
+            return { status: 200, text: JSON.stringify({
+              success: true, data: { result: { success: true, code: 0 } } }) };
+          }
+          return { status: 404, text: '' };
+        }
+      };
+      fireReceipt(win, { kind: 'ready' });
+      /* 刻意不写 dycXhsPopupParams —— 学习值不再是直提的前提 */
+      const a = api(win);
+      assert.equal(a.popOnce('自动'), 'pending');
+      await sleep(4200);
+      assert.ok(popupBody, '没学过参数就不发直提 —— 弹卡按钮已经死了，这条路必须自己走通');
+      assert.equal(popupBody.operate_source, 3, 'os 学不到就用缺省 3（2026-12-03 真机学习值）');
+      assert.equal(popupBody.room_id, 'R9', 'room_id 用页面本场请求里的场次');
+      assert.equal(win.__clicks.pop, 0, '直提成功不该再点按钮');
+      assert.equal(a._state().rounds, 1);
+    } finally { win.close(); }
+  });
+
+  check('C32 旧口径红线：不再引导「手动点一次弹卡」学参数', () => {
+    assert.ok(!/手动点一次「弹卡」/.test(read('src/live/xhs-auto-loop.js')),
+      '直提已不强求学习值，提示语必须跟上 —— 别把用户支去点一个死按钮');
+  });
+
+  await check('C33 跨会话的学习值 ⇒ 场次号作废，room 改用页面本场请求的', async () => {
+    /* 用户 2026-12-05 问对的坑：room_id 每场直播都变，学习值存 sessionStorage
+     *（标签页不关就能活到第二天），昨天的场次号会压过今天直播 —— 新场次
+     * 第一发直提就打错房间。⇒ room_id 只认本页装载之后学的；os 不随场次变。 */
+    const { win } = await boot({ lecturing: 'card' });
+    try {
+      win.eval(MAIN_NET); win.eval(DIRECT_SRC);
+      let popupBody = null;
+      win.__DYC_STOCK_PROBE__ = {
+        apiParams: async () => ({ room_id: 'R-TODAY', scene_id: '6' }),
+        sendRequest: async (url, opt) => {
+          if (/cps_goods\/search/.test(url)) return { status: 200, text: JSON.stringify({
+            data: { items: [{ goods_id: { new_item_id: 'K1', contract_id: 'CT9' },
+                              goods_view_info: { title: '商品甲' } }] }
+          }) };
+          if (/card\/popup/.test(url)) {
+            popupBody = JSON.parse(opt.body);
+            return { status: 200, text: JSON.stringify({
+              success: true, data: { result: { success: true, code: 0 } } }) };
+          }
+          return { status: 404, text: '' };
+        }
+      };
+      fireReceipt(win, { kind: 'ready' });
+      /* 昨天学的（t 早于本页装载）—— 场次号作废，os 保留 */
+      win.sessionStorage.setItem('dycXhsPopupParams',
+        JSON.stringify({ os: '2', room_id: 'R-YESTERDAY', contract_id: 'CT9',
+          t: Date.now() - 86400000 }));
+      const a = api(win);
+      assert.equal(a.popOnce('自动'), 'pending');
+      await sleep(4200);
+      assert.ok(popupBody, '跨会话学习值不该把直提整个堵死');
+      assert.equal(popupBody.room_id, 'R-TODAY', '昨天的场次号压过今天直播 —— 新场次必失败');
+      assert.equal(popupBody.operate_source, 2, 'os 不随场次变，跨会话仍可用');
+      assert.equal(a._state().rounds, 1);
+    } finally { win.close(); }
+  });
+
+  await check('C34 直提被频控拒绝 ⇒ 下一发推迟，不在同一窗口里再撞', async () => {
+    /* 真机 2026-12-05：15 秒一弹，第三发 14 秒时被拒「操作频繁，请稍后再试」。
+     * 直提绕过了按钮，看不到平台冷却文案，频控窗只能从回执原话学；
+     * syncPlatformCooldown 每拍会把 platformWaitUntil 清零，所以必须独立变量。 */
+    const clock = { now: Date.now() };
+    const { win } = await boot({ lecturing: 'card', clock,
+      store: { dybXhsLoopAuto: true, dybXhsLoopTier: 15 } });
+    try {
+      win.eval(MAIN_NET); win.eval(DIRECT_SRC);
+      let popCalls = 0;
+      win.Math.random = () => 0;                     // 间隔钉在 15 秒整，别让随机数搅局
+      win.__DYC_STOCK_PROBE__ = {
+        apiParams: async () => ({ room_id: 'R9', scene_id: '6' }),
+        sendRequest: async (url) => {
+          if (/cps_goods\/search/.test(url)) return { status: 200, text: JSON.stringify({
+            data: { items: [{ goods_id: { new_item_id: 'K1', contract_id: 'CT9' },
+                              goods_view_info: { title: '商品甲' } }] }
+          }) };
+          if (/card\/popup/.test(url)) {
+            popCalls += 1;
+            return { status: 200, text: JSON.stringify({ success: false,
+              data: { result: { success: false, code: 40029,
+                message: '操作频繁，请稍后再试' } } }) };
+          }
+          return { status: 404, text: '' };
+        }
+      };
+      fireReceipt(win, { kind: 'ready' });
+      win.sessionStorage.setItem('dycXhsPopupParams',
+        JSON.stringify({ os: '3', room_id: 'R9', contract_id: 'CT9', t: Date.now() }));
+      const a = api(win);
+      win.__notes = [];
+      win.__dycDiag = { note: (src, detail, result) => win.__notes.push({ src, detail, result }) };
+      a.popOnce('自动');
+      await sleep(300);
+      console.log('DEBUG pop 后 nextAt-pop:', a._state().nextAt - clock.now);
+      clock.now += 3600; a._checkPending();          // 观察窗走完：平台明说频繁
+      assert.equal(a._state().failures, 1, '拒绝要如实计失败');
+      assert.ok(a._state().rateLeft > 15000, '频控退避没生效: ' + a._state().rateLeft);
+      /* 先让循环跑一拍：syncLectureKey 的首拍会把 nextAt 重新落位，别让它搅局 */
+      a._tick();
+      clock.now += 16000;                            // 15 秒硬冷却已过，频控窗还剩 ~4 秒
+      a._tick();
+      assert.equal(popCalls, 1, '频控窗内又发了一发 —— 「操作频繁」就是这么循环出来的');
+      clock.now += 6000;                             // 频控窗过了
+      a._tick();
+      await sleep(300);
+      assert.equal(popCalls, 2, '频控窗过了就该恢复直提，不能一拒永逸');
     } finally { win.close(); }
   });
 

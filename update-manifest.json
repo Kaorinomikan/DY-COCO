@@ -1,5 +1,5 @@
 {
-  "version": "26.12.04.1",
+  "version": "26.12.05.1",
   "algorithm": "sha256",
   "files": [
     {
@@ -40,12 +40,12 @@
     {
       "path": "manifest.json",
       "size": 17660,
-      "sha256": "e2c4ca4ed06a75f27073c8482c2df7d84a00990a8b11cd53005ca14b7dd4a309"
+      "sha256": "05012f4985a379c9074263c2eff648809965e298180693c732b9a53a69f5d0de"
     },
     {
       "path": "src/background/service-worker.js",
       "size": 91710,
-      "sha256": "cb27440b4c6167ba371f3e5a0fbce7bf43b67109ba71a26adf48e0ad05bb32da"
+      "sha256": "d2c5003f6648d939c673041541b7b05b3f9a199b099eedfe3b15c00ede11bd43"
     },
     {
       "path": "src/content/anchor.js",
@@ -139,8 +139,8 @@
     },
     {
       "path": "src/content/goods-image-paste.js",
-      "size": 91576,
-      "sha256": "a83284512420f574260fc39e690b5c745f43733861d200d4aa3ff91b3929227c"
+      "size": 96045,
+      "sha256": "3ad6c03138948f83b24efd69cfbaafb91f8bfebce4caf2c3af098f1e99e08641"
     },
     {
       "path": "src/content/goods-list-flag.js",
@@ -179,8 +179,8 @@
     },
     {
       "path": "src/content/overlay-guard.js",
-      "size": 14085,
-      "sha256": "936e3a0a137b24b5757be72a348b62164710b7b471bf30dac33c36af4ecb0d0f"
+      "size": 20454,
+      "sha256": "d8bb7704bb6ed98dab9e3259c6b31dc81d754ab76188a507935a7d0815c2a6a6"
     },
     {
       "path": "src/content/page-probe.js",
@@ -404,8 +404,8 @@
     },
     {
       "path": "src/live/xhs-auto-loop.js",
-      "size": 80222,
-      "sha256": "03abe37d9f9a1180e59b09b593f09fd229a8ac2dd1c695d4c04c56191020c65a"
+      "size": 82185,
+      "sha256": "b91048f2440b28deb8146a5395149f9340d3b40f370abee092d451a80f19f37d"
     },
     {
       "path": "src/live/xhs-auto-refresh.js",
@@ -414,8 +414,8 @@
     },
     {
       "path": "src/live/xhs-card-direct.js",
-      "size": 7440,
-      "sha256": "59aa4d55bb6b262712dfecc5d1d447c10e16bc2acc67fc94c53f26def6c4138a"
+      "size": 8902,
+      "sha256": "a08df818cb44763f4c71a63ed9ea35ceb525465eaac0ef0fb0fdcd979e388711"
     },
     {
       "path": "src/live/xhs-card-popup-main.js",
