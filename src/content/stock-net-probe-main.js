@@ -322,6 +322,28 @@
   }
 
   /* ---- arm 命令：隔离世界发来时开监听窗口 ---- */
+
+  /**
+   * 转发目标白名单（2026-12-07）。
+   *
+   * 这条通道会用**页面世界的 XHR 带凭证**发请求，能力上等于「页面自己发」。
+   * 既然等于页面自己发，就不该让它变成「任意地址都替我发」的通用代理 ——
+   * 页面里任何一个第三方脚本（统计、A-B 测试、被劫的组件）都能借它打平台接口。
+   * 只放行：同源、抖店系、小红书系、微信小店系，且必须 https。
+   */
+  function allowSendUrl(url) {
+    var s = String(url == null ? '' : url);
+    if (!s) return false;
+    var u;
+    try { u = new URL(s, location.href); } catch (e) { return false; }
+    if (u.protocol !== 'https:') return false;
+    var h = u.hostname.toLowerCase();
+    if (h === String(location.hostname || '').toLowerCase()) return true;
+    return /(?:^|\.)(?:jinritemai\.com|xiaohongshu\.com|weixin\.qq\.com|douyin\.com)$/.test(h);
+  }
+  // 只读暴露给自测；页面行为不依赖它
+  try { window.__dycStockSendAllowed = allowSendUrl; } catch (e) { /* 暴露不了只影响自测 */ }
+
   window.addEventListener('message', function (ev) {
     if (ev.source !== window) return;
     var m = ev.data;
@@ -351,6 +373,11 @@
      * (签名/平台校验头)会自动作用到这个 XHR 上,与页面自己的请求同权。
      * 2026-11-18 小红书直提同走这条通道：与平台点「保存」发出的请求同权。 ---- */
     if (m.type === 'send' && (!xhs || xhsCtrl.test(location.href))) {
+      if (!allowSendUrl(m.url)) {
+        // 明确回绝，不要让隔离世界干等到超时
+        reply(m.id, 0, '[目标不在允许范围]');
+        return;
+      }
       doSend(m.id, m.url, m.method, m.body, m.credentials);
       return;
     }

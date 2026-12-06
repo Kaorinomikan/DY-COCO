@@ -5418,6 +5418,21 @@
       });
     } catch (e) { /* 极老内核没有 runtime,忽略 */ }
 
+    /* 关页 / 刷新 / 跳走时从离屏闹钟摘掉(2026-12-07)。
+     * 不摘的后果(真机会撞)：后台的 tabs.onRemoved 只覆盖「关标签」，
+     * 覆盖不到刷新与跳转；离屏文档那边的登记留一个下来，它就每秒照发一拍，
+     * 后台整个浏览器会话被空唤醒。小红书循环一直带这个处理，这里补齐。 */
+    if (!start._beatOffHooked) {
+      start._beatOffHooked = true;
+      window.addEventListener('pagehide', function () {
+        try {
+          chrome.runtime.sendMessage({ type: 'dyc:beatOff' }, function () {
+            void chrome.runtime.lastError;
+          });
+        } catch (e) { /* 忽略 */ }
+      });
+    }
+
     tickTimer = setInterval(checkNow, TICK_MS);
     posTimer = setInterval(function () {
       place();

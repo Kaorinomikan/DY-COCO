@@ -34,15 +34,26 @@
        直接算 sha256 即可，不需要在 JS 里模拟 git 的对象封装格式。
 
 用法
-    python make-update-manifest.py                 # 生成/刷新 update-manifest.json
-    python make-update-manifest.py --check         # 只校验不写（发布闸门）
+    python make-update-manifest.py                 # 生成/刷新 update-manifest.json（自动签名）
+    python make-update-manifest.py --check         # 只校验不写（发布闸门：内容一致 + 签名有效）
+    python make-update-manifest.py --gen-key       # 首次使用：生成签名密钥
     python make-update-manifest.py --root <仓库根>
+
+签名（扩展只装带有效签名的清单）
+    私钥：.dyc-config/.dyc-update-signing-key.json（已被 .gitignore 排除，只留在本机）
+    公钥：写在 src/shared/gitee.js 的 UPDATE_SIG_PUB，随扩展发布
+    签名与验签的实际计算在 scripts/update-signing.js（本机 Python 没有加密库，用 Node 自带的）。
+    每次签名结果都不同（算法如此），所以 --check 不比对签名字符串，而是用公钥验签。
+    私钥丢失后无法再签发更新，商家只能手动重装扩展 —— 请另存备份。
 """
 
 import argparse
 import hashlib
 import json
 import os
+import re
+import shutil
+import subprocess
 import sys
 
 # 允许在 cmd 里正常打印中文
@@ -65,10 +76,130 @@ DIRS = ["icons", "src"]
 # 这些是编辑器/系统垃圾，不该进清单
 IGNORE_NAMES = {".DS_Store", "Thumbs.db", "desktop.ini", "__pycache__", ".git"}
 
+# 签名工具与密钥。改这里必须同步改 src/shared/gitee.js 的公钥常量名 UPDATE_SIG_PUB。
+SIGNER = os.path.join(HERE, "update-signing.js")
+SIG_KEY_NAME = ".dyc-update-signing-key.json"
+SIG_ALG = "ECDSA-P256-SHA256"
+
 
 def fail(msg):
     print("[中止] " + msg)
     sys.exit(1)
+
+
+def find_node():
+    """node 路径：先认 DYC_NODE，再挑本机 versions/ 下最高的那版，最后退回 PATH。"""
+    configured = os.environ.get("DYC_NODE")
+    if configured:
+        return configured
+    base = os.path.join(os.path.expanduser("~"), ".workbuddy", "binaries", "node", "versions")
+    if os.path.isdir(base):
+        def version_key(name):
+            return [int(n) for n in re.findall(r"\d+", name)]
+        candidates = sorted(
+            (d for d in os.listdir(base)
+             if os.path.isfile(os.path.join(base, d, "node.exe"))),
+            key=version_key)
+        if candidates:
+            return os.path.join(base, candidates[-1], "node.exe")
+    return shutil.which("node") or "node"
+
+
+def signing_key_path(root):
+    """私钥文件位置：环境变量 DYC_UPDATE_SIGNING_KEY 优先，默认 <仓库根>/.dyc-config/ 下。"""
+    configured = os.environ.get("DYC_UPDATE_SIGNING_KEY")
+    if configured:
+        return os.path.abspath(configured)
+    return os.path.join(root, ".dyc-config", SIG_KEY_NAME)
+
+
+def run_signer(args, payload):
+    """调签名工具，标准输入给清单 JSON，返回它输出的 JSON 对象。"""
+    node = find_node()
+    if not os.path.isfile(SIGNER):
+        fail("找不到签名工具：%s" % SIGNER)
+    try:
+        proc = subprocess.run(
+            [node, SIGNER] + args,
+            input=json.dumps(payload, ensure_ascii=False).encode("utf-8"),
+            capture_output=True, timeout=60)
+    except Exception as e:
+        fail("调用签名工具失败：%r" % (e,))
+    if proc.returncode != 0:
+        fail("签名工具报错：%s" % (proc.stderr or proc.stdout or "").decode("utf-8", "replace").strip())
+    try:
+        return json.loads(proc.stdout.decode("utf-8"))
+    except Exception as e:
+        fail("签名工具输出无法解析：%s" % e)
+
+
+def embedded_public_key(root):
+    """读 src/shared/gitee.js 里内置的公钥（None = 还没写入）。"""
+    path = os.path.join(root, "src", "shared", "gitee.js")
+    if not os.path.isfile(path):
+        return None
+    with open(path, "r", encoding="utf-8") as f:
+        m = re.search(r"var\s+UPDATE_SIG_PUB\s*=\s*'([^']*)'", f.read())
+    return m.group(1) if m else None
+
+
+def require_key(root):
+    """定位私钥并确认它与扩展内置公钥配对；不满足就中止（宁可发不了，不发签不了名的清单）。"""
+    key_path = signing_key_path(root)
+    if not os.path.isfile(key_path):
+        fail("缺少更新清单签名私钥：%s\n"
+             "       没有它就生成不了带签名的清单，而扩展只装有签名的清单。"
+             "       首次使用请运行：python scripts/make-update-manifest.py --gen-key" % key_path)
+    with open(key_path, "r", encoding="utf-8") as f:
+        try:
+            key = json.load(f)
+        except Exception as e:
+            fail("签名私钥文件无法解析（%s）：%s" % (key_path, e))
+    embedded = embedded_public_key(root)
+    if not embedded:
+        fail("src/shared/gitee.js 里找不到内置公钥 UPDATE_SIG_PUB，扩展无法验签")
+    if key.get("publicKey") != embedded:
+        fail("签名私钥与扩展内置公钥不配对：私钥文件是 %s。\n"
+             "       换密钥必须先发一版内置新公钥的扩展，之后才能用新私钥签清单。" % key_path)
+    return key_path
+
+
+def sign_manifest(root, data):
+    """给清单加 sigAlg / sig 两项。"""
+    key_path = require_key(root)
+    out = run_signer(["sign", "--key", key_path], data)
+    if not out or out.get("sigAlg") != SIG_ALG or not out.get("sig"):
+        fail("签名工具没有返回有效签名")
+    data["sigAlg"] = out["sigAlg"]
+    data["sig"] = out["sig"]
+    return data
+
+
+def verify_saved_signature(root, saved):
+    """用扩展内置公钥验仓库里那份清单的签名。"""
+    embedded = embedded_public_key(root)
+    if not embedded:
+        fail("src/shared/gitee.js 里找不到内置公钥 UPDATE_SIG_PUB，扩展无法验签")
+    if saved.get("sigAlg") != SIG_ALG or not saved.get("sig"):
+        fail("update-manifest.json 没有签名。扩展只装有签名的清单，这样发布会让所有商家更新失败。\n"
+             "       处理：刷新清单后重新提交\n"
+             "             python scripts/make-update-manifest.py")
+    run_signer(["verify", "--pubkey", embedded], saved)
+
+
+def gen_key(root):
+    """首次使用：生成签名密钥，并提示把公钥写进扩展。"""
+    key_path = signing_key_path(root)
+    out = run_signer(["gen-key", "--key", key_path], {})
+    pub = out.get("publicKey")
+    print("签名密钥已生成")
+    print("  私钥文件：%s（不入库，请另存备份）" % key_path)
+    print("  公钥    ：%s" % pub)
+    if pub and pub == embedded_public_key(root):
+        print("  扩展内置公钥与它配对，可以直接生成清单。")
+    else:
+        print("  下一步：把上面的公钥写进 src/shared/gitee.js 的 UPDATE_SIG_PUB，再生成清单。")
+    return 0
 
 
 # 二进制文件不参与行尾归一化（换行字节在二进制里是数据，不是行尾）
@@ -219,13 +350,16 @@ def do_check(root):
         print("             python scripts/make-update-manifest.py")
         sys.exit(1)
 
-    print("[OK] %s 与当前代码一致（%d 个文件，版本 %s）"
+    # 内容一致还不够：签名必须用扩展内置的公钥验得过（防「清单被手改过」）。
+    verify_saved_signature(root, saved)
+
+    print("[OK] %s 与当前代码一致，签名有效（%d 个文件，版本 %s）"
           % (OUT_NAME, len(current["files"]), current["version"]))
     return 0
 
 
 def do_write(root):
-    data = build(root)
+    data = sign_manifest(root, build(root))
     path = os.path.join(root, OUT_NAME)
 
     old = None
@@ -295,13 +429,17 @@ def main():
     ap = argparse.ArgumentParser(description="生成 / 校验自更新清单")
     ap.add_argument("--root", default=DEFAULT_ROOT, help="仓库根目录")
     ap.add_argument("--check", action="store_true",
-                    help="只校验清单是否与磁盘一致，不写文件（发布闸门用）")
+                    help="只校验清单是否与磁盘一致、签名是否有效，不写文件（发布闸门用）")
+    ap.add_argument("--gen-key", action="store_true",
+                    help="生成更新清单签名密钥（首次使用时跑一次）")
     args = ap.parse_args()
 
     root = os.path.abspath(args.root)
     if not os.path.isdir(root):
         fail("仓库根目录不存在：%s" % root)
 
+    if args.gen_key:
+        return gen_key(root)
     return do_check(root) if args.check else do_write(root)
 
 

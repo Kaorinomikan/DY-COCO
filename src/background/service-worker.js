@@ -48,7 +48,7 @@
 // │ 发布会被直接中止。不需要靠人记。                                 │
 // └──────────────────────────────────────────────────────────────────┘
 // 全面整改：后台统一设置写入、私有历史与反馈来源截图，更新导入的开关定义。
-var DYC_BUILD = '26.12.06.1+sw55';
+var DYC_BUILD = '26.12.07.1+sw56';
 
 // classic worker，可以 importScripts（manifest 里没有设 type: module）
 importScripts('../shared/gitee.js', '../content/flags.js', '../shared/live-control-assets.js');
@@ -280,12 +280,29 @@ chrome.alarms.onAlarm.addListener(function (alarm) {
 // 标签关闭后把它的拍点登记一并清掉（2026-11-01 体检 P1）：
 // 原来条目永久留在内存与 storage.session，兜底闹钟也永远不清 ——
 // 开过循环讲解的标签关掉后，SW 整个浏览器会话都被周期性白唤醒。
-chrome.tabs.onRemoved.addListener(function (tabId) {
-  if (beatTabs[tabId]) {
-    delete beatTabs[tabId];
+//
+// 2026-12-07 补：只清自己这份登记还不够，**离屏文档那边也有一份**。
+// 它每拍都问「还有标签在收吗」，那边不清就会一直发 tick —— SW 每秒被唤醒一次，
+// 同样是「整个浏览器会话空转」，只是换了个发起方。所以关标签时两边一起摘。
+function dropBeatTab(tabId) {
+  var id = Number(tabId);
+  if (!id) return;
+  var had = !!beatTabs[id];
+  if (had) {
+    delete beatTabs[id];
     saveBeatTabs();
     maybeStopBeatAlarm();
   }
+  // 通知离屏文档注销（它按 msg.tabId 处理；收不到就只影响这一处，忽略错误）
+  try {
+    chrome.runtime.sendMessage({ type: 'dyc:beatOff', tabId: id }, function () {
+      void chrome.runtime.lastError;
+    });
+  } catch (e) { /* 老内核没有 runtime 广播也照常工作 */ }
+}
+
+chrome.tabs.onRemoved.addListener(function (tabId) {
+  dropBeatTab(tabId);
 });
 
 /**
@@ -854,9 +871,13 @@ function delayMs(ms) {
  * URL 是否落在本扩展 host_permissions 覆盖的站点内。
  * 这些站点无需 activeTab 就能注入面板；其余页面只能靠 activeTab（点扩展图标时
  * 临时授予当前标签）碰运气。**改此处必须同步 manifest.json 的 host_permissions。**
+ *
+ * 2026-12-07 修：原来只认 fxg / buyin 两个抖店域，罗盘（compass）、达人侧
+ * （anchor.douyin / liveservice.douyin）都漏了 —— 那些页面上反馈面板会被判成
+ * 「非覆盖站点」，候选排序落后、注入更依赖运气。现在与 manifest 的 host 清单一一对应。
  */
 function isHostPermittedUrl(url) {
-  return /^https:\/\/(fxg|buyin)\.jinritemai\.com\/|^https:\/\/(?:store|channels)\.weixin\.qq\.com\/|^https:\/\/(?:pgy|ark)\.xiaohongshu\.com\//i.test(url || '');
+  return /^https:\/\/(?:[a-z0-9-]+\.)*jinritemai\.com\/|^https:\/\/(?:anchor|liveservice)\.douyin\.com\/|^https:\/\/(?:store|channels)\.weixin\.qq\.com\/|^https:\/\/(?:pgy|ark)\.xiaohongshu\.com\//i.test(url || '');
 }
 
 /**
@@ -1000,17 +1021,25 @@ function saveBeatTabs() {
 /** 把一拍转发给所有在跑循环的标签。
  *  用 tabs.sendMessage 而不是 runtime 广播:离屏文档发的 runtime 广播实测送不到
  *  内容脚本(2026-11-01 第三次实机:注册=ok:offscreen 但 beat.n 一直是 0),
- *  而 tabs.sendMessage 是工程里一直在用的通道。 */
+ *  而 tabs.sendMessage 是工程里一直在用的通道。
+ *
+ *  2026-12-07：遇到「接收端不存在」就地注销该标签。刷新 / 跳转 / 关页都可能让
+ *  登记留下来（页面卸载时不一定来得及发 beatOff），不注销的话离屏文档会为
+ *  一个没人收的标签每秒空转，SW 跟着每秒被唤醒。 */
 function relayBeat(at) {
   var ids = Object.keys(beatTabs);
   for (var i = 0; i < ids.length; i++) {
-    var id = Number(ids[i]);
-    if (!id) continue;
-    try {
-      chrome.tabs.sendMessage(id, { type: 'dyc:beat', at: at }, function () {
-        void chrome.runtime.lastError;
-      });
-    } catch (e) { /* 单个标签失败不影响其他 */ }
+    (function (id) {
+      if (!id) return;
+      try {
+        chrome.tabs.sendMessage(id, { type: 'dyc:beat', at: at }, function () {
+          var err = chrome.runtime.lastError;
+          if (err && /receiving end|Could not establish|不存在/i.test(err.message || '')) {
+            dropBeatTab(id);
+          }
+        });
+      } catch (e) { /* 单个标签失败不影响其他 */ }
+    })(Number(ids[i]));
   }
 }
 

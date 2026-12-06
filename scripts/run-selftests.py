@@ -104,6 +104,13 @@ SCRIPT_TARGETS = {
     'install/setup/step1.png': '自测-安装向导.py',
     'install/setup/step2.png': '自测-安装向导.py',
     'install/setup/step3.png': '自测-安装向导.py',
+    # 更新清单签名（2026-12-07）：签名工具、清单生成器或 gitee.js 任一处对
+    # 「签名内容」的理解变了，扩展就会拒绝一切更新 —— 只能由这组自测拦。
+    'scripts/update-signing.js': '自测-更新清单签名.js',
+    'scripts/make-update-manifest.py': '自测-更新清单签名.js',
+    # 清理脚本（2026-12-07）：它带删除操作，判据（前缀白名单 + 名字安全闸 + 时间窗）
+    # 任何一处改宽都是静默的 —— 脚本照样报成功，只是删了不该删的。
+    'scripts/清临时.sh': '自测-清理临时.py',
 }
 
 # 一个源文件可能同时被多个自测覆盖（wt-merge.sh 既是发布闸门也是回收预检）。

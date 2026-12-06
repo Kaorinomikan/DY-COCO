@@ -295,6 +295,10 @@
   try { document.documentElement.setAttribute('data-dyc-fabric-bridge', '1'); } catch (e) { /* 极早期 */ }
 
   window.addEventListener('message', function (ev) {
+    /* 2026-12-07：只认本窗口自己发的（内容脚本 → 页面世界）。
+     * 不加这道校验时，页面里嵌入的任意跨域框架都能用 parent.postMessage
+     * 触发一次「智能填写」（会写页面表单，虽然还要人工确认才会提交）。 */
+    if (ev.source && ev.source !== window) return;
     var d = ev.data;
     if (!d || d.__dycFabric !== 1) return;
     var items = Array.isArray(d.items) ? d.items : [];

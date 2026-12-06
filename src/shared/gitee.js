@@ -127,6 +127,67 @@
   // 本工程最大的文件约 67 KB，4 MB 是很宽裕的天花板。
   var MAX_FILE_BYTES = 4 * 1024 * 1024;
 
+  /* ==================== 更新清单签名 ====================
+   *
+   * 清单与文件来自同一个源：sha256 只能防传输损坏，防不了源站被篡改 ——
+   * 源站账号一旦失守，清单和文件可以一起换掉，sha256 照样对得上。
+   * 所以清单必须带签名：发布端用本机私钥签（scripts/update-signing.js），
+   * 这里用内置公钥验；验不过就拒绝更新，不下载任何文件。
+   *
+   * 算法用 ECDSA P-256 + SHA-256：老内核的 WebCrypto 也支持（Ed25519 不保证有）。
+   * 换密钥的口径：先发一版内置新公钥的扩展（由旧私钥签名），之后再用新私钥签清单。
+   */
+  var UPDATE_SIG_ALG = 'ECDSA-P256-SHA256';
+  var UPDATE_SIG_PUB = 'MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEf74wpy5hbk+nBenfsu6zyBFMx7jyMUDq1U7tNExWxRTvU/jqAgw3Sb45V6V7o94x5DTiNFQaVt/oomggNHGa+Q==';
+
+  /** 待验签文本；拼法必须与 scripts/update-signing.js 的 manifestMessage 逐字一致。 */
+  function updateManifestSigMessage(data) {
+    var lines = ['DYC-UPDATE-MANIFEST-SIG-1', String(data.version == null ? '' : data.version)];
+    for (var i = 0; i < data.files.length; i++) {
+      var e = data.files[i] || {};
+      lines.push(String(e.path == null ? '' : e.path) + '\t' +
+        String(e.size == null ? '' : e.size) + '\t' +
+        String(e.sha256 == null ? '' : e.sha256));
+    }
+    return lines.join('\n') + '\n';
+  }
+
+  function sigError(msg) {
+    var e = new Error(msg);
+    e.noRetry = true;      // 重试没有意义：清单内容不会因为重试而变对
+    e.sigFailed = true;
+    return e;
+  }
+
+  /**
+   * 验证更新清单签名。通过则返回清单本身，不通过则 reject（带 noRetry）。
+   * 公钥由调用方传入：正式路径传内置公钥，自测传临时密钥。
+   */
+  function verifyUpdateManifestSignature(data, pubB64) {
+    if (!data || data.sigAlg !== UPDATE_SIG_ALG || typeof data.sig !== 'string' || !data.sig) {
+      return Promise.reject(sigError(
+        '更新清单没有签名，已停止更新（清单可能被篡改，或发布出错；可改用完整安装包）'
+      ));
+    }
+    if (typeof crypto === 'undefined' || !crypto.subtle) {
+      return Promise.reject(sigError('当前浏览器不支持签名校验，已停止更新（可改用完整安装包）'));
+    }
+    return crypto.subtle.importKey('spki', base64ToBytes(pubB64),
+      { name: 'ECDSA', namedCurve: 'P-256' }, false, ['verify'])
+      .then(function (key) {
+        return crypto.subtle.verify({ name: 'ECDSA', hash: 'SHA-256' }, key,
+          base64ToBytes(data.sig), new TextEncoder().encode(updateManifestSigMessage(data)));
+      })
+      .then(function (ok) {
+        if (!ok) throw sigError('更新清单签名不对，已停止更新（清单可能被篡改，或发布出错）');
+        return data;
+      })
+      .catch(function (e) {
+        if (e && e.sigFailed) throw e;
+        throw sigError('更新清单签名无法校验，已停止更新 → ' + String((e && e.message) || e));
+      });
+  }
+
   /* ==================== fetch 超时包装（2026-11-01 体检 P0-3） ====================
    *
    * 轮换链（fastly→gcore→cdn→API）的设计假设「失败是快速的」；任一主机
@@ -1082,9 +1143,17 @@
   }
 
   /**
+   * 校验结构 + 验签。读清单的两条路（主源 / 备用源）都走这里。
+   */
+  function parseAndVerifyManifest(txt) {
+    return verifyUpdateManifestSignature(parseAndValidateManifest(txt), UPDATE_SIG_PUB);
+  }
+
+  /**
    * 读更新清单：raw/<tag>/update-manifest.json
    *
-   * 返回 { version, algorithm:'sha256', files:[{path,size,sha256}] }
+   * 返回 { version, algorithm:'sha256', sigAlg, sig, files:[{path,size,sha256}] }
+   * 签名验不过不会返回，直接报错。
    *
    * 「清单缺失」与「清单损坏」分开报错：
    *   404 说明这个 tag 没带清单（只可能是本功能上线之前的老版本），
@@ -1108,8 +1177,11 @@
       // 自动改走 GitHub 备用源。主源一恢复就自动走回主源。
       return fetchGitHubFile(tag, MANIFEST_FILE, owner, repo).then(function (buf) {
         var txt = new TextDecoder('utf-8').decode(new Uint8Array(buf));
-        return parseAndValidateManifest(txt);
+        return parseAndVerifyManifest(txt);
       }).catch(function (e2) {
+        // 主源清单签名不对时，无论备用源结果如何都报「签名」这件事 ——
+        // 它比「备用源网络错误」重要，不能被后者盖住。
+        if (mainErr && mainErr.sigFailed) throw mainErr;
         // 备用源也没有 → 两边都缺清单，这才是确定性错误（重试无意义）。
         if (mainErr && mainErr.mainSource404 && e2 && e2.noRetry) {
           e2.noRetry = true;
@@ -1137,7 +1209,7 @@
         throw new Error('读取更新清单失败（HTTP ' + res.status + '）');
       }
       return res.text();
-    }).then(parseAndValidateManifest).then(function (data) {
+    }).then(parseAndVerifyManifest).then(function (data) {
       noteMainSource(true);
       return data;
     }).catch(function (e) {
@@ -1429,6 +1501,9 @@
     // 下载
     rawUrl: rawUrl,
     fetchUpdateManifest: fetchUpdateManifest,
+    // 更新清单签名（验签用；公钥参数由调用方传入）
+    UPDATE_SIG_ALG: UPDATE_SIG_ALG,
+    verifyUpdateManifestSignature: verifyUpdateManifestSignature,
     fetchRawFile: fetchRawFile,
     fetchGitHubFile: fetchGitHubFile,
     sha256Hex: sha256Hex,

@@ -802,6 +802,10 @@
   }
 
   window.addEventListener('message', function (e) {
+    /* 2026-12-07：只认本窗口自己发的（内容脚本 → 页面世界）。
+     * 不加这道校验时，页面里嵌入的任意跨域框架都能用 parent.postMessage
+     * 触发一次商品链接查询（拿不到回执，但能白白占掉平台接口）。 */
+    if (e.source && e.source !== window) return;
     var d = e.data;
     if (!d || d.source !== TAG + '_REQ') return;
 
