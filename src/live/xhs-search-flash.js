@@ -1,39 +1,39 @@
 /**
- * 小红书中控台 · 搜索后高亮（2026-12-05 用户令；同日二轮改口径）
+ * 小红书中控台 · 搜索后高亮（2026-12-05 建；2026-12-06 三轮定稿）
  * ============================================================
- * 【需求】用户原话：「小红书帮我做，搜索结果出来，通过搜索跳转到对应商品，
- *          商品会闪烁。这方面展示效果向抖店设计看齐」。
- *   二轮修正（用户实测后，2026-12-05 18:10）：
- *     「做回车键，帮我选择第一个搜索结果。平台会自动定位，不需要滚动定位，
- *      你帮我删掉搜索滚动，成功定位后会闪烁对应商品和涂色关键词」
- *   ⇒ 本版**不再滚动**：平台搜索后自己会把目标商品带到眼前，扩展只做
- *     「闪 + 涂色」两件事；多此一举的滚动反而会和平台的定位打架。
+ * 【现行口径】平台搜索框输入后弹出「符合条件商品（N 个）」下拉，两条路都通向
+ *   「商品跳到眼前 → 卡片闪 3 秒 + 名称里的关键词涂黄底」：
+ *   ① 鼠标点下拉里的某一项 → 平台自己跳过去，扩展等商品到了眼前再闪；
+ *   ② 按回车 → 目标 = 下拉**第一项**。平台自己会跳就等它；等满 JUMP_WAIT_MS
+ *      还没动（位置稳定且不在可视区）→ 扩展**直接跳转**：对那张卡
+ *      scrollIntoView 居中，到位后闪。
+ *   全程**不派发合成点击、不调平台私有方法** —— 模拟点击出的 bug 多，不要。
  *
- * 【平台真实行为（用户截图 2026-12-05 18:10）】
- *   在商品列表那枚搜索框里输入后，搜索框下方弹出「符合条件商品（N个）」下拉，
- *   每项显示商品图 + 商品名 + 「商品ID: 6b05672dff3a1c00155e1e2c」；
- *   按回车选中第一项，平台据此定位商品。
- *   ⇒ 所以「第一个搜索结果」= **下拉第一项**，不是列表首卡。
- *     扩展在回车那一刻（下拉还开着）把第一项的商品 ID 读下来，之后按这个 ID
- *     在列表里找卡 —— 即使平台没过滤列表、目标卡排在第 80 位也能精确命中。
+ * 【时序】
+ *   触发（capture 阶段先把商品 ID 读下来 —— 平台在冒泡阶段就收起下拉）
+ *   → 按 ID 找卡（125 张卡全量在 DOM，第一拍即中）
+ *   → 等到位：卡片进入可视区且位置稳定 → 闪；
+ *      不在可视区、位置稳定、已等满 JUMP_WAIT_MS → 直接跳转，到位再闪；
+ *      位置一直在变 = 平台正在滚 → 只等不插手，上限 ARRIVE_MAX_MS。
  *
- * 【与抖店的差异（都是页面事实逼出来的，不是省略）】
- *   ① 抖店是虚拟列表，必须先全量扫描登记行；小红书 125 张卡全量在 DOM
- *      （结构报告：列表内容高 23813 / 可见 659，未发现虚拟滚动）
- *      ⇒ 直接按 ID 查卡，不需要扫描。
- *   ② 抖店平台搜索会清空列表、扩展必须**拦截**回车自己做搜索；小红书平台
- *      搜索自己会定位 ⇒ 一律放行平台行为，只做视觉增强，绝不改结果集。
- *   ③ 抖店往行内插 .dyc-mk 包裹关键词；小红书卡片由 React 管，插节点会被
- *      下一轮重渲染抹掉（xhs-name-wrap / xhs-locate 的真机教训）⇒ 改用
- *      CSS Custom Highlight API（Chrome 105+），**一个字节的 DOM 都不改**；
- *      Range 随重渲染失效后由观察窗重设，超时自动摘除。
- *   ④ 闪烁用 position:fixed 覆盖层跟随卡片矩形（与 xhs-locate 的 glowOn 同观感），
- *      **不碰卡片样式**：小红书卡片由 React 管，改 position 会被重置。
+ * 【搜索框怎么认（2026-12-06 真机诊断）】
+ *   诊断报告「序号定位 … 锚点 text」= 平台搜索框的占位文案是独立元素画的，
+ *   input 自己不带 placeholder / aria-label。只认属性的判据在这页必然落空，
+ *   输入后占位元素一隐藏更是三条路全断。所以两路并用：
+ *     属性路（原三条）照旧先试；落空走几何路 ——
+ *     「下拉面板正上方、与面板横向重叠的那个可见 input」就是搜索框。
+ *
+ * 【与抖店的差异（都是页面事实逼出来的）】
+ *   ① 抖店是虚拟列表，必须先扫描登记行；小红书卡片全量在 DOM ⇒ 直接按 ID 查卡。
+ *   ② 一律放行平台行为，只做视觉增强，不改结果集、不调序号定位的滚动入口
+ *      （那个入口会动外框）。
+ *   ③ 涂色用 CSS Custom Highlight API（Chrome 105+），一个字节的 DOM 都不改。
+ *   ④ 闪烁是 fixed 覆盖层跟随卡片的**可见部分**，不碰卡片样式。
  *
  * 【兜底链（不许谎报）】
- *   下拉读到 ID → 按 ID 找卡；找不到（平台改了文案/下拉没弹）→ 退「列表首卡」；
- *   列表空 → 报「没有匹配的商品」；下拉有 ID 但列表没有对应卡 → 报「没找到对应
- *   商品」，绝不随便闪一张错的。
+ *   下拉读到 ID → 按 ID 找卡；有 ID 没卡 → 「没找到对应商品」；列表空 →
+ *   「没有匹配的商品」；没读到 ID → 等列表变化取首卡，到点没变 → 「没读到搜索结果」；
+ *   到点还没滚到眼前 → 明说，不闪、不报成功。
  *
  * 【开关】xhsSearchFlash（小红书专用行，默认开）。★ dycReadFlags() 返回 Promise。
  * ============================================================
@@ -48,35 +48,43 @@
   var CARD_SEL = '.goods-card';
   var TITLE_SEL = '.goods-card__title-block';
 
-  /* 平台搜索框的 placeholder 片段。与 xhs-locate.js 同口径：不写全等，
-   * 平台随时可能再改标点。 */
+  /* 平台搜索框的 placeholder 片段。与 xhs-locate.js 同口径：不写全等。 */
   var ANCHOR_PH = '请输入商品名称';
 
-  /* 搜索下拉的标题文案（截图 2026-12-05：「符合条件商品（1个）」）。
-   * 用文案而不是类名：d-design 的类名带 hash，换版本就漂；
-   * 这行标题是平台自己写死的业务文案，反而稳。 */
+  /* 搜索下拉的标题文案：「符合条件商品（1个）」。用文案不用类名：
+   * d-design 的类名带 hash，换版本就漂；这行是平台写死的业务文案。 */
   var DROP_TITLE = '符合条件商品';
-  /* 下拉项里的商品 ID 行：「商品ID: 6b05672dff3a1c00155e1e2c」 */
+  /* 下拉项里的商品 ID：「商品ID: 6b05…」—— 标签和值画在同一处 / 拆成两个文本节点都认 */
   var DROP_ID_RE = /商品\s*ID\s*[：:]\s*([A-Za-z0-9][A-Za-z0-9_-]{5,40})/i;
+  var DROP_ID_LABEL_RE = /商品\s*ID\s*[：:]?\s*$/i;
+  var BARE_ID_RE = /^([A-Za-z0-9][A-Za-z0-9_-]{7,40})$/;
 
   /* 平台浮层（抽屉 / 弹窗 / 气泡）：里面的同名搜索框不是列表头那一枚。 */
   var OVERLAY_SEL = '.d-drawer,.d-modal,.d-dialog,.d-popover,.d-drawer-mask,'
     + '[class*="d-drawer"],[class*="d-modal"],[class*="d-dialog"],[class*="d-popover"],'
     + '[role="dialog"],[role="drawer"]';
 
-  /* 大浮层（抽屉 / 弹窗）。**搜索下拉本身就是 popover 浮层**，读它时不能
-   * 用上面的 OVERLAY_SEL 一并排除 —— 否则「符合条件商品」这行标题永远读不到。 */
+  /* 大浮层（抽屉 / 弹窗）。**搜索下拉本身就是 popover**，读它时不能一并排除。 */
   var BIG_OVERLAY_SEL = '.d-drawer,.d-modal,.d-drawer-mask,'
     + '[class*="d-drawer"],[class*="d-modal"],[role="dialog"],[role="drawer"]';
 
-  /* 同词同一次搜索只跑一遍：我们派发的回车、按钮点击、平台的二次触发都可能撞车 */
+  /* 会裁剪卡片滚动区的 overflow 取值 */
+  var CLIP_Y_RE = /^(auto|scroll|overlay)$/;
+  var CLIP_X_RE = /^(auto|scroll|overlay|hidden|clip)$/;
+
+  /* 同一次搜索只跑一遍：回车、点选、平台的二次触发都可能撞车 */
   var DEDUPE_MS = 1200;
-  /* 等平台把定位做完的观察窗。按 ID 找卡通常第一拍就命中；
-   * 列表若整体重建，2.6 秒也够它落稳。 */
+  /* 按商品 ID 找卡的观察窗（列表若整体重建，2.6 秒够它落稳） */
   var WATCH_MS = 2600;
   var TICK_MS = 120;
-  /* 找到卡之后再等一拍，避开平台正在滚动的中间帧 */
-  var SETTLE_MS = 80;
+  /* 触发后先给平台这么多时间自己滚；位置稳定却还没到眼前 → 扩展直接跳转 */
+  var JUMP_WAIT_MS = 360;
+  /* 等到位的总上限：平台一直在滚也只等这么久 */
+  var ARRIVE_MAX_MS = 1800;
+  /* 在下拉项上按下后、等 click 事件的上限（平台若在按下时就收起下拉，不会有 click） */
+  var PICK_MS = 700;
+  /* 卡片至少露出这么多像素才算「到了眼前」 */
+  var MIN_SEEN_PX = 80;
   /* 闪烁与涂色同期：3 秒后一起收 */
   var GLOW_MS = 3000;
   var MARK_MS = 3200;
@@ -89,9 +97,10 @@
   var flags = {};
   var flagsReady = false;
 
-  var lastRaw = '';
+  var lastKey = '';
   var lastAt = 0;
   var runToken = 0;
+  var pendingPick = null;
 
   var markCard = null;
   var markKws = [];
@@ -123,7 +132,7 @@
   /**
    * 折成可比较形态：全角→半角、ASCII 大写→小写。
    * ★ 必须**逐字符 1:1 映射**：下面的 Range 用「折后下标」去切「原文本」，
-   *   一旦长度变了（比如 toLowerCase 把 İ 拆成两个码元），涂色就会错位。
+   *   长度一变涂色就错位。
    */
   function fold(s) {
     var src = String(s == null ? '' : s);
@@ -155,6 +164,10 @@
     try { return !!el.closest(BIG_OVERLAY_SEL); } catch (e) { return false; }
   }
 
+  function ours(el) {
+    return !!(el && el.nodeType === 1 && el.closest && el.closest('[data-dyc-skip]'));
+  }
+
   function say(message, type, opts) {
     try {
       if (typeof setStatus === 'function') {
@@ -170,13 +183,29 @@
     } catch (e) { /* 诊断失败不许影响功能 */ }
   }
 
+  /** 定时器 / 帧回调的统一收尾：出错要报人话，不许静默断在半路 */
+  function guard(label, fn) {
+    return function () {
+      try {
+        return fn.apply(this, arguments);
+      } catch (e) {
+        noteDiag(label + '｜' + (e && e.message), '出错');
+        say('搜索高亮出错', 'error', {
+          source: '搜索定位',
+          full: String((e && e.message) || e),
+          keepHistory: false
+        });
+      }
+    };
+  }
+
   /* ---------- 平台搜索框 ---------- */
 
   /**
    * 找平台那枚搜索输入框 —— 三路逐级放宽，与 xhs-locate.js 同一套判据。
    * ① placeholder 含关键词；② aria-label / title 含关键词；
-   * ③ 占位文案本身是个元素（div 画占位、input 不带 placeholder）。
-   * 三路都排除浮层内的同名框（「添加商品」抽屉里也有一枚）。
+   * ③ 占位文案本身是个元素。三路都排除浮层内的同名框。
+   * 输入后占位元素会隐藏，这时三条路都可能落空 —— 调用方要有几何路兜底。
    */
   function findInput() {
     var i, el;
@@ -186,7 +215,7 @@
     for (i = 0; i < ins.length; i++) {
       el = ins[i];
       if ((el.getAttribute('placeholder') || '').indexOf(ANCHOR_PH) === -1) continue;
-      if (!visible(el) || inOverlay(el)) continue;
+      if (!visible(el) || inOverlay(el) || ours(el)) continue;
       return el;
     }
 
@@ -196,7 +225,7 @@
       el = all[i];
       var lab = (el.getAttribute('aria-label') || '') + '|' + (el.getAttribute('title') || '');
       if (lab.indexOf(ANCHOR_PH) === -1) continue;
-      if (!visible(el) || inOverlay(el)) continue;
+      if (!visible(el) || inOverlay(el) || ours(el)) continue;
       return el;
     }
 
@@ -205,6 +234,7 @@
     for (i = 0; i < nodes.length; i++) {
       el = nodes[i];
       if (el.children && el.children.length > 0) continue;
+      if (ours(el)) continue;
       if (clean(el.textContent).indexOf(ANCHOR_PH) !== 0) continue;
       if (!visible(el) || inOverlay(el)) continue;
       return el;
@@ -215,7 +245,7 @@
 
   /**
    * 搜索框外壳（用于判断「点的这个按钮是不是搜索」）。
-   * 优先复用序号定位暴露的接口 —— 同一枚框、同一套上溯规则，不另写一份。
+   * 优先复用序号定位暴露的接口 —— 同一枚框、同一套上溯规则。
    */
   function findSearchBox() {
     try {
@@ -226,6 +256,7 @@
     } catch (e) { /* 退回本地实现 */ }
     var inp = findInput();
     if (!inp) return null;
+    if (inp.tagName !== 'INPUT') return null;
     try {
       return inp.closest('.d-input-wrapper') || inp.parentElement || inp;
     } catch (e2) { return inp; }
@@ -240,54 +271,129 @@
     return !inOverlay(el);
   }
 
-  /* ---------- 搜索下拉：第一个结果 ---------- */
+  /* ---------- 搜索下拉 ---------- */
+
+  function textWalker(root) {
+    try { return document.createTreeWalker(root, NodeFilter.SHOW_TEXT, null); }
+    catch (e) { return null; }
+  }
 
   /**
-   * 读搜索下拉里**第一个结果**的商品 ID。
-   *
-   * 为什么必须在这一刻读：用户按回车后平台会收起下拉，再想读就没机会了。
-   * 判据用两段平台文案（标题「符合条件商品」+ 字段「商品ID:」），不认 hash 类名。
-   *
-   * @returns {string} 商品 ID；下拉没开 / 文案变了 / 没读到 → ''
+   * root 子树里的商品 ID，按 DOM 顺序。
+   * 「商品ID:」和值画在同一个文本节点、或拆成两个相邻文本节点，两样都认。
+   * 走文本节点而不是读容器 textContent：列表一张卡的文本就上千字，逐个读太贵。
    */
-  function readDropdownFirstId() {
-    var nodes;
-    try { nodes = document.querySelectorAll('div,span,p'); } catch (e) { return ''; }
+  function idsIn(root) {
+    var out = [];
+    var walker = textWalker(root);
+    if (!walker) return out;
+    var pending = false;
+    var n, t, m;
+    while ((n = walker.nextNode())) {
+      if (ours(n.parentElement)) continue;
+      t = clean(n.nodeValue);
+      if (!t) continue;
+      m = t.match(DROP_ID_RE);
+      if (m) { out.push(m[1]); pending = false; continue; }
+      if (pending) {
+        m = t.match(BARE_ID_RE);
+        if (m) { out.push(m[1]); pending = false; continue; }
+      }
+      pending = DROP_ID_LABEL_RE.test(t);
+    }
+    return out;
+  }
+
+  /**
+   * 搜索下拉面板 = 标题「符合条件商品」的最近一层「里面含有商品 ID」的祖先。
+   * 只认文案不认类名；面板找到即说明下拉开着。
+   */
+  function findDropdown() {
+    if (!document.body) return null;
+    var walker = textWalker(document.body);
+    if (!walker) return null;
 
     var head = null;
-    for (var i = 0; i < nodes.length; i++) {
-      var el = nodes[i];
-      if (el.children && el.children.length > 0) continue;
-      if (clean(el.textContent).indexOf(DROP_TITLE) !== 0) continue;
-      if (!visible(el) || inBigOverlay(el)) continue;
-      head = el;
+    var n, raw, t, pe;
+    while ((n = walker.nextNode())) {
+      raw = n.nodeValue || '';
+      /* 先用 indexOf 粗筛再清洗：整页文本节点上万个，正则只跑在候选上 */
+      if (!raw || raw.indexOf('符') === -1) continue;
+      t = clean(raw);
+      if (!t || t.indexOf(DROP_TITLE) !== 0 || t.length > 40) continue;
+      pe = n.parentElement;
+      if (!pe || ours(pe) || !visible(pe) || inBigOverlay(pe)) continue;
+      head = pe;
       break;
     }
-    if (!head) return '';
+    if (!head) return null;
 
-    /* 从标题上溯到下拉面板：面板宽度明显大于标题那一行字（标题约 100~160px，
-     * 面板与搜索框同宽、≥ 240px）。最多上溯 5 层，撞到 body 就收手。 */
     var box = head.parentElement;
-    for (var k = 0; k < 5 && box && box !== document.body; k++) {
-      var w = 0;
-      try { w = box.getBoundingClientRect().width; } catch (e2) { w = 0; }
-      if (w >= 240) break;
+    for (var k = 0; k < 8 && box && box !== document.body; k++) {
+      if (idsIn(box).length) return box;
       box = box.parentElement;
     }
-    if (!box || box === document.body) return '';
+    return null;
+  }
 
-    /* 面板里第一个「商品ID: xxx」叶子 = 第一项的 ID（DOM 顺序即结果顺序） */
-    var leaves;
-    try { leaves = box.querySelectorAll('*'); } catch (e3) { return ''; }
-    for (var j = 0; j < leaves.length; j++) {
-      var n = leaves[j];
-      if (n.children && n.children.length > 0) continue;
-      var t = clean(n.textContent);
-      if (!t) continue;
-      var m = t.match(DROP_ID_RE);
-      if (m) return m[1];
+  function firstIdIn(panel) {
+    return panel ? (idsIn(panel)[0] || '') : '';
+  }
+
+  /**
+   * 点中的那一项：从点中的节点往上找，第一层「恰好含一个商品 ID」的祖先就是它。
+   * 往上碰到含多个 ID 的层（标题行、面板本身）= 点的不是某一项，返回 null。
+   */
+  function dropItemOf(panel, target) {
+    if (!panel || !target) return null;
+    try { if (!panel.contains(target)) return null; } catch (e) { return null; }
+    for (var node = target; node && node !== panel; node = node.parentNode) {
+      if (node.nodeType !== 1) continue;
+      var got = idsIn(node);
+      if (got.length === 1) return { id: got[0], item: node };
+      if (got.length > 1) return null;
     }
-    return '';
+    return null;
+  }
+
+  /**
+   * 下拉面板正上方、与面板横向重叠的那个可见 input = 触发这次搜索的输入框。
+   * 不看 placeholder —— 真机上这枚 input 不带占位属性（见文件头）。
+   */
+  function inputAbovePanel(panel) {
+    var pr;
+    try { pr = panel.getBoundingClientRect(); } catch (e) { return null; }
+    if (!pr.width || !pr.height) return null;
+
+    var ins;
+    try { ins = document.querySelectorAll('input'); } catch (e2) { return null; }
+    var best = null;
+    var bestGap = Infinity;
+    for (var i = 0; i < ins.length; i++) {
+      var el = ins[i];
+      if (!visible(el) || inBigOverlay(el) || ours(el)) continue;
+      var r = el.getBoundingClientRect();
+      var overlap = Math.min(r.right, pr.right) - Math.max(r.left, pr.left);
+      if (overlap < Math.min(r.width, pr.width) * 0.5) continue;
+      var gap = pr.top - r.bottom;
+      if (gap < -4 || gap > 48) continue;
+      if (gap < bestGap) { bestGap = gap; best = el; }
+    }
+    return best;
+  }
+
+  /** 搜索框里当前的词（涂色与播报用）；读不到就当空 */
+  function searchValue(panel) {
+    var inp = panel ? inputAbovePanel(panel) : null;
+    if (!inp) {
+      var a = document.activeElement;
+      if (a && a.tagName === 'INPUT' && !inOverlay(a) && !ours(a)) inp = a;
+    }
+    if (!inp) {
+      var f = findInput();
+      if (f && f.tagName === 'INPUT') inp = f;
+    }
+    return inp ? clean(inp.value) : '';
   }
 
   /* ---------- 卡片与商品 ID ---------- */
@@ -313,10 +419,8 @@
   }
 
   /**
-   * 一张卡的商品 ID。
-   * 复用 xhs-copy-code.js 暴露的 window.__DYC_XHS_READ_ID__（五源取值：
-   * 标签文本 / 整行文本 / href / data-* / 纯 hex），口径与「复制商品 ID」按钮
-   * 完全一致 —— 两边各写一份必然漂移。
+   * 一张卡的商品 ID。复用 xhs-copy-code.js 暴露的 window.__DYC_XHS_READ_ID__，
+   * 口径与「复制商品 ID」按钮完全一致 —— 两边各写一份必然漂移。
    */
   function goodsIdOf(card) {
     try {
@@ -352,6 +456,57 @@
     return list.length + '|' + nameOf(list[0]) + '|' + nameOf(list[list.length - 1]);
   }
 
+  /* ---------- 可见范围：卡片露出多少 ---------- */
+
+  /**
+   * 会裁剪卡片的祖先，记一次：闪烁期间每帧只量矩形，不重复问样式。
+   * 结构报告：商品列表 goods-card-list 与外层 control-container 都是 overflowY:scroll。
+   */
+  function clipParents(card) {
+    var out = [];
+    for (var p = card.parentElement; p && p !== document.body && p.nodeType === 1; p = p.parentElement) {
+      var cs;
+      try { cs = getComputedStyle(p); } catch (e) { continue; }
+      out.push({ el: p, y: CLIP_Y_RE.test(cs.overflowY), x: CLIP_X_RE.test(cs.overflowX) });
+    }
+    return out;
+  }
+
+  /**
+   * 卡片的可见矩形（视口 ∩ 各滚动祖先）；整张都被裁掉 → null。
+   * 返回值多带一个 card：卡片自己的完整矩形，供「露出了多少」判断。
+   */
+  function seenRect(card, parents) {
+    var r;
+    try { r = card.getBoundingClientRect(); } catch (e) { return null; }
+    if (!r.width || !r.height) return null;
+
+    var left = 0, top = 0;
+    var right = window.innerWidth || 0;
+    var bottom = window.innerHeight || 0;
+    var list = parents || clipParents(card);
+    for (var i = 0; i < list.length; i++) {
+      var pr;
+      try { pr = list[i].el.getBoundingClientRect(); } catch (e2) { continue; }
+      if (list[i].y) { top = Math.max(top, pr.top); bottom = Math.min(bottom, pr.bottom); }
+      if (list[i].x) { left = Math.max(left, pr.left); right = Math.min(right, pr.right); }
+    }
+
+    var l = Math.max(r.left, left);
+    var t = Math.max(r.top, top);
+    var rr = Math.min(r.right, right);
+    var b = Math.min(r.bottom, bottom);
+    if (rr - l <= 0 || b - t <= 0) return null;
+    return { left: l, top: t, right: rr, bottom: b, width: rr - l, height: b - t, card: r };
+  }
+
+  /** 「到了眼前」= 至少露出 MIN_SEEN_PX 高、一半以上宽 */
+  function revealed(card) {
+    var s = seenRect(card);
+    if (!s) return false;
+    return s.height >= Math.min(s.card.height, MIN_SEEN_PX) && s.width >= s.card.width * 0.5;
+  }
+
   /* ---------- 关键词涂色（CSS Custom Highlight，不改 DOM） ---------- */
 
   function supportsHighlight() {
@@ -366,7 +521,7 @@
     st.id = STYLE_ID;
     st.textContent = [
       '::highlight(' + HL_KEY + ') { background-color: #ffe58f; color: #1f2329; }',
-      /* 闪烁覆盖层：与 xhs-locate.js 的 dyc-xhs-breathe 同一参数，1 秒一次共 3 次 */
+      /* 闪烁覆盖层：与 xhs-locate.js 的呼吸灯同一参数，1 秒一次共 3 次 */
       '@keyframes dyc-xhs-sf-breathe {',
       '  0%, 100% { opacity: .15; }',
       '  50% { opacity: 1; }',
@@ -376,14 +531,9 @@
   }
 
   /**
-   * 把关键词在名称元素里涂黄底。
-   *
-   * 用 CSS Custom Highlight API 而不是抖店那套「插 .dyc-mk 包裹」：
-   *   小红书名称节点由 React 管，改 innerHTML 会让 React 的 diff 对不上，
-   *   轻则下一拍被整个冲掉，重则报 removeChild 错误（xhs-name-wrap 的教训）。
-   *   Highlight 只加一条 Range 到 CSS.highlights，DOM 树零改动。
-   *
-   * @returns {boolean} 是否真的涂上了（供诊断区分「没命中」与「内核不支持」）
+   * 把关键词在名称元素里涂黄底。用 CSS Custom Highlight API 而不是插节点：
+   * 小红书名称节点由 React 管，改 DOM 轻则被冲掉、重则报 removeChild。
+   * @returns {boolean} 是否真的涂上了
    */
   function paint(card, kws) {
     if (!supportsHighlight()) return false;
@@ -435,49 +585,39 @@
     markTimers = [];
   }
 
+  function dropHighlight() {
+    try { if (window.CSS && CSS.highlights) CSS.highlights.delete(HL_KEY); } catch (e) { /* 忽略 */ }
+  }
+
   function clearMark() {
     clearMarkTimers();
     markCard = null;
     markKws = [];
-    try { if (window.CSS && CSS.highlights) CSS.highlights.delete(HL_KEY); } catch (e) { /* 忽略 */ }
+    dropHighlight();
   }
 
-  /**
-   * 观察窗内反复重设高亮：React 重渲染会替换文本节点，旧的 Range 随之失效
-   * （抖店同样用 1.5 秒观察窗反复补标，只是手段不同）。
-   */
+  /** 观察窗内反复重设高亮：React 重渲染会替换文本节点，旧的 Range 随之失效 */
   function scheduleRepaint() {
     clearMarkTimers();
     var until = Date.now() + MARK_MS;
 
-    (function again() {
+    var again = guard('重设高亮', function () {
       if (!markCard || !markCard.isConnected || !markKws.length) return;
-      if (Date.now() > until) {
-        try { if (window.CSS && CSS.highlights) CSS.highlights.delete(HL_KEY); } catch (e) { /* 忽略 */ }
-        return;
-      }
+      if (Date.now() > until) { dropHighlight(); return; }
       paint(markCard, markKws);
       markTimers.push(setTimeout(again, MARK_REFRESH_MS));
-    })();
+    });
+    again();
 
-    markTimers.push(setTimeout(function () {
-      try { if (window.CSS && CSS.highlights) CSS.highlights.delete(HL_KEY); } catch (e) { /* 忽略 */ }
-    }, MARK_MS + 40));
+    markTimers.push(setTimeout(dropHighlight, MARK_MS + 40));
   }
 
-  /* ---------- 闪烁（不滚动） ---------- */
+  /* ---------- 闪烁与跳转 ---------- */
 
   /**
    * 点亮一张卡：position:fixed 覆盖层跟随卡片矩形 3 秒。
-   *
-   * 【为什么不碰卡片本身】
-   *   抖音是往行里 appendChild 再临时改 position:relative；小红书卡片由 React 管，
-   *   改 position / 插节点都会被下一轮重渲染抹掉或重置（xhs-name-wrap 的真机教训）。
-   *   fixed 覆盖层挂在 body 上、每帧读一次卡片矩形写一次坐标，平台侧零改动。
-   *
-   * 【为什么这里不再滚动】
-   *   平台搜索回车后自己会把目标商品带到眼前（用户 2026-12-05 18:10 定），
-   *   扩展再滚一次会与平台的定位打架、把用户看好的位置挪走。
+   * fixed 覆盖层挂在 body 上、每帧读一次卡片矩形 —— 平台侧零改动；
+   * 只盖卡片的**可见部分**：卡片半截还在滚动区外时，覆盖层不会飘到表头上。
    */
   function glow(card) {
     var old = document.getElementById(GLOW_ID);
@@ -502,32 +642,83 @@
 
     document.body.appendChild(g);
 
+    var parents = clipParents(card);
     var until = Date.now() + GLOW_MS;
-    (function loop() {
+    var loop = guard('跟随卡片', function () {
       if (!g.isConnected || !card.isConnected || Date.now() > until) {
         if (g.parentNode) g.parentNode.removeChild(g);
         return;
       }
-      var r = card.getBoundingClientRect();
-      g.style.left = r.left + 'px';
-      g.style.top = r.top + 'px';
-      g.style.width = r.width + 'px';
-      g.style.height = r.height + 'px';
+      var s = seenRect(card, parents);
+      if (!s) {
+        g.style.display = 'none';
+      } else {
+        g.style.display = '';
+        g.style.left = s.left + 'px';
+        g.style.top = s.top + 'px';
+        g.style.width = s.width + 'px';
+        g.style.height = s.height + 'px';
+      }
       requestAnimationFrame(loop);
-    })();
+    });
+    loop();
+  }
+
+  /** 直接跳转：把这张卡滚到滚动区中间。只动滚动位置，不点任何东西。 */
+  function jump(card) {
+    try {
+      if (typeof card.scrollIntoView === 'function') card.scrollIntoView({ block: 'center', inline: 'nearest' });
+    } catch (e) { /* 内核不支持就只闪不滚 */ }
+  }
+
+  /**
+   * 等商品到位，到位后回调告诉你是怎么到的：
+   *   '平台带到'   卡片自己进了可视区（平台跳转的结果）
+   *   '直接跳转'   平台没动，扩展 scrollIntoView 之后到的
+   *   '超时仍闪'   到上限时已可见但位置一直在变，照闪
+   *   '未到位'     到上限还看不见（或卡片已被移除）—— 不闪，由上层明说
+   *
+   * 【为什么不一把滚过去】平台点选/回车后自己会滚；位置在变就说明它正在滚，
+   * 这时插手就是两套滚动抢同一个容器。只在其「该动却没动」时才直接跳转。
+   */
+  function arrive(card, alive, done) {
+    var t0 = Date.now();
+    var lastTop = null;
+    var lastLeft = null;
+    var still = 0;
+    var jumped = false;
+
+    var tick = guard('等到位', function () {
+      if (!alive()) return;
+      if (!card.isConnected) { done('未到位'); return; }
+
+      var r = card.getBoundingClientRect();
+      var moving = lastTop !== null && (Math.abs(r.top - lastTop) > 1 || Math.abs(r.left - lastLeft) > 1);
+      lastTop = r.top;
+      lastLeft = r.left;
+      still = moving ? 0 : still + 1;
+
+      var vis = revealed(card);
+      var elapsed = Date.now() - t0;
+
+      if (vis && still >= 1) { done(jumped ? '直接跳转' : '平台带到'); return; }
+      if (!jumped && !vis && still >= 2 && elapsed >= JUMP_WAIT_MS) {
+        jumped = true;
+        jump(card);
+      }
+      if (elapsed >= ARRIVE_MAX_MS) { done(vis ? '超时仍闪' : '未到位'); return; }
+      setTimeout(tick, TICK_MS);
+    });
+    tick();
   }
 
   /* ---------- 主流程 ---------- */
 
   /**
    * 定位结果播报 + 闪 + 涂色。
-   *
-   * @param {string} raw      搜索词（涂色与播报用）
-   * @param {string[]} kws    拆分后的关键词
-   * @param {Element|null} card  已经确定的卡片（观察窗里按 ID 找到的）
-   * @param {string} targetId 下拉第一项的商品 ID（'' = 没读到）
+   * @param {string} how  arrive() 给出的到位方式；没走到等到位那一步的传 ''
    */
-  function locate(raw, kws, card, targetId) {
+  function locate(raw, kws, card, targetId, how) {
     var list = cards();
     var n = list.length;
 
@@ -537,33 +728,52 @@
       return;
     }
 
-    var hit = card;
-    if (!hit && targetId) {
-      /* 下拉给了 ID 却没找到卡：宁可说没找到，也不随便闪一张错的 */
-      noteDiag('关键词「' + raw + '」｜ID ' + targetId + '｜卡片 ' + n + ' 张', '未找到对应卡');
-      say('没找到对应商品', 'warning', {
+    if (!card) {
+      if (targetId) {
+        /* 下拉给了 ID 却没找到卡：宁可说没找到，也不随便闪一张错的 */
+        noteDiag('关键词「' + raw + '」｜ID ' + targetId + '｜卡片 ' + n + ' 张', '未找到对应卡');
+        say('没找到对应商品', 'warning', {
+          source: '搜索定位',
+          count: '0/' + n,
+          full: '搜索下拉里读到商品 ID，但列表里没有对应的卡（列表可能还没刷新，或平台改了卡片结构）。稍等再搜一次。',
+          keepHistory: false
+        });
+      } else {
+        noteDiag('关键词「' + raw + '」｜卡片 ' + n + ' 张｜下拉没读到 ID｜列表未变', '未高亮');
+        say('没读到搜索结果', 'warning', {
+          source: '搜索定位',
+          count: '0 条',
+          full: '回车那一刻没读到搜索下拉里的商品（下拉还没弹出，或平台改了文案），所以没有高亮。等下拉弹出再按一次回车。',
+          keepHistory: false
+        });
+      }
+      return;
+    }
+
+    var name = nameOf(card);
+    var pos = list.indexOf(card) + 1;
+    var count = (pos > 0 ? pos : 1) + '/' + n;
+
+    if (how === '未到位') {
+      noteDiag('关键词「' + raw + '」｜卡片 ' + n + ' 张', '没滚到眼前');
+      say(name || raw, 'warning', {
         source: '搜索定位',
-        count: '0/' + n,
-        full: '搜索下拉里读到商品 ID，但列表里没有对应的卡（列表可能还没刷新，或平台改了卡片结构）。稍等再搜一次。',
+        count: count,
+        full: '商品在列表里，但没能把它滚动到可见范围（列表可能还没渲染完）。稍等再试一次。',
         keepHistory: false
       });
       return;
     }
-    if (!hit) hit = list[0];   // 兜底：第一个搜索结果（列表首卡）
-
-    var name = nameOf(hit);
-    var pos = list.indexOf(hit) + 1;
-    var count = (pos > 0 ? pos : 1) + '/' + n;
 
     ensureStyle();
-    markCard = hit;
+    markCard = card;
     markKws = kws.slice();
-    paint(hit, markKws);
+    paint(card, markKws);
     scheduleRepaint();
-    glow(hit);
+    glow(card);
 
     noteDiag('关键词「' + raw + '」｜卡片 ' + n + ' 张'
-      + (targetId ? '｜ID 命中' : '｜取首卡'), name || '已定位');
+      + (targetId ? '｜ID 命中' : '｜取首卡') + (how ? '｜' + how : ''), name || '已定位');
     say(name || raw, 'success', {
       source: '搜索定位',
       count: count,
@@ -574,87 +784,153 @@
   /**
    * 一次搜索的入口。
    *
-   * @param {string} raw      搜索词
-   * @param {string} targetId 回车那一刻从下拉第一项读到的商品 ID（可能为 ''）
+   * @param {string} raw      搜索词（涂色与播报用，可为空）
+   * @param {string} targetId 下拉里读到的商品 ID（'' = 没读到）
    *
-   * 有 ID：按 ID 轮询找卡，找到即闪（通常第一拍就中）。
-   * 无 ID：等列表签名变化后取首卡；到点没变也取一次（平台可能只是滚动没过滤）。
+   * 有 ID：按 ID 轮询找卡（通常第一拍就中）→ 等到位 → 闪。
+   * 无 ID：等列表签名变化后取首卡 → 等到位 → 闪；到点没变 → 明说没读到结果。
    */
   function run(raw, targetId) {
     raw = clean(raw);
-    if (!raw) return;
+    targetId = targetId || '';
+    if (!raw && !targetId) return;
 
+    var key = raw + '|' + targetId;
     var now = Date.now();
-    if (raw === lastRaw && now - lastAt < DEDUPE_MS) return;
-    lastRaw = raw;
+    if (key === lastKey && now - lastAt < DEDUPE_MS) return;
+    lastKey = key;
     lastAt = now;
 
-    var kws = raw.split(/[\s\u3000]+/).filter(Boolean);
-    if (!kws.length) return;
+    var kws = raw ? raw.split(/[\s\u3000]+/).filter(Boolean) : [];
 
     var token = ++runToken;
     var before = signature();
     var started = Date.now();
     var done = false;
 
-    function finish(card) {
+    function alive() { return !done && token === runToken; }
+    function finish(card, how) {
       if (done) return;
       done = true;
       if (token !== runToken) return;   // 有更新的搜索，放弃这一轮
-      locate(raw, kws, card, targetId);
+      locate(raw, kws, card, targetId, how);
+    }
+    function reach(card) {
+      arrive(card, alive, function (how) { finish(card, how); });
     }
 
-    (function tick() {
-      if (token !== runToken || done) return;
+    var tick = guard('找卡', function () {
+      if (!alive()) return;
 
       if (targetId) {
         var hit = findById(targetId);
-        if (hit) { setTimeout(function () { finish(hit); }, SETTLE_MS); return; }
-      } else if (signature() !== before) {
-        setTimeout(function () { finish(cards()[0] || null); }, SETTLE_MS * 2);
-        return;
+        if (hit) { reach(hit); return; }
+      } else {
+        var first = cards()[0] || null;
+        if (!first) { finish(null, ''); return; }
+        if (signature() !== before) { reach(first); return; }
       }
 
-      if (Date.now() - started >= WATCH_MS) { finish(null); return; }
+      if (Date.now() - started >= WATCH_MS) { finish(null, ''); return; }
       setTimeout(tick, TICK_MS);
-    })();
+    });
+    tick();
   }
 
   /* ---------- 触发点 ---------- */
 
-  /* ① 平台搜索框回车。
-   *    capture 阶段先读下拉第一项的 ID —— 平台的 React 会在冒泡阶段收起下拉，
-   *    慢一步就读不到了。**不 preventDefault**：定位是平台的事，我们只做视觉增强。 */
-  document.addEventListener('keydown', function (e) {
+  /* ① 回车。
+   *    capture 阶段先读下拉里的商品 ID —— 平台会在冒泡阶段收起下拉，慢一步就读不到。
+   *    焦点在下拉项上 = 选那一项；焦点在搜索框 = 选第一项。
+   *    **不 preventDefault**：跳转先让平台做，扩展只在它没动时直接跳。 */
+  document.addEventListener('keydown', guard('回车', function (e) {
     if (!shouldRun()) return;
     if (e.key !== 'Enter' || e.isComposing || e.keyCode === 229) return;
-    if (!isPlatformSearchInput(e.target)) return;
-    var v = (e.target.value || '').trim();
+    var t = e.target;
+    if (!t || t.nodeType !== 1) return;
+
+    var panel = null;
+    try { panel = findDropdown(); } catch (err) { panel = null; }
+
+    if (panel && panel.contains(t)) {
+      var picked = dropItemOf(panel, t);
+      var pickedId = picked ? picked.id : firstIdIn(panel);
+      if (pickedId) run(searchValue(panel), pickedId);
+      return;
+    }
+
+    if (t.tagName !== 'INPUT' || !visible(t) || inOverlay(t) || ours(t)) return;
+    if (!isPlatformSearchInput(t) && !(panel && inputAbovePanel(panel) === t)) return;
+    var v = clean(t.value);
     if (!v) return;   // 空词 = 平台清空筛选，不闪
 
-    var firstId = readDropdownFirstId();
-    run(v, firstId);
-  }, true);
+    run(v, firstIdIn(panel));
+  }), true);
 
-  /* ② 点搜索框里的按钮（放大镜 / 「搜索」）。平台可能把按钮画成 icon，
-   *    所以判据是「点在搜索框外壳内、且不是输入框本身」，不看按钮文案。 */
-  document.addEventListener('click', function (e) {
+  /* ② 在下拉项上按下。
+   *    按下那一刻就把 ID 记下来：平台若在 mousedown 就收起下拉，click 事件根本不会
+   *    落在这一项上。pointerdown 与 mousedown 是同一次按下，只记一次。 */
+  function onDown(e) {
+    if (!shouldRun()) return;
+    var panel = null;
+    try { panel = findDropdown(); } catch (err) { panel = null; }
+    if (!panel) return;
+    var it = dropItemOf(panel, e.target);
+    if (!it) return;
+
+    var now = Date.now();
+    if (pendingPick && pendingPick.id === it.id && now - pendingPick.at < 400) return;
+    if (pendingPick) clearTimeout(pendingPick.timer);
+
+    var raw = searchValue(panel);
+    pendingPick = { id: it.id, raw: raw, at: now, timer: 0 };
+    pendingPick.timer = setTimeout(guard('点选收尾', function () {
+      var p = pendingPick;
+      if (!p || p.at !== now) return;
+      pendingPick = null;
+      run(p.raw, p.id);
+    }), PICK_MS);
+  }
+  ['pointerdown', 'mousedown'].forEach(function (type) {
+    document.addEventListener(type, guard('按下', onDown), true);
+  });
+
+  /* ③ click 到来（下拉项还开着时直接点中也走这里）：用按下那一刻记下的 ID */
+  document.addEventListener('click', guard('点选', function (e) {
+    if (!shouldRun()) return;
+    var now = Date.now();
+    if (pendingPick) {
+      var p = pendingPick;
+      pendingPick = null;
+      clearTimeout(p.timer);
+      if (now - p.at <= PICK_MS) run(p.raw, p.id);
+      return;
+    }
+    var panel = null;
+    try { panel = findDropdown(); } catch (err) { panel = null; }
+    var it = dropItemOf(panel, e.target);
+    if (it) run(searchValue(panel), it.id);
+  }), true);
+
+  /* ④ 点搜索框里的按钮（放大镜 / 「搜索」）。平台可能把按钮画成 icon，
+   *    所以判据是「点在搜索框外壳内、且不是输入框本身」，不看按钮文案。
+   *    点完值被清空 = 那是清空钮，不算搜索。 */
+  document.addEventListener('click', guard('搜索按钮', function (e) {
     if (!shouldRun()) return;
     var t = e.target;
-    if (!t || !t.closest) return;
-    if (t.tagName === 'INPUT') return;
+    if (!t || !t.closest || t.tagName === 'INPUT') return;
     var box = findSearchBox();
     if (!box || !box.contains(t)) return;
     var inp = box.querySelector('input');
     if (!inp) return;
-    var v = (inp.value || '').trim();
+    var v = clean(inp.value);
     if (!v) return;
-    var firstId = readDropdownFirstId();
-    setTimeout(function () { run(v, firstId); }, 0);
-  }, true);
-
-  /* ③ 平台把搜索框换成新节点（React 重渲染）后，回车照样能命中 ——
-   *    上面两条判据都是**现取现判**，不缓存元素引用，无需重新绑定。 */
+    var firstId = firstIdIn(findDropdown());
+    setTimeout(guard('搜索按钮收尾', function () {
+      if (clean(inp.value) !== v) return;
+      run(v, firstId);
+    }), 0);
+  }), true);
 
   /* ---------- 启停 ---------- */
 

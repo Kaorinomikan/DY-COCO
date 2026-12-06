@@ -1,5 +1,5 @@
 {
-  "version": "26.12.05.2",
+  "version": "26.12.06.1",
   "algorithm": "sha256",
   "files": [
     {
@@ -40,12 +40,12 @@
     {
       "path": "manifest.json",
       "size": 17700,
-      "sha256": "052d72c5dfa7b73f170f8b526ed89c509183cdee184235c9b5d578a9250a26f6"
+      "sha256": "e0d3879c6cacc894ab551133a0a20a1e2a2a9d23e5a6204b5decbe01da913946"
     },
     {
       "path": "src/background/service-worker.js",
       "size": 91710,
-      "sha256": "902652c3229a5aa75ca9761448e3c2a00f720714bfcae13fbf6380bf44a04c52"
+      "sha256": "fc055c8db6ec97299c6fa6c3288c1ef3f4a2ecbdad5307f5ed0345bf3fcab052"
     },
     {
       "path": "src/content/anchor.js",
@@ -449,8 +449,8 @@
     },
     {
       "path": "src/live/xhs-search-flash.js",
-      "size": 25921,
-      "sha256": "12812426692e3cdb458a8385bd66e85f228bf1fc5f2e166937835f5a10931316"
+      "size": 35321,
+      "sha256": "932fd27e1e53f66e4a405395e80c96e585142d6ac32a33f52c7812698c3770e5"
     },
     {
       "path": "src/offscreen/clipboard.js",
