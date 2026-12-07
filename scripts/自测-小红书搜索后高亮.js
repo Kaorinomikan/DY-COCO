@@ -139,6 +139,14 @@ function makeDom(html, flags, opts) {
     if (cb) cb(true);
   };
 
+  /* 点选收底入口（2026-12-07）：点下拉结果时，本功能应调它做「外框收底 + 列表居中」，
+   * 到位后再闪。回车 / 搜索按钮不该调它（外框不动）。这里只记录 + 立即回 ok。 */
+  win.__settles = [];
+  win.dycXhsScrollToCard = (card, cb) => {
+    win.__settles.push(card);
+    if (cb) cb(true);
+  };
+
   /* 商品 ID 取值：真实环境由 xhs-copy-code.js 暴露，这里按同一契约 mock */
   win.__DYC_XHS_READ_ID__ = (card) => {
     const a = card.querySelector('.goods-card__subtitle-row a');
@@ -501,7 +509,7 @@ async function testGlow() {
     win.close();
   });
 
-  await check('D3 卡片半截还在滚动区外 → 覆盖层只盖露出来的那一截', async () => {
+  await check('D3 覆盖层挂进卡片内部（共层），不再按可见区裁切', async () => {
     const { win, doc } = makeDom(pageHtml([CARD('粉色蛋糕裙', ID_A, '1')], { drop: [{ name: '粉色蛋糕裙', id: ID_A }] }),
       null, { tops: [250], list: [100, 300] });
     win.eval(CODE);
@@ -512,9 +520,50 @@ async function testGlow() {
 
     const glow = doc.getElementById('dyc-xhs-search-glow');
     assert.ok(glow, '露出 150px 已够「到了眼前」，应闪');
-    assert.equal(glow.style.top, '250px', '覆盖层上沿应贴卡片上沿');
-    assert.equal(glow.style.height, '150px', '覆盖层应止于滚动区下沿（400 - 250）');
+    /* 共层方案：覆盖层是卡片的子元素，靠 inset:0 铺满卡片；
+     * 父级滚动容器的 overflow 会自动把它裁到可见区，不必自己算坐标。 */
+    assert.equal(glow.parentNode, cardsOf(doc)[0], '覆盖层必须挂进卡片内部（与卡片同层）');
     assert.equal(win.__jumps.length, 0, '已露出足够多，不该再滚');
+    win.close();
+  });
+
+  await check('D4 覆盖层 absolute + inset:0，不逐帧写坐标（拖影根因）', async () => {
+    const { win, doc } = makeDom(pageHtml([CARD('粉色蛋糕裙', ID_A, '1')], { drop: [{ name: '粉色蛋糕裙', id: ID_A }] }));
+    win.eval(CODE);
+    await sleep(40);
+
+    enter(win, doc.getElementById('q'), '蛋糕裙');
+    await sleep(400);
+
+    const glow = doc.getElementById('dyc-xhs-search-glow');
+    assert.ok(glow, '应出现闪烁覆盖层');
+    assert.equal(glow.parentNode, cardsOf(doc)[0], '覆盖层必须挂进卡片内部');
+    const css = doc.getElementById('dyc-xhs-search-flash-style');
+    assert.ok(css, '缺样式表');
+    assert.ok(/#dyc-xhs-search-glow \{[^}]*position:\s*absolute/.test(css.textContent), '必须 absolute 定位');
+    assert.ok(/inset:\s*0/.test(css.textContent), '必须 inset:0 铺满卡片');
+    assert.equal(glow.style.left, '', '不得再写 left（共层后不需要逐帧坐标）');
+    assert.equal(glow.style.top, '', '不得再写 top');
+    assert.equal(glow.style.transform, '', '不得再写 transform（不再跟随）');
+    win.close();
+  });
+
+  await check('D5 卡片 static 时临时补 relative，收了写回原值', async () => {
+    const { win, doc } = makeDom(pageHtml([CARD('粉色蛋糕裙', ID_A, '1')], { drop: [{ name: '粉色蛋糕裙', id: ID_A }] }));
+    win.eval(CODE);
+    await sleep(40);
+
+    const card = cardsOf(doc)[0];
+    assert.equal(win.getComputedStyle(card).position, 'static', '前置：测试卡片默认 static');
+
+    enter(win, doc.getElementById('q'), '蛋糕裙');
+    await sleep(400);
+    assert.ok(doc.getElementById('dyc-xhs-search-glow'), '应闪烁');
+    assert.equal(card.style.position, 'relative', '闪烁期间必须给卡片补 relative 当定位祖先');
+
+    await sleep(3200);
+    assert.equal(doc.getElementById('dyc-xhs-search-glow'), null, '应已收');
+    assert.equal(card.style.position, '', '收完必须把 position 写回（不留 relative 残留）');
     win.close();
   });
 }
@@ -777,7 +826,7 @@ async function testJump() {
     win.close();
   });
 
-  await check('H5 点下拉结果后平台没滚 → 同样直接跳转一次', async () => {
+  await check('H5 点下拉结果 → 走「外框收底 + 列表居中」入口一次（不自己 scrollIntoView）', async () => {
     const { win, doc } = makeDom(pageHtml(farCards(), { drop: [{ name: '复古费尔岛提花', id: ID_C }] }), null, FAR);
     win.eval(CODE);
     await sleep(40);
@@ -787,12 +836,78 @@ async function testJump() {
     mouse(win, name1, 'mousedown');
     mouse(win, name1, 'click');
     win.__spyOn = true;
-    await sleep(1100);
+    await sleep(600);
 
-    assert.equal(win.__jumps.length, 1, '平台没动就该直接跳转一次，实际 ' + win.__jumps.length + ' 次');
-    assert.equal(win.__jumps[0].el, cardsOf(doc)[2], '跳转的必须是点中的那张卡');
+    /* 2026-12-07：点选结果 = 外框收底 + 列表居中，交给 dycXhsScrollToCard，
+     * 不再走「等平台滚→没动就 scrollIntoView」那条回车逻辑。 */
+    assert.equal(win.__settles.length, 1, '点选应调一次收底入口，实际 ' + win.__settles.length + ' 次');
+    assert.equal(win.__settles[0], cardsOf(doc)[2], '收底定位的必须是点中的那张卡');
+    assert.equal(win.__jumps.length, 0, '点选不应再自己 scrollIntoView（收底入口负责滚）');
     assert.ok(doc.getElementById('dyc-xhs-search-glow'), '到位后应闪');
     assertNoSynthetic(win);
+    win.close();
+  });
+}
+
+/* ============================================================
+ * K. 点选收底（2026-12-07 用户令）
+ * ============================================================ */
+async function testSettleOnPick() {
+  console.log('\nK. 点选收底');
+
+  await check('K1 点下拉结果 → 调「外框收底+列表居中」入口一次，再闪；不碰序号定位的 reveal', async () => {
+    const { win, doc } = makeDom(pageHtml([
+      CARD('粉色蛋糕裙', ID_A, '1'),
+      CARD('蓝色牛仔裤', ID_B, '2'),
+      CARD('复古费尔岛提花', ID_C, '3')
+    ], { drop: [{ name: '复古费尔岛提花', id: ID_C }, { name: '蓝色牛仔裤', id: ID_B }] }));
+    win.eval(CODE);
+    await sleep(40);
+
+    doc.getElementById('q').value = '牛仔裤';
+    const name2 = doc.querySelectorAll('.drop-item')[1].querySelector('.drop-name');
+    mouse(win, name2, 'mousedown');
+    mouse(win, name2, 'click');
+    await sleep(600);
+
+    assert.equal(win.__settles.length, 1, '点选应调一次收底入口，实际 ' + win.__settles.length + ' 次');
+    assert.equal(win.__settles[0], cardsOf(doc)[1], '收底定位的应是点中的第 2 项那张卡');
+    assert.equal(win.__reveals.length, 0, '不许调序号定位的 reveal（会重复滚外框）');
+    assert.ok(doc.getElementById('dyc-xhs-search-glow'), '收底到位后必须闪');
+    assert.ok(/蓝色牛仔裤/.test(lastStatus(win).m), '播报应是点中的卡，实际：' + lastStatus(win).m);
+    win.close();
+  });
+
+  await check('K2 回车 → 绝不调收底入口（外框不动），仍闪（2026-12-05 口径保持）', async () => {
+    const { win, doc } = makeDom(pageHtml([
+      CARD('粉色蛋糕裙', ID_A, '1'),
+      CARD('复古费尔岛提花', ID_C, '2')
+    ], { drop: [{ name: '复古费尔岛提花', id: ID_C }] }));
+    win.eval(CODE);
+    await sleep(40);
+
+    enter(win, doc.getElementById('q'), '费尔岛');
+    await sleep(600);
+
+    assert.equal(win.__settles.length, 0, '回车不许调收底入口（搜索不收底，外框保持原位）');
+    assert.ok(doc.getElementById('dyc-xhs-search-glow'), '回车仍要闪');
+    win.close();
+  });
+
+  await check('K3 点搜索按钮 → 绝不调收底入口（外框不动），仍闪', async () => {
+    const { win, doc } = makeDom(pageHtml([
+      CARD('粉色蛋糕裙', ID_A, '1'),
+      CARD('蓝色牛仔裤', ID_B, '2')
+    ], { drop: [{ name: '蓝色牛仔裤', id: ID_B }] }));
+    win.eval(CODE);
+    await sleep(40);
+
+    doc.getElementById('q').value = '牛仔裤';
+    mouse(win, doc.getElementById('qbtn'), 'click');
+    await sleep(600);
+
+    assert.equal(win.__settles.length, 0, '点搜索按钮不许调收底入口（外框不动）');
+    assert.ok(doc.getElementById('dyc-xhs-search-glow'), '仍要闪');
     win.close();
   });
 }
@@ -833,6 +948,7 @@ async function testClearButton() {
   await testStatusAndFlag();
   await testPickByClick();
   await testJump();
+  await testSettleOnPick();
   await testClearButton();
   console.log('\n全部通过：' + pass + ' 项');
 })().catch((e) => {

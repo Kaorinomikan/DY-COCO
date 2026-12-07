@@ -1,13 +1,25 @@
 /**
  * 小红书中控台 · 搜索后高亮（2026-12-05 建；2026-12-06 三轮定稿）
  * ============================================================
- * 【现行口径】平台搜索框输入后弹出「符合条件商品（N 个）」下拉，两条路都通向
+ * 【现行口径】平台搜索框输入后弹出「符合条件商品（N 个）」下拉，三条路都通向
  *   「商品跳到眼前 → 卡片闪 3 秒 + 名称里的关键词涂黄底」：
- *   ① 鼠标点下拉里的某一项 → 平台自己跳过去，扩展等商品到了眼前再闪；
+ *   ① 鼠标点下拉里的某一项 → **外框收底 + 列表把那卡居中**（见下「点选收底」），
+ *      到位后闪；
  *   ② 按回车 → 目标 = 下拉**第一项**。平台自己会跳就等它；等满 JUMP_WAIT_MS
  *      还没动（位置稳定且不在可视区）→ 扩展**直接跳转**：对那张卡
- *      scrollIntoView 居中，到位后闪。
+ *      scrollIntoView 居中，到位后闪。回车**不动外框**（2026-12-05 口径保持）。
+ *   ③ 点搜索框里的按钮 → 同回车（过滤看结果，不动外框）。
  *   全程**不派发合成点击、不调平台私有方法** —— 模拟点击出的 bug 多，不要。
+ *
+ * 【点选收底（2026-12-07 用户令）】
+ *   用户原话：「小红书搜索框，在点击结果之后，会自动拉到底部，融合进目前的搜索
+ *   结果的闪烁功能，闪烁 + 外框滚动到底部」。即：**点下拉结果**这一路，先像
+ *   「下滑到底」那样把外框（.control-container）收到购物车底部，再把那张卡在
+ *   列表里滚到眼前，然后才闪。滚动数学直接复用序号定位的
+ *   `window.dycXhsScrollToCard`（与 reveal 同一份：外框恒底部、列表居中、
+ *   平台回写校验重扫），本文件不另写一份，避免两处漂移。
+ *   ★ 只对点选生效：回车 / 点搜索按钮仍不动外框（2026-12-05「搜索不收底」
+ *     那段口径对这两路继续有效，只有「点选结果」被本次要求覆盖）。
  *
  * 【时序】
  *   触发（capture 阶段先把商品 ID 读下来 —— 平台在冒泡阶段就收起下拉）
@@ -521,7 +533,13 @@
     st.id = STYLE_ID;
     st.textContent = [
       '::highlight(' + HL_KEY + ') { background-color: #ffe58f; color: #1f2329; }',
-      /* 闪烁覆盖层：与 xhs-locate.js 的呼吸灯同一参数，1 秒一次共 3 次 */
+      /* 闪烁覆盖层（2026-12-07 共层方案）：挂进卡片内部、absolute + inset:0，
+       * 与卡片同坐标系同合成层，滚动天然同步；父级 overflow 自动裁到可见区。 */
+      '#' + GLOW_ID + ' {',
+      '  position: absolute; inset: 0; box-sizing: border-box;',
+      '  border-radius: 8px;',
+      '}',
+      /* 呼吸动画：与 xhs-locate.js 的呼吸灯同一参数，1 秒一次共 3 次 */
       '@keyframes dyc-xhs-sf-breathe {',
       '  0%, 100% { opacity: .15; }',
       '  50% { opacity: 1; }',
@@ -615,23 +633,35 @@
   /* ---------- 闪烁与跳转 ---------- */
 
   /**
-   * 点亮一张卡：position:fixed 覆盖层跟随卡片矩形 3 秒。
-   * fixed 覆盖层挂在 body 上、每帧读一次卡片矩形 —— 平台侧零改动；
-   * 只盖卡片的**可见部分**：卡片半截还在滚动区外时，覆盖层不会飘到表头上。
+   * 点亮一张卡：覆盖层**挂进卡片内部**、absolute + inset:0，3 秒后自收。
+   *
+   * 【2026-12-07 第二次返工：为什么不能再挂 body + fixed】
+   *   用户报「定位闪烁后上下滑动一直拖影，停下就没了」。只要覆盖层是
+   *   `position:fixed`，它就是独立于列表的一个图层，滚动时浏览器对
+   *   「fixed 覆盖层」和「滚动容器里的卡片」走两条不同的偏移路径，
+   *   速率/时机一有差就整段滚动持续相对错位 —— 正是这个形态。
+   *   改 transform 只减少重排，治不了这条（用户复测仍拖影）。
+   *
+   * 【现行做法：覆盖层成为卡片的一部分】
+   *   appendChild 进卡片 + `position:absolute; inset:0`：同一盒子、同一坐标系、
+   *   同一合成层，滚动由浏览器排版/合成一起完成，不可能错位 —— 因此
+   *   **整段逐帧读矩形（见旧 seenRect/clipParents 循环）全部删除**。
+   *   卡片 static 时临时补 relative、结束写回。父级滚动容器的 overflow 会
+   *   自动裁剪覆盖层，「只盖露出的一截」不再需要自己算。
+   *   ★ 与 xhs-copy-code.js 同源：那边早已往卡内插按钮且真机稳定
+   *     （诊断报告 .dyc-xhs-copyid 126 个），React 不会清掉卡内注入节点。
    */
   function glow(card) {
     var old = document.getElementById(GLOW_ID);
     if (old && old.parentNode) old.parentNode.removeChild(old);
-    if (!card) return;
+    if (!card || !card.isConnected) return;
 
     ensureStyle();
 
     var g = document.createElement('div');
     g.id = GLOW_ID;
     g.setAttribute('data-dyc-skip', '1');
-    g.style.position = 'fixed';
     g.style.pointerEvents = 'none';
-    g.style.zIndex = '2147482000';
     g.style.background = 'rgba(255,160,60,.22)';
     g.style.boxShadow = '0 0 0 2px rgba(255,150,40,.55) inset';
     g.style.animation = 'dyc-xhs-sf-breathe 1s ease-in-out 3';
@@ -640,28 +670,43 @@
       g.style.borderRadius = (br && br !== '0px') ? br : '8px';
     } catch (e) { g.style.borderRadius = '8px'; }
 
-    document.body.appendChild(g);
+    /* 卡片必须能当定位祖先 */
+    var posBackup = null;
+    try {
+      if (getComputedStyle(card).position === 'static') {
+        posBackup = card.style.position;
+        card.style.position = 'relative';
+      }
+    } catch (e2) { /* 读不到样式就赌 inset:0 仍能铺满卡片 padding box */ }
 
-    var parents = clipParents(card);
-    var until = Date.now() + GLOW_MS;
-    var loop = guard('跟随卡片', function () {
-      if (!g.isConnected || !card.isConnected || Date.now() > until) {
-        if (g.parentNode) g.parentNode.removeChild(g);
-        return;
-      }
-      var s = seenRect(card, parents);
-      if (!s) {
-        g.style.display = 'none';
-      } else {
-        g.style.display = '';
-        g.style.left = s.left + 'px';
-        g.style.top = s.top + 'px';
-        g.style.width = s.width + 'px';
-        g.style.height = s.height + 'px';
-      }
-      requestAnimationFrame(loop);
-    });
-    loop();
+    function restorePos() {
+      if (posBackup === null) return;
+      try {
+        if (posBackup) card.style.position = posBackup;
+        else card.style.removeProperty('position');
+      } catch (e3) { /* 节点已被平台换掉：内联样式随之消失 */ }
+    }
+
+    try {
+      card.appendChild(g);
+    } catch (e4) {
+      /* 卡内挂不上（极少见）：退回 body + fixed，至少闪一下，不静默失败 */
+      g.style.position = 'fixed';
+      g.style.zIndex = '2147482000';
+      try {
+        var cr = card.getBoundingClientRect();
+        g.style.left = cr.left + 'px';
+        g.style.top = cr.top + 'px';
+        g.style.width = cr.width + 'px';
+        g.style.height = cr.height + 'px';
+      } catch (e5) { /* 量不到就只闪个小框 */ }
+      document.body.appendChild(g);
+    }
+
+    setTimeout(guard('收高亮', function () {
+      try { if (g.parentNode) g.parentNode.removeChild(g); } catch (e6) { /* 忽略 */ }
+      restorePos();
+    }), GLOW_MS);
   }
 
   /** 直接跳转：把这张卡滚到滚动区中间。只动滚动位置，不点任何东西。 */
@@ -717,8 +762,9 @@
   /**
    * 定位结果播报 + 闪 + 涂色。
    * @param {string} how  arrive() 给出的到位方式；没走到等到位那一步的传 ''
+   * @param {boolean} settle  是否先做「外框收底 + 列表居中」再闪（仅点选结果为 true）
    */
-  function locate(raw, kws, card, targetId, how) {
+  function locate(raw, kws, card, targetId, how, settle) {
     var list = cards();
     var n = list.length;
 
@@ -765,20 +811,42 @@
       return;
     }
 
-    ensureStyle();
-    markCard = card;
-    markKws = kws.slice();
-    paint(card, markKws);
-    scheduleRepaint();
-    glow(card);
+    function finishGlow() {
+      ensureStyle();
+      markCard = card;
+      markKws = kws.slice();
+      paint(card, markKws);
+      scheduleRepaint();
+      glow(card);
 
-    noteDiag('关键词「' + raw + '」｜卡片 ' + n + ' 张'
-      + (targetId ? '｜ID 命中' : '｜取首卡') + (how ? '｜' + how : ''), name || '已定位');
-    say(name || raw, 'success', {
-      source: '搜索定位',
-      count: count,
-      standalone: true
-    });
+      noteDiag('关键词「' + raw + '」｜卡片 ' + n + ' 张'
+        + (targetId ? '｜ID 命中' : '｜取首卡') + (how ? '｜' + how : '')
+        + (settle ? '｜外框收底' : ''), name || '已定位');
+      say(name || raw, 'success', {
+        source: '搜索定位',
+        count: count,
+        standalone: true
+      });
+    }
+
+    if (settle) {
+      /* 点选收底：先把外框收到购物车底部、再把这张卡在列表里滚到眼前，到位才闪。
+       * 滚动入口复用序号定位那份数学（dycXhsScrollToCard → reveal），不另写一份。 */
+      var scroller = (typeof window.dycXhsScrollToCard === 'function') ? window.dycXhsScrollToCard : null;
+      if (scroller) {
+        try {
+          scroller(card, guard('点选收底', function () { finishGlow(); }));
+          return;
+        } catch (e) {
+          noteDiag('点选收底｜' + (e && e.message), '出错');
+        }
+      }
+      /* 滚动入口缺席：不静默降级——至少照旧闪，不能什么都不做。 */
+      finishGlow();
+      return;
+    }
+
+    finishGlow();
   }
 
   /**
@@ -786,11 +854,13 @@
    *
    * @param {string} raw      搜索词（涂色与播报用，可为空）
    * @param {string} targetId 下拉里读到的商品 ID（'' = 没读到）
+   * @param {boolean} settle  点选结果 = true：先外框收底 + 列表居中再闪；
+   *                          回车 / 搜索按钮 = false：只闪不动外框
    *
    * 有 ID：按 ID 轮询找卡（通常第一拍就中）→ 等到位 → 闪。
    * 无 ID：等列表签名变化后取首卡 → 等到位 → 闪；到点没变 → 明说没读到结果。
    */
-  function run(raw, targetId) {
+  function run(raw, targetId, settle) {
     raw = clean(raw);
     targetId = targetId || '';
     if (!raw && !targetId) return;
@@ -813,7 +883,7 @@
       if (done) return;
       done = true;
       if (token !== runToken) return;   // 有更新的搜索，放弃这一轮
-      locate(raw, kws, card, targetId, how);
+      locate(raw, kws, card, targetId, how, !!settle);
     }
     function reach(card) {
       arrive(card, alive, function (how) { finish(card, how); });
@@ -821,6 +891,17 @@
 
     var tick = guard('找卡', function () {
       if (!alive()) return;
+
+      /* 点选收底：找到卡就直接交给 locate 做「外框收底 + 列表居中 + 闪」，
+       * 不走 arrive 的「等平台滚 / 没动就 scrollIntoView」那条回车逻辑 ——
+       * 那条不碰外框，与本次「点选要收底」的要求相反。 */
+      if (settle) {
+        var pick = targetId ? findById(targetId) : (cards()[0] || null);
+        if (pick) { finish(pick, ''); return; }
+        if (Date.now() - started >= WATCH_MS) { finish(null, ''); return; }
+        setTimeout(tick, TICK_MS);
+        return;
+      }
 
       if (targetId) {
         var hit = findById(targetId);
@@ -888,7 +969,7 @@
       var p = pendingPick;
       if (!p || p.at !== now) return;
       pendingPick = null;
-      run(p.raw, p.id);
+      run(p.raw, p.id, true);   // 点选 = 收底 + 定位再闪
     }), PICK_MS);
   }
   ['pointerdown', 'mousedown'].forEach(function (type) {
@@ -903,13 +984,13 @@
       var p = pendingPick;
       pendingPick = null;
       clearTimeout(p.timer);
-      if (now - p.at <= PICK_MS) run(p.raw, p.id);
+      if (now - p.at <= PICK_MS) run(p.raw, p.id, true);   // 点选 = 收底 + 定位再闪
       return;
     }
     var panel = null;
     try { panel = findDropdown(); } catch (err) { panel = null; }
     var it = dropItemOf(panel, e.target);
-    if (it) run(searchValue(panel), it.id);
+    if (it) run(searchValue(panel), it.id, true);
   }), true);
 
   /* ④ 点搜索框里的按钮（放大镜 / 「搜索」）。平台可能把按钮画成 icon，

@@ -117,7 +117,22 @@
   var glowEl = null;
   var glowTarget = null;
   var glowUntil = 0;
-  var glowRaf = 0;
+  /* 3 秒到点收的定时器（共层后不再有逐帧跟随，见 glowOn 的说明） */
+  var glowTimer = 0;
+  /* 卡片 position 被临时改过时的备份：{ el, 原内联值 }；收的时候必须写回 */
+  var glowPosPatched = null;
+  var glowPosBackup = '';
+
+  /** 把临时补在卡片上的 position 写回原值（内联原来是空就去掉这条声明） */
+  function restoreCardPos() {
+    if (!glowPosPatched) return;
+    try {
+      if (glowPosBackup) glowPosPatched.style.position = glowPosBackup;
+      else glowPosPatched.style.removeProperty('position');
+    } catch (e) { /* 节点已被平台换掉：内联样式随之消失，无需处理 */ }
+    glowPosPatched = null;
+    glowPosBackup = '';
+  }
   var animRafs = [];
 
   /* ---------- 页面判定 ---------- */
@@ -380,7 +395,7 @@
     }, SCROLL_MS + 60);
   }
 
-  /* ---------- 呼吸灯（fixed 覆盖层，不碰平台样式） ---------- */
+  /* ---------- 呼吸灯（挂进卡片内部，与卡片同层同步滚动） ---------- */
 
   function ensureGlowStyle() {
     if (document.getElementById(STYLE_ID)) return;
@@ -388,7 +403,12 @@
     st.id = STYLE_ID;
     st.textContent = [
       '#' + GLOW_ID + ' {',
-      '  position: fixed; pointer-events: none;',
+      /* 共层方案（2026-12-07 第二次返工）：覆盖层是卡片的一个 absolute 子元素、
+       * inset:0 铺满卡片 padding box。它和卡片同一个坐标系、同一个合成层，
+       * 滚动时浏览器排版/合成一起走 —— 不可能出现两个图层错位造成的拖影。
+       * pointer-events:none ⇒ 不拦点击；inset:0 ⇒ 不必逐帧读矩形写坐标。 */
+      '  position: absolute; pointer-events: none;',
+      '  inset: 0; box-sizing: border-box;',
       '  z-index: 2147482000;',
       '  border-radius: 8px;',
       /* 视觉照搬抖音 locate.js：淡橙底 + 2px 内描边，1 秒一次共 3 次 */
@@ -443,39 +463,54 @@
     if (st && st.parentNode) st.parentNode.removeChild(st);
   }
 
-  function paintGlow() {
-    if (!glowEl || !glowTarget) return;
-    var r;
-    try { r = glowTarget.getBoundingClientRect(); } catch (e) { return; }
-    var s = glowEl.style;
-    s.left = r.left + 'px';
-    s.top = r.top + 'px';
-    s.width = r.width + 'px';
-    s.height = r.height + 'px';
-  }
-
+  /**
+   * 撤掉高亮：摘节点 + 把卡片的 position 写回原值 + 清定时器。
+   * 三样缺一不可 —— 漏了写回 position，卡片会一直挂着 relative。
+   */
   function glowOff() {
-    if (glowRaf) {
-      try { cancelAnimationFrame(glowRaf); } catch (e) { /* 忽略 */ }
-      glowRaf = 0;
+    if (glowTimer) {
+      try { clearTimeout(glowTimer); } catch (e) { /* 忽略 */ }
+      glowTimer = 0;
     }
-    if (glowEl && glowEl.parentNode) glowEl.parentNode.removeChild(glowEl);
+    if (glowEl && glowEl.parentNode) {
+      try { glowEl.parentNode.removeChild(glowEl); } catch (e2) { /* 忽略 */ }
+    }
     glowEl = null;
     glowTarget = null;
     glowUntil = 0;
+    restoreCardPos();
   }
 
   /**
-   * 点亮一张卡：fixed 覆盖层跟随卡片矩形 3 秒。
+   * 点亮一张卡：覆盖层**挂进卡片内部**、absolute + inset:0，3 秒后自收。
    *
-   * 【为什么不用抖音那种卡内叠加层】
-   *   抖音是 `el.appendChild(glow)` + 临时把行改成 position:relative。
-   *   小红书卡片由 React 管，改 position / 往卡里插节点都会被下一轮重渲染
-   *   抹掉或重置（xhs-name-wrap 的真机教训）。fixed 覆盖层挂在 body 上、
-   *   每帧读一次卡片矩形写一次坐标，平台侧零改动。
+   * 【2026-12-07 第二次返工：为什么不能再挂 body + fixed】
+   *   用户报「定位闪烁后上下滑动一直拖影，停下就没了」。两轮修法的共同前提
+   *   都是错的：只要覆盖层是 `position:fixed`，它就是**独立于列表的一个图层**，
+   *   滚动时浏览器对「fixed 覆盖层」和「滚动容器里的卡片」走两条不同的偏移路径
+   *   （前者由合成器按视口滚动量反向补偿，后者随容器排版滚动）。
+   *   只要这两条路径的速率/时机有差，整个滚动过程中就在持续相对错位 ——
+   *   这正是「滑动中一直拖、停下就没了」的形态。
+   *   改成 transform 只减少了重排（有用，但治不了这条：用户复测仍拖影）。
+   *
+   * 【现行做法：让覆盖层成为卡片的一部分】
+   *   覆盖层 `appendChild` 进卡片自身 + `position:absolute; inset:0`：
+   *   它与卡片在**同一个盒子、同一个坐标系、同一个合成层**里，
+   *   滚动是浏览器排版/合成一起完成的 —— 不存在两套坐标可以错位，
+   *   于是**连逐帧读矩形都不需要**（旧版每帧 getBoundingClientRect 整段删除）。
+   *   卡片若非定位元素（position:static）就临时补 relative，闪烁结束写回原值：
+   *   卡片是全量在 DOM 的块级列表项（结构报告：126 张卡、
+   *   .goods-card-list 内容高 24000），补 relative 不改尺寸不改位置。
+   *
+   *   ★ 与 xhs-copy-code.js 同源判断：那边早就往卡片内部插按钮且真机稳定
+   *     （诊断报告 .dyc-xhs-copyid 126 个、.dyc-xhs-copycode 126 个），
+   *     「React 会清掉卡内注入节点」这条旧顾虑并不成立。
+   *     xhs-copy-code.js 避开绝对定位的理由是「按钮要参与排版」，
+   *     本覆盖层 `pointer-events:none` + inset:0，不参与排版、不拦截点击。
    */
   function glowOn(card) {
     glowOff();
+    if (!card || !card.isConnected) return;
     ensureGlowStyle();
 
     var g = document.createElement('div');
@@ -486,21 +521,39 @@
       g.style.borderRadius = (r && r !== '0px') ? r : '8px';
     } catch (e) { g.style.borderRadius = '8px'; }
 
-    document.body.appendChild(g);
+    /* 卡片必须能当定位祖先；原来是 static 就临时补一个并记账，收的时候写回 */
+    try {
+      var cs = getComputedStyle(card);
+      if (cs.position === 'static') {
+        glowPosBackup = card.style.position;
+        card.style.position = 'relative';
+        glowPosPatched = card;
+      }
+    } catch (e2) { /* 读不到样式就赌 inset:0 还能对上卡片 padding box */ }
+
+    try {
+      card.appendChild(g);
+    } catch (e3) {
+      /* 卡内挂不上（极少见）：退回 body + fixed —— 至少闪一下，不静默失败 */
+      g.style.position = 'fixed';
+      g.style.pointerEvents = 'none';
+      g.style.zIndex = '2147482000';
+      try {
+        var cr = card.getBoundingClientRect();
+        g.style.left = cr.left + 'px';
+        g.style.top = cr.top + 'px';
+        g.style.width = cr.width + 'px';
+        g.style.height = cr.height + 'px';
+      } catch (e4) { /* 量不到就只闪一个小框 */ }
+      document.body.appendChild(g);
+    }
+
     glowEl = g;
     glowTarget = card;
     glowUntil = Date.now() + GLOW_MS;
-    paintGlow();
 
-    (function loop() {
-      if (!glowEl) return;
-      if (Date.now() > glowUntil || !glowTarget || !glowTarget.isConnected) {
-        glowOff();
-        return;
-      }
-      paintGlow();
-      glowRaf = requestAnimationFrame(loop);
-    })();
+    /* 只做「到点收」，不跟随：共层的元素本来就跟着卡片走 */
+    glowTimer = setTimeout(glowOff, GLOW_MS);
   }
 
   /* ---------- 控件 ---------- */
@@ -777,6 +830,22 @@
       if (!onCtrlPage() || !card.isConnected) { done(false); return; }
       glowOn(card);
       done(ok);
+    });
+  };
+
+  /* 搜索后高亮点选结果：只做「外框收底 + 列表把那卡居中」这一段滚动，
+   * 闪烁与涂色由 xhs-search-flash.js 自己负责（它有独立的覆盖层与关键词高亮）。
+   * 与 reveal() 共用同一份滚动数学 —— 外框落点与序号定位完全一致，
+   * 两处各写一份必然漂移（外框裁剪 / 校验重扫这些细节只有一份是对的）。
+   * 2026-12-07 用户令：点下拉结果后外框自动拉到底部（购物车全貌），
+   * 卡片滚到眼前再闪。 */
+  window.dycXhsScrollToCard = function (card, done) {
+    if (!onCtrlPage() || !card || !card.isConnected || !card.closest(LIST_SEL)) {
+      if (typeof done === 'function') done(false);
+      return;
+    }
+    reveal(card, function (ok) {
+      if (typeof done === 'function') done(ok);
     });
   };
 

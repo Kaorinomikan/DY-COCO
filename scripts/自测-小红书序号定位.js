@@ -443,7 +443,7 @@ async function testReveal() {
     win.close();
   });
 
-  await check('C2 高亮 = body 上的 fixed 覆盖层，不往卡片里插节点，3 秒后自清', async () => {
+  await check('C2 高亮 = 挂进卡片内部的 absolute 覆盖层，3 秒后自清并把 position 写回', async () => {
     const { win, doc } = makeDom(pageHtml([1, 2, 3]));
     win.eval(LOCATE);
     await sleep(40);
@@ -453,18 +453,54 @@ async function testReveal() {
     await sleep(700);
 
     const glow = doc.getElementById('dyc-xhs-locate-glow');
+    const card = doc.querySelectorAll('.goods-card')[1];
     assert.ok(glow, '没点亮高亮');
-    assert.equal(glow.parentNode, doc.body, '覆盖层必须挂在 body（不碰 React 管的卡片）');
-    assert.equal(doc.querySelectorAll('.goods-card .dyc-xhs-locate-glow').length, 0,
-      '不许往商品卡里插节点');
+    /* 共层方案（2026-12-07 第二次返工）：覆盖层必须是卡片的子元素，
+     * 与卡片同坐标系同合成层，滚动天然同步，从根上消除拖影。 */
+    assert.equal(glow.parentNode, card, '覆盖层必须挂进目标卡片内部（共层）');
+    assert.equal(doc.getElementById('dyc-xhs-locate-glow').parentNode, card, '只有一张覆盖层且在目标卡内');
+
     const css = doc.getElementById('dyc-xhs-locate-style');
     assert.ok(css, '缺样式表');
-    assert.ok(/#dyc-xhs-locate-glow \{[^}]*position: fixed/.test(css.textContent),
-      '覆盖层必须 fixed：卡片是 React 管的，改 position 会被重置');
+    assert.ok(/#dyc-xhs-locate-glow \{[^}]*position:\s*absolute/.test(css.textContent),
+      '覆盖层必须 absolute：挂进卡片内部才能与卡片同层');
+    assert.ok(/inset:\s*0/.test(css.textContent), '必须 inset:0 铺满卡片');
+
+    /* 不再逐帧写坐标（逐帧读矩形+写几何属性是旧版拖影/重排的根因） */
+    assert.equal(glow.style.left, '', '不得再写 left');
+    assert.equal(glow.style.top, '', '不得再写 top');
+    assert.equal(glow.style.transform, '', '不得再写 transform（共层后无需跟随）');
+
+    /* 卡片原是 static ⇒ 闪烁期间被临时补 relative 当定位祖先 */
+    assert.equal(card.style.position, 'relative', '闪烁期间卡片应被临时补 relative');
 
     /* 高亮在滚动落点校验之后才起（≈480ms），所以这里要等 3 秒 + 落点延迟 */
     await sleep(3100);
     assert.equal(doc.getElementById('dyc-xhs-locate-glow'), null, '高亮应自动移除，不留残影');
+    assert.equal(card.style.position, '', '收完后必须把卡片的 position 写回（不留 relative）');
+    win.close();
+  });
+
+  await check('C2b 覆盖层与卡片同层：滚动时不需要扩展做任何跟随', async () => {
+    const { win, doc } = makeDom(pageHtml([1, 2, 3]));
+    win.eval(LOCATE);
+    await sleep(40);
+
+    doc.getElementById('dyc-xhs-locate-input').value = '2';
+    doc.getElementById('dyc-xhs-locate-go').click();
+    await sleep(700);
+
+    const glow = doc.getElementById('dyc-xhs-locate-glow');
+    const card = doc.querySelectorAll('.goods-card')[1];
+    assert.ok(glow && card, '前置：高亮与卡片都在');
+    assert.equal(glow.parentNode, card, '覆盖层必须是卡片的直接子元素');
+
+    /* 关键回归：滚动不该让扩展去改覆盖层任何坐标 —— 它跟着卡片走。
+     * 派发 scroll 后覆盖层内联样式必须纹丝不动。 */
+    const before = glow.getAttribute('style') || '';
+    doc.querySelector('.goods-card-list').dispatchEvent(new win.Event('scroll', { bubbles: true }));
+    await sleep(120);
+    assert.equal(glow.getAttribute('style') || '', before, '滚动时覆盖层不应被改写（同层天然同步）');
     win.close();
   });
 

@@ -136,6 +136,9 @@ SELF_BOOTING = {
     # 小红书粘贴加车自行读取/订阅开关并挂载按钮，不依赖 main/toolbar。
     'src/live/xhs-cart-paste.js',
     'src/live/xhs-auto-refresh.js',
+    # 小红书开播整页刷新(2026-12-07):只做「未开播→在播」跃迁后的一次 location.reload，
+    # 自己读开关、自己订阅变化、自己挂 1 秒拍子，页面没有工具栏入口。
+    'src/live/xhs-live-reload.js',
 }
 
 FLAGS = 'src/content/flags.js'

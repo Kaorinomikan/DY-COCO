@@ -1,5 +1,5 @@
 {
-  "version": "26.12.07.1",
+  "version": "26.12.07.2",
   "algorithm": "sha256",
   "files": [
     {
@@ -39,13 +39,13 @@
     },
     {
       "path": "manifest.json",
-      "size": 17678,
-      "sha256": "f96158237096914071db947a8bfb3172fcaea32de4e18bdb613d127f2f8e6794"
+      "size": 17717,
+      "sha256": "dd9910addce2a840372841c7845d1190b258c88a4b7561f89d74ed586dc5166a"
     },
     {
       "path": "src/background/service-worker.js",
       "size": 93287,
-      "sha256": "5551dd87ca23560fd7c60f8f1630dddc06b56b01ea007820e10d51fff895f49c"
+      "sha256": "110a6ab250246e5c316e5bfeef5e81b233bfe73353d0abd3f8d60001934048e9"
     },
     {
       "path": "src/content/anchor.js",
@@ -124,8 +124,8 @@
     },
     {
       "path": "src/content/flags.js",
-      "size": 121155,
-      "sha256": "57444a0316bf6775015152d5b9be7f76ebecb3469988475fe1674fc7af7dd7ef"
+      "size": 121980,
+      "sha256": "e75e7f3915f734fc15bdd6811a453b3f04b5f8d9de924cd41e8926d2f809fbc9"
     },
     {
       "path": "src/content/goods-batch-copy.js",
@@ -433,9 +433,14 @@
       "sha256": "8e8f48b7291ff8d22af6c33b256c9a3a190dfbe27cb03dffc2d13a22216a95e4"
     },
     {
+      "path": "src/live/xhs-live-reload.js",
+      "size": 20538,
+      "sha256": "7ec3ef3aa442c1490295b2c518970e3f322f44e8f39356be860105a86bafb114"
+    },
+    {
       "path": "src/live/xhs-locate.js",
-      "size": 38714,
-      "sha256": "6f6454c5a63a20b69ed513af62afdf52e79cc9ea6fcfed43c517fdc45c4d39b1"
+      "size": 43147,
+      "sha256": "eb56de9d9a0941462ff8fa79c2d180ab92433c7fb3cd71dc48263653b5924f12"
     },
     {
       "path": "src/live/xhs-name-wrap.js",
@@ -444,13 +449,13 @@
     },
     {
       "path": "src/live/xhs-scroll.js",
-      "size": 27245,
-      "sha256": "cabe7a50aab0f135ee03853fa8c52a21b2071fa9e8ee4a2975a8d8347f23e915"
+      "size": 27959,
+      "sha256": "84527589841b0b8ad3ad683a983acc711e4505141944566f98aa8ba2250cb0fd"
     },
     {
       "path": "src/live/xhs-search-flash.js",
-      "size": 35321,
-      "sha256": "932fd27e1e53f66e4a405395e80c96e585142d6ac32a33f52c7812698c3770e5"
+      "size": 40169,
+      "sha256": "20ad4d5a2e00b2e94d7fc787a7ce9e7f1c83ad19e01d949bf8676e4d513fd969"
     },
     {
       "path": "src/offscreen/clipboard.js",
@@ -559,5 +564,5 @@
     }
   ],
   "sigAlg": "ECDSA-P256-SHA256",
-  "sig": "WPul6MGtcQLnKEGTz+k5RCAcxvR16IGQnYhSD/bv9aAlL25l+Vh5GsB4KJM0ga1A0DGVnOnKLBp+K/63WaFodg=="
+  "sig": "g06kDyx5D5zSlUeZQjhNcDXmFfZ7GVMLka73MkLPyrjhY9LK+105fzSirX4kNY+8a0ESfKaCVWwSbX9lx9RTug=="
 }
