@@ -239,6 +239,24 @@ async function testWarmUp() {
       '重启后应从上次可用的 gcore 开始，实际先打了 ' + (first || '(无)'));
   });
 
+  await test('记住的末台 CDN 失效时会绕回前面的可用主机', async () => {
+    const storage = makeStorage({ dycUpdateHealth: { cdnIdx: 2, mainDownUntil: 0 } });
+    const routes = [
+      { match: (u) => u.startsWith(CDN_CDNJS), res: () => statusResponse(503) },
+      { match: (u) => u.startsWith(CDN_FASTLY), res: () => statusResponse(503) },
+      { match: (u) => u.startsWith(CDN_GCORE), res: () => okResponse('abc') }
+    ];
+    const { G, calls } = makeEnv(routes, storage);
+    const buf = await G.fetchGitHubFile('v26.11.06.1', 'src/a.js', null, null, 3);
+    assert.equal(new Uint8Array(buf).length, 3);
+    const hits = cdnHits(calls);
+    assert.equal(hits.length, 3, '三台应各试一次，不能从末台失败后直接打限流 API；实际：' + hits.join(' → '));
+    assert.ok(hits[0].startsWith(CDN_CDNJS), '先从上次健康的 cdn 开始');
+    assert.ok(hits[1].startsWith(CDN_FASTLY), '末尾失败后应绕回 fastly');
+    assert.ok(hits[2].startsWith(CDN_GCORE), 'fastly 也失败后再到 gcore，每台只试一次');
+    assert.equal(ghApiHits(calls).length, 0, 'CDN 能取到时不应消耗 GitHub API 配额');
+  });
+
   await test('三台全不可用时返回 -1，交给 API 兜底', async () => {
     const routes = [
       { match: (u) => u.startsWith(CDN_FASTLY), res: () => { throw new Error('down'); } },

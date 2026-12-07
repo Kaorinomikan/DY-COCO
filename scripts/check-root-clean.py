@@ -147,7 +147,7 @@ def main():
     print("  入口层只许放项目目录。本工程的文件请下沉到工程内：")
     print("    配置/密钥 → DY-COCO/.dyc-config/      临时/存档 → DY-COCO/.tmp/")
     print("    发布包   → DY-COCO/dist/              工作树      → DY-COCO/.worktrees/")
-    print("    设计稿   → DY-COCO/docs/design/       诊断脚本    → DY-COCO/scripts/live-diag/")
+    print("    设计稿   → DY-COCO/docs/design/（定稿满 7 天回收）")
     print("  归属判不准时查 docs/agents/目录纪律.md，不要就地新建目录。")
     return 1
 

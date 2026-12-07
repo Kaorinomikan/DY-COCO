@@ -171,6 +171,21 @@ check('goodsEdit 排在 shopAll 之前（pageKind 先匹配先返回）', () => 
   assert.ok(iEdit < iAll, 'goodsEdit 在第 ' + iEdit + ' 位，必须早于 shopAll（第 ' + iAll + ' 位）');
 });
 
+check('shopWindow 只声明一次，且保持在 shopAll 之后', () => {
+  const keys = Object.keys(P);
+  const iWindow = keys.indexOf('shopWindow');
+  const iAll = keys.indexOf('shopAll');
+  assert.ok(iWindow >= 0 && iAll >= 0, 'shopWindow / shopAll 键缺失');
+  assert.ok(iAll < iWindow,
+    'shopWindow 必须排在 shopAll 后，避免诊断页归类漂移；重复赋值不会移动已有键的位置');
+  const declarations = (read('src/content/flags.js').match(/\bshopWindow\s*:/g) || []).length;
+  assert.equal(declarations, 1, '对象字面量里不能重复声明 shopWindow');
+  assert.ok(P.shopWindow.test('https://buyin.jinritemai.com/dashboard/shopwindow/list'),
+    '橱窗页专用作用域正则仍需保留');
+  assert.ok(P.shopAll.test('https://buyin.jinritemai.com/dashboard/shopwindow/list'),
+    '橱窗页仍属抖店全域');
+});
+
 check('goodsEdit 不吃别的页面', () => {
   for (const u of [
     'https://fxg.jinritemai.com/ffa/g/list',

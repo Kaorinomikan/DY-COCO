@@ -786,17 +786,20 @@
     var hosts = cdnHosts(c);
     var startIdx = Math.min(Math.max(cdnHealthyIdx, 0), hosts.length - 1);
 
-    function tryCdn(k) {
-      if (k >= hosts.length) {
+    function tryCdn(k, remaining) {
+      if (remaining <= 0) {
         return Promise.reject(new Error('jsDelivr 各域名均不可达：' + path));
       }
+      // 从健康记忆的位置开始，但每台只试一次；到末尾后绕回前面。
+      // 否则记住第 3 台时，它一旦失效就会漏试前 2 台，直接消耗 API 配额。
+      var idx = k % hosts.length;
       // ★ 2026-11-06：去掉 `?t=` 防缓存参数。
       //   tag 指向的内容是不可变的（git 对象寻址，且本项目纪律是「标签一经
       //   推送不重建」），加时间戳等于让 jsDelivr 每次都回源 —— 实测每个
       //   文件多花 2~3 秒。去掉后第二次起就命中边缘缓存。
       //   旧缓存风险已有两道闸：① 下面的 expectSize 长度比对；
       //   ② update.js 的 sha256 逐文件校验。
-      var url = hosts[k] + '@' + t + '/' + p;
+      var url = hosts[idx] + '@' + t + '/' + p;
       return fetchT(url, { redirect: 'follow', cache: 'no-store' }, downloadTimeoutFor(expectSize))
         .then(function (res) {
           if (!res.ok) {
@@ -812,18 +815,18 @@
           if (typeof expectSize === 'number' && buf.byteLength !== expectSize) {
             throw new Error('CDN 内容长度与清单不符（疑似旧缓存）：' + path);
           }
-          if (cdnHealthyIdx !== k) {
-            cdnHealthyIdx = k;
+          if (cdnHealthyIdx !== idx) {
+            cdnHealthyIdx = idx;
             saveHealth();
           }
           return buf;
         })
         .catch(function () {
-          return tryCdn(k + 1);
+          return tryCdn((idx + 1) % hosts.length, remaining - 1);
         });
     }
 
-    return tryCdn(startIdx).catch(function () {
+    return tryCdn(startIdx, hosts.length).catch(function () {
       return viaApi().then(function (buf) {
         if (typeof expectSize === 'number' && buf.byteLength !== expectSize) {
           throw new Error(

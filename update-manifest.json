@@ -1,5 +1,5 @@
 {
-  "version": "26.12.07.3",
+  "version": "26.12.07.4",
   "algorithm": "sha256",
   "files": [
     {
@@ -40,12 +40,12 @@
     {
       "path": "manifest.json",
       "size": 17756,
-      "sha256": "6612e767d19c17a0b9cddde15cbd02b4243e70939c0beb5a15fb977b086aeb1e"
+      "sha256": "d725236eee63a63f0b17b48b5d414cffb5c6ce24c5062e743ff27ac76ebaefd2"
     },
     {
       "path": "src/background/service-worker.js",
       "size": 93287,
-      "sha256": "39c8eaddddf61ae1dcafa934572cf9acc15411ed13d53276c4b238583ca1f45f"
+      "sha256": "e0ccb662fdbd74b41a24ad60003b54cb2b57c49c497af6181ce6f6a73a76658c"
     },
     {
       "path": "src/content/anchor.js",
@@ -124,8 +124,8 @@
     },
     {
       "path": "src/content/flags.js",
-      "size": 122968,
-      "sha256": "29aeff7dad96277a3863ce6444b1b228166eeb81ef43f060dfd549da1ba0c360"
+      "size": 122400,
+      "sha256": "90d5e85f88b80ca9b96de41c47900a68b58e081beeffd9824628e8454bdc7642"
     },
     {
       "path": "src/content/goods-batch-copy.js",
@@ -544,8 +544,8 @@
     },
     {
       "path": "src/shared/gitee.js",
-      "size": 69190,
-      "sha256": "6ea0f3fa67fe90684bb7f23850ebfeb92cb93db4528ed03c7b44b1ca41fc4b64"
+      "size": 69482,
+      "sha256": "2ef173b3e411b1451ae7560a00b5d13ca5784316dbe024c81572e2a431163652"
     },
     {
       "path": "src/shared/live-control-assets.js",
@@ -569,5 +569,5 @@
     }
   ],
   "sigAlg": "ECDSA-P256-SHA256",
-  "sig": "athHXo1x2BaoEh3WxjpphKRIH2nrjl9zY3gU3ZuTPN5oHbm5AJDfqRwMqzOjNRMoYbNDUETgJ1azmRuIcAcEog=="
+  "sig": "7pm08FFpwqUHhfhu0UYwOutPWT4ifmeBPqcmhjpeeR8gQ6HBUVIBEN23ZJCAB43+VMRMfELL55+hmOCUjb0YJw=="
 }

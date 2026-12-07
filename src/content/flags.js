@@ -80,13 +80,6 @@ var DYC_PAGE_PATTERNS = {
   // (序号定位/搜索/两枚浮动钮),而且「中控台智能助手」是独立勾选项 ——
   // 不排除的话,用户取消勾选「中控台智能助手」却仍勾着「抖店智能助手」时,
   // 抖店那两条规则会顺手把中控台的助手也隐掉(勾选与实际行为对不上)。
-  // 橱窗商品管理页(2026-11-06 新增):buyin.jinritemai.com/dashboard/shopwindow/*
-  //   「粘贴加橱窗」的作用页。⚠️ 必须排在 shopAll **之前** —— pageKind() 按声明
-  //   顺序先匹配先返回,而 shopAll 只排除了中控台两个入口,会把本页吃成「抖店其他页」。
-  //   本页**仍属 shopAll**:隐藏页面元素等全域开关走的是独立正则测试
-  //   (hide-elements.js 的 pageMatch),与这里的先后顺序无关。
-  shopWindow:
-    /^https:\/\/buyin\.jinritemai\.com\/dashboard\/shopwindow\//,
   // 抖店「商品发布 / 商品编辑」页(2026-11-08 新增,剪贴板粘贴与智能填写的作用页)
   //   地址形态:fxg.jinritemai.com/ffa/g/create?product_id=…&cid=…&entrance=edit|new
   //   —— **新建**与**编辑**是同一个路径,只靠 query 区分(entrance),故正则只认路径。
