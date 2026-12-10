@@ -183,20 +183,54 @@
     elList.appendChild(box);
   }
 
-  /** 单个版本卡片的正文 HTML。render 与 patch 共用。 */
+  /** 要点拆成「短标题 + 说明」,与 panel.js 同一口径:开头是 ≤14 字、不含逗号分号的
+      短语才算短标题,其余整句照排,不按第一个句号硬切。 */
+  function clSplitItem(text) {
+    var t = String(text == null ? '' : text);
+    var m = /^(.{2,14}?)[。：:]\s*(.+)$/.exec(t);
+    if (m && !/[，,；;]/.test(m[1])) return { title: m[1], detail: m[2] };
+    return { title: '', detail: t };
+  }
+
+  /* 平台标签:名字与配色同 panel.js。本页是扩展自己的页面,图标直接用包内路径。 */
+  var CL_PLAT = {
+    dy: { name: '抖音', color: '#222633', bg: '#f2f3f5', icon: '../../icons/platforms/dy.png' },
+    wx: { name: '微信', color: '#18a967', bg: '#e9f8f0', icon: '../../icons/platforms/wx.png' },
+    xhs: { name: '小红书', color: '#ef3457', bg: '#ffeced', icon: '../../icons/platforms/xhs.png' }
+  };
+
+  /** 要点前缀的平台小标签;没有平台(通用 / 认不出)返回空串。 */
+  function clPlatHtml(plat) {
+    var p = CL_PLAT[plat];
+    if (!p) return '';
+    return '<span class="cl-plat" style="color:' + p.color + ';background:' + p.bg + '"><img src="'
+      + p.icon + '" alt="">' + p.name + '</span>';
+  }
+
+  /** 这一版涉及哪些平台(版本号后面的小图标),固定按 微信 → 抖音 → 小红书 排。 */
+  function clPlatSet(r) {
+    var plats = (r.notes && r.notes.plats) || [];
+    var out = [];
+    ['wx', 'dy', 'xhs'].forEach(function (id) {
+      if (plats.indexOf(id) >= 0 && out.indexOf(id) < 0) out.push(id);
+    });
+    return out;
+  }
+
+  /** 单个版本卡片的正文 HTML。render 与 patch 共用。
+      总览永远显示(它是这一版的总括),要点排「平台标签 + 加粗短标题：说明」。 */
   function clBodyHtml(r) {
     if (r.notes) {
       var h = '';
-      if (r.notes.summary && !(r.notes.items || []).length) h += '<div class="cl-sum">' + esc(r.notes.summary) + '</div>';
+      var plats = r.notes.plats || [];
+      if (r.notes.summary) h += '<div class="cl-sum">' + esc(r.notes.summary) + '</div>';
       if (r.notes.items && r.notes.items.length) {
         h += '<ul class="cl-list">';
         for (var k = 0; k < r.notes.items.length; k++) {
-          var text = r.notes.items[k];
-          var split = text.search(/[。！!？?：:]/);
-          var title = split < 0 ? text : text.slice(0, split);
-          var detail = split < 0 ? '' : text.slice(split + 1).trim();
-          h += '<li><strong>' + (k + 1) + '. ' + esc(title) + '</strong>'
-            + (detail ? '<div>' + esc(detail) + '</div>' : '') + '</li>';
+          var p = clSplitItem(r.notes.items[k]);
+          var tag = clPlatHtml(plats[k]);
+          h += '<li' + (tag ? ' class="has-plat"' : '') + '>' + tag
+            + (p.title ? '<b>' + esc(p.title) + '</b>' : '') + esc(p.detail) + '</li>';
         }
         h += '</ul>';
       }
@@ -242,12 +276,16 @@
     card.className = 'cl-card';
     card.setAttribute('data-cl-tag', r.tag);
     card.setAttribute('data-cl-state', clStateOf(r));
+    var picos = clPlatSet(r).map(function (id) {
+      return '<img src="' + CL_PLAT[id].icon + '" alt="' + CL_PLAT[id].name + '">';
+    }).join('');
     card.innerHTML = '<div class="cl-head">'
       + '<span class="cl-no">' + esc(r.tag) + '</span>'
-      + (r.date ? '<span class="cl-date">' + esc(clFmtDate(r.date)) + '</span>' : '')
+      + (picos ? '<span class="cl-picos">' + picos + '</span>' : '')
       + (r.tag === clCur ? '<span class="cl-now">当前版本</span>' : '')
+      + (r.date ? '<span class="cl-date">' + esc(clFmtDate(r.date)) + '</span>' : '')
       + '</div>'
-      + '<div class="cl-body">' + clBodyHtml(r) + '</div>';
+      + '<div class="cl-main">' + clBodyHtml(r) + '</div>';
     return card;
   }
 
@@ -295,7 +333,9 @@
   function clCloneItem(r) {
     return {
       tag: r.tag, date: r.date,
-      notes: r.notes ? { summary: r.notes.summary, items: (r.notes.items || []).slice() } : null,
+      notes: r.notes ? {
+        summary: r.notes.summary, items: (r.notes.items || []).slice(), plats: (r.notes.plats || []).slice()
+      } : null,
       loading: !!r.loading, error: r.error || '', missing: !!r.missing, fromCache: !!r.fromCache
     };
   }
@@ -310,8 +350,7 @@
     clMoreNote(elList);
     var foot = document.createElement('div');
     foot.className = 'cl-foot';
-    foot.innerHTML = '以上说明取自各版本标签随仓库提交的 RELEASE_NOTES，'
-      + '完整文档见 <a id="cl-gitee">GitHub 仓库标签页</a>。';
+    foot.innerHTML = '以上是每个版本的主要变化，完整记录见 <a id="cl-gitee">仓库发布页</a>。';
     foot.querySelector('#cl-gitee').addEventListener('click', function () {
       if (clWebUrl) {
         try { window.open(clWebUrl, '_blank'); } catch (e) { /* 拦就拦了 */ }
@@ -345,7 +384,7 @@
     }
     if (!card) { refreshClStatus(elStatus, elList); return; }
     card.setAttribute('data-cl-state', clStateOf(clAll[idx]));
-    var body = card.querySelector('.cl-body');
+    var body = card.querySelector('.cl-main');
     if (body) body.innerHTML = clBodyHtml(clAll[idx]);
     refreshClStatus(elStatus, elList);
   }

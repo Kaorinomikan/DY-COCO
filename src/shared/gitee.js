@@ -1419,10 +1419,23 @@
     return chars.slice(0, NEWS_ITEM_MAX - 1).join('').replace(/[，、；：,;:]+$/, '') + '…';
   }
 
+  /* ★ 2026-12-10：要点标明属于哪个平台（用户：微信的用户要一眼找到微信的变化）。
+   *
+   * 写法：要点开头写「微信｜短标题。说明。」「抖音｜…」「小红书｜…」「通用｜…」，
+   * 解析时把开头的标记取走，界面换成「图标 + 平台名」小标签。
+   * plats 与 items 等长：'wx' | 'dy' | 'xhs' | 'all'（标了通用）| ''（这条没标）。
+   *
+   * ★ 2026-12-10 用户定稿：**只认显式写出来的标记，绝不按关键词猜**。
+   * 从开始标平台的那一版起才有标签，更早的旧日志一律 ''（渲染成普通圆点要点，
+   * 不出标签、版本号旁也不出图标）——猜错平台比不标更糟。
+   */
+  var NEWS_PLAT_TAG = /^(抖音|微信|小红书|通用)\s*[|｜]\s*/;
+  var NEWS_PLAT_NAMES = { '抖音': 'dy', '微信': 'wx', '小红书': 'xhs', '通用': 'all' };
+
   /** 日志与更新亮点共用；只取第一个版本，旧版多行要点合成一条。 */
   function parseReleaseNotes(text) {
     if (!text) return null;
-    var summary = '', items = [], mode = 'body', seenVersion = false;
+    var summary = '', items = [], plats = [], mode = 'body', seenVersion = false;
     var lines = String(text).split(/\r?\n/);
     for (var i = 0; i < lines.length; i++) {
       var line = lines[i].trim();
@@ -1432,7 +1445,8 @@
         continue;
       }
       if (/^##\s/.test(line)) {
-        mode = /^##\s*(验证|使用提醒|说明)/.test(line) ? 'skip'
+        // 「详细说明」是实现过程，写给开发看的，商家不看
+        mode = /^##\s*(验证|使用提醒|说明|详细说明)/.test(line) ? 'skip'
           : /^##\s*破坏性变更/.test(line) ? 'breaking' : 'body';
         continue;
       }
@@ -1441,13 +1455,22 @@
       if (m) { summary = m[1].trim(); continue; }
       if (/^[-*]\s+/.test(line)) {
         var t = line.replace(/^[-*]\s+/, '').replace(/\*\*|`/g, '').trim();
-        if (t && !(mode === 'breaking' && /^无/.test(t))) items.push(t);
+        if (t && !(mode === 'breaking' && /^无/.test(t))) {
+          var pm = NEWS_PLAT_TAG.exec(t);
+          if (pm) {
+            plats.push(NEWS_PLAT_NAMES[pm[1]]);
+            t = t.slice(pm[0].length).trim();
+          } else {
+            plats.push('');
+          }
+          items.push(t);
+        }
       } else if (/^\s+\S/.test(lines[i]) && items.length && mode === 'body') {
         items[items.length - 1] += line.replace(/\*\*|`/g, '');
       }
     }
     return summary || items.length
-      ? { summary: summary, items: items.slice(0, 5).map(clipNewsItem) }
+      ? { summary: summary, items: items.slice(0, 5).map(clipNewsItem), plats: plats.slice(0, 5) }
       : null;
   }
 

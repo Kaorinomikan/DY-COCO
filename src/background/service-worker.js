@@ -48,7 +48,7 @@
 // │ 发布会被直接中止。不需要靠人记。                                 │
 // └──────────────────────────────────────────────────────────────────┘
 // 全面整改：后台统一设置写入、私有历史与反馈来源截图，更新导入的开关定义。
-var DYC_BUILD = '26.12.10.3+sw62';
+var DYC_BUILD = '26.12.10.4+sw63';
 
 // classic worker，可以 importScripts（manifest 里没有设 type: module）
 importScripts('../shared/gitee.js', '../content/flags.js', '../shared/live-control-assets.js');
@@ -1274,9 +1274,11 @@ var CL_PAGE_SIZE = 5;
  *   2026-11-06 v2：条目新增 m（该版本确实没有日志文件）标记，避免
  *   「两源都 404」的版本每次打开面板都重新请求一遍。
  *   2026-11-30 v4：要点在解析处封顶 48 字，v3 及更早缓存里的长条目一律作废重取。
+ *   2026-12-10 v5：要点带平台标记（p），v4 缓存没有它，作废重取一次。
+ *   2026-12-10 v6：不再按关键词猜平台，v5 缓存里猜出来的 p 是错的，一律作废重取。
  */
 var CL_NOTES_STORE = 'dycChangelogNotes';
-var CL_NOTES_SCHEMA = 4;
+var CL_NOTES_SCHEMA = 6;
 var CL_NOTES_KEEP = 120;  // 标签总数约 70，留足余量；防键值无限膨胀
 
 // 后台补拉的并发：4 是「够快」与「不打爆 Gitee raw」之间的折中。
@@ -1524,7 +1526,7 @@ async function clFetchInto(job, tags) {
     } else {
       var nn = (row && row.notes) || null;
       job.items[idx] = { tag: tag, date: date, notes: nn };
-      job.cached[tag] = { s: (nn && nn.summary) || '', i: (nn && nn.items) || [], m: nn ? 0 : 1 };
+      job.cached[tag] = { s: (nn && nn.summary) || '', i: (nn && nn.items) || [], p: (nn && nn.plats) || [], m: nn ? 0 : 1 };
       job.dirty = true;
       patch.notes = nn;
     }
@@ -1548,7 +1550,7 @@ function clItemFromCache(tag, date, c) {
   return {
     tag: tag,
     date: date,
-    notes: has ? { summary: v.s || '', items: v.i || [] } : null,
+    notes: has ? { summary: v.s || '', items: v.i || [], plats: v.p || [] } : null,
     fromCache: true
   };
 }

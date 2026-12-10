@@ -491,6 +491,31 @@ async function testChangelogList() {
     assert.equal(ctx.parseNewsMd(many).items.length, 5);
     assert.equal(ctx.clParseNotes(''), null);
   });
+  await test('要点开头的平台标记被取走并记到 plats；没标的旧日志一律不猜平台', () => {
+    const { ctx } = makeChangelogContext();
+    const md = '# 本版\n'
+      + '- 微信｜商品名完整显示。长名字不再被截断。\n'
+      + '- 抖音|千川三个开关。可以分别开关。\n'
+      + '- 通用｜更新日志更清楚。\n'
+      + '- 视频号在售页加了滚动按钮。\n'
+      + '- 小红书笔记更好找。\n';
+    const log = ctx.clParseNotes(md);
+    assert.deepEqual(Array.from(log.plats), ['wx', 'dy', 'all', '', ''],
+      '只认显式标记,没标的不猜：' + JSON.stringify(log.plats));
+    assert.equal(log.items[0], '商品名完整显示。长名字不再被截断。', '标记不留在正文里');
+    assert.equal(log.items[1], '千川三个开关。可以分别开关。', '半角竖线也算标记');
+    assert(!log.items.some((t) => /[|｜]/.test(t)), '正文里不应残留平台标记');
+    // 旧版本的日志没有标记 ⇒ 一个平台都不标(不按关键词猜),渲染成普通圆点要点
+    const vague = ctx.clParseNotes('# 本版\n- 中控台布局设置改了。\n- 视频号直播大屏更清楚。\n');
+    assert.deepEqual(Array.from(vague.plats), ['', ''], '旧日志不许按关键词猜平台');
+    const long = ctx.clParseNotes('# 本版\n- 微信｜' + '字'.repeat(60)).items[0];
+    assert(Array.from(long).length <= 48 && !/[|｜]/.test(long), '平台标记不占 48 字额度');
+    // 「详细说明」是实现过程,不给商家看
+    const dev = ctx.clParseNotes('# 本版\n## 本版要点\n- 微信｜要点。说明。\n## 详细说明\n- 实现细节。\n');
+    assert.deepEqual(Array.from(dev.items), ['要点。说明。']);
+    assert(!log.items.some((t) => t.includes('｜')), '正文里不应残留平台标记');
+  });
+
   await test('一条要点封顶 48 字：优先收在句号，没句号才硬切', () => {
     const { ctx } = makeChangelogContext();
     const size = (item) => Array.from(item).length;
@@ -511,17 +536,33 @@ async function testChangelogList() {
     vm.runInContext(extractFunction(updateSource, 'parseNewsMd'), ctx);
     assert.equal(ctx.parseNewsMd('# 本版\n- ' + noStop).items[0], cut);
   });
-  await test('两处日志都显示编号标题，内容转义且不重复摘要', () => {
+  await test('两处日志都先给一句话总览，要点只给短标题加粗，内容转义', () => {
     for (const [file, escName] of [['src/feedback/panel.js', 'clEsc'], ['src/feedback/feedback.js', 'esc']]) {
       const c = vm.createContext({});
       c[escName] = text => String(text).replace(/</g, '&lt;');
-      vm.runInContext(extractFunction(fs.readFileSync(path.join(root, file), 'utf8'), 'clBodyHtml'), c);
-      const html = c.clBodyHtml({notes: {summary: '重复摘要', items: ['标题。<说明>。', '旧单句']}});
-      assert(html.includes('<strong>1. 标题</strong>'));
-      assert(html.includes('2. 旧单句'));
+      const src = fs.readFileSync(path.join(root, file), 'utf8');
+      // 这几个函数在同一份源码里,clBodyHtml 依赖其余几个,必须一起取;
+      // CL_PLAT 里是内嵌图标,测试只给一份最小替身
+      c.CL_PLAT = { wx: { name: '微信', color: '#18a967', bg: '#e9f8f0', icon: 'wx.png' } };
+      vm.runInContext(extractFunction(src, 'clSplitItem') + '\n' + extractFunction(src, 'clPlatHtml')
+        + '\n' + extractFunction(src, 'clBodyHtml'), c);
+      const html = c.clBodyHtml({notes: {summary: '一句话总览', items: ['标题。<说明>。', '旧单句']}});
+      // 有要点时总览照样显示:它是这一版的总括,只看要点会丢掉整体变化
+      assert(html.includes('一句话总览'), '总览应显示');
+      assert(html.includes('<b>标题</b>'), '短标题应加粗');
       assert(html.includes('&lt;说明>'));
-      assert(!html.includes('重复摘要'));
-      assert(c.clBodyHtml({notes: {summary: '备用摘要', items: []}}).includes('备用摘要'));
+      assert(!html.includes('<b>旧单句'), '没有短标题的条目整句照排,不硬加粗');
+      assert(!/<strong>\d+\.\s/.test(html), '要点不再编号');
+      // 开头不是短标题(含逗号的长括注)时不按第一个句号硬切
+      const long = c.clBodyHtml({notes: {summary: '', items: ['布局设置（新能力，默认开）。后面是说明。']}});
+      assert(!long.includes('<b>'), '长标题不该被当成短标题加粗：' + long);
+      assert(long.includes('后面是说明'));
+      assert(c.clBodyHtml({notes: {summary: '', items: ['只有总览']}}).includes('只有总览'));
+      // 平台标签:标了平台的要点前面带标签,没标的不带
+      const tagged = c.clBodyHtml({notes: {summary: '', items: ['平台要点。说明。', '无平台要点。说明。'], plats: ['wx', '']}});
+      assert(tagged.includes('<span class="cl-plat"') && tagged.includes('微信') && tagged.includes('src="wx.png"'), '应渲染平台标签');
+      assert.equal((tagged.match(/class="has-plat"/g) || []).length, 1, '只有带标签的要点去掉圆点');
+      assert(tagged.indexOf('微信') < tagged.indexOf('平台要点'), '标签排在标题前面');
     }
   });
   await testOpenPanel();

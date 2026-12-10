@@ -13,6 +13,8 @@ const args = process.argv.slice(2);
 const limits = Object.freeze({ label: 12, desc: 32, note: 24, help: 56, summary: 30, news: 48, items: 5 });
 const len = (text) => Array.from(text || '').length;
 const plain = (text) => text.replace(/\*\*|`/g, '').trim();
+// 与 src/shared/gitee.js 的 NEWS_PLAT_TAG 同一条,改一处必须同步另一处。
+const NEWS_PLAT_TAG = /^(抖音|微信|小红书|通用)\s*[|｜]\s*/;
 
 function helpStyle(value, add) {
   if (!value) return;
@@ -105,14 +107,24 @@ function checkNews(source) {
   else if (len(plain(summary)) > limits.summary) add('summary', 'length', '本版一句话超过 ' + limits.summary + ' 字', summary);
   items.forEach((value, i) => {
     const id = 'item-' + (i + 1);
+    // 平台标记(微信｜ / 抖音｜ / 小红书｜ / 通用｜)写 在要点开头:界面拿它显示平台标签。
+    // 标记本身不算字数,也不参与「短标题。说明。」的格式检查。
+    if (!NEWS_PLAT_TAG.test(value)) add(id, 'platform-tag', '要点开头要标平台：微信｜ / 抖音｜ / 小红书｜ / 通用｜', value);
+    value = value.replace(NEWS_PLAT_TAG, '');
     const parts = value.split('。');
     if (parts.length !== 3 || parts[2] !== '' || !parts[0] || !parts[1]) add(id, 'title-detail', '要点应为「短标题。说明。」', value);
     if (len(parts[0]) > limits.label) add(id, 'title-length', '要点标题超过 ' + limits.label + ' 字', value);
     if (/^(?:[①②③④⑤]|\d+[.、])/.test(value)) add(id, 'manual-number', '序号由界面生成，原文不加', value);
     if (/(优化|提升|改进|更稳定|更清楚)/.test(value)) add(id, 'vague', '请直接写实际变化，不用优化、提升等空话', value);
+    /* 内部说法（2026-12-10 用户口径「说人话」）：这些词是开发之间沟通用的，
+       商家看不懂也不关心。只警告不拦 —— 换个说法不影响发布。 */
+    const jargon = value.match(/补齐|对齐|收口|落地|打通|照.{1,4}口径|与.{1,6}同(款|一套)/);
+    if (jargon) add(id, 'jargon', '「' + jargon[0] + '」是内部说法，请改写成商家看得到的结果', value);
     if (len(value) > limits.news) add(id, 'length', '更新要点 ' + len(value) + ' 字，超过 ' + limits.news + ' 字', value);
-    if (/(histKey|Shadow DOM|querySelector|setStatus|sha256|断言|兜底|闸门|提交[号:]?\s*[0-9a-f]{7,40}\b)/i.test(value)) add(id, 'engineering', '更新要点混入实现细节，请移入开发日志', value);
+    if (/(histKey|Shadow DOM|querySelector|setStatus|sha256|断言|兜底|闸门|提交[号:]?\s*[0-9a-f]{7,40}\b|\d+\s*(?:px|毫秒|ms)\b|wujie|shadow ?root|类名|选择器|样式表|深穿透|伪全屏|定宽)/i.test(value)) add(id, 'engineering', '更新要点混入实现细节，请移入开发日志', value);
   });
+  // 「详细说明」段是写给开发看的实现细节，不该出现在给商家的更新说明里
+  if (/^##\s*详细说明/m.test(scoped)) add('section', 'dev-section', '「详细说明」段是给开发看的，请移入开发日志；商家只看本版要点');
   if (items.length < 1) add('items', 'count-zero', '更新要点 0 条，更新页会只剩一句话', '0', true);
   else if (items.length > limits.items) add('items', 'count-over', '更新要点 ' + items.length + ' 条，超过 ' + limits.items + ' 条（超出的不会显示）', String(items.length));
   const summaryKeys = items.map((s) => s.replace(/^(新增|改进|修复)\s*[·:：]\s*/, '').split(/[·:：]/)[0].trim());
@@ -142,6 +154,8 @@ function checkNews(source) {
  *      → 写的是本版根本没动的东西（旧料重抄或功能词对错了）。阻断。
  *   R4 要点里出现「再次 / 仍然 / 依然」等叙述自己上轮修改的词
  *      → 那是写给自己的，不是写给客户的。只提示。
+ *   R5 本版改了的方面（能力组登记的文件动过），要点里一条都没讲到
+ *      → 一个发布周期改了好几处，只写了最后收尾的那一件。只提示（2026-12-10）。
  *
  * 覆盖边界：能力词表在 scripts/changelog-entities.json，对不上词表的要点
  * 不会被静默放过 —— 列进「未覆盖」清单显式打印，交人工核对。宁可漏报
@@ -219,7 +233,78 @@ function loadBaseline(read, base) {
   } catch (e) { return null; }
   let entities = [];
   try { entities = JSON.parse(read('scripts/changelog-entities.json')).groups || []; } catch (e) { entities = []; }
-  return { commit, changed, entities, baseKeys: flagKeys(baseFlags), headKeys: flagKeys(read('src/content/flags.js')) };
+  return {
+    commit, changed, entities, baseKeys: flagKeys(baseFlags), headKeys: flagKeys(read('src/content/flags.js')),
+    headLabels: flagLabels(read('src/content/flags.js')), fileCommits: fileCommitMap(run, commit)
+  };
+}
+
+/** 开关 key → 商家看得见的功能名（取自当前 flags.js；取不到就返回空表）。 */
+function flagLabels(source) {
+  const ctx = vm.createContext({});
+  try { vm.runInContext(source, ctx, { timeout: 1000, filename: 'flags.js' }); } catch (e) { return new Map(); }
+  return new Map((ctx.DYC_FLAGS_META || []).filter((m) => m && m.key).map((m) => [m.key, m.label || m.key]));
+}
+
+/** 文件 → 改过它的提交标题（基线..HEAD，一次 git 调用）。取不到返回空表。 */
+function fileCommitMap(run, commit) {
+  const map = new Map();
+  let out = '';
+  try { out = run(['log', '--format=@@%s', '--name-only', commit + '..HEAD']); } catch (e) { return map; }
+  let subject = '';
+  out.split(/\r?\n/).forEach((line) => {
+    if (line.startsWith('@@')) { subject = line.slice(2).trim(); return; }
+    const file = line.trim();
+    if (!file || !subject) return;
+    if (!map.has(file)) map.set(file, []);
+    const list = map.get(file);
+    if (!list.includes(subject)) list.push(subject);
+  });
+  return map;
+}
+
+/** 一个改动文件属于哪些能力组（登记的是目录时，其下文件都算）。 */
+function groupsOfFile(file, groups) {
+  return (groups || []).filter((g) => (g.files || []).some((f) => file === f || file.startsWith(f.replace(/\/$/, '') + '/')));
+}
+
+/**
+ * 本版改动素材（写更新日志前先看，2026-12-10）：把「基线..HEAD」的全部改动按方面列出来。
+ * 用户口径：更新日志写的是上一个发布版到本版的变化，同一方面改了多少轮都合成一句；
+ * 以前只盯着最后一批提交写，前面的改动整段漏掉 —— 这份清单保证每个方面都被看到。
+ */
+function materialReport(baseline) {
+  if (!baseline) return ['取不到发布基线，无法列改动素材。'];
+  const groups = baseline.entities || [];
+  const lines = [];
+  const claimed = new Set();
+  const fileCommits = baseline.fileCommits || new Map();
+  const subjectsOf = (files) => {
+    const out = [];
+    files.forEach((f) => (fileCommits.get(f) || []).forEach((s) => { if (!out.includes(s)) out.push(s); }));
+    return out;
+  };
+  groups.forEach((g) => {
+    const files = [...baseline.changed].filter((f) => groupsOfFile(f, [g]).length);
+    if (!files.length) return;
+    files.forEach((f) => claimed.add(f));
+    const fresh = (g.flags || []).filter((k) => !baseline.baseKeys.has(k) && baseline.headKeys.has(k));
+    const names = fresh.map((k) => baseline.headLabels.get(k) || k);
+    lines.push('▌' + g.name + (g.internal ? '（内部改动，商家无感，不用写）' : '')
+      + (names.length ? '　新增开关：' + names.join('、') : ''));
+    subjectsOf(files).forEach((s) => lines.push('    · ' + s));
+  });
+  const newFlags = [...baseline.headKeys].filter((k) => !baseline.baseKeys.has(k) && !groups.some((g) => (g.flags || []).includes(k)));
+  if (newFlags.length) {
+    lines.push('▌新增开关（能力词表里还没登记，请在 scripts/changelog-entities.json 补一行）');
+    newFlags.forEach((k) => lines.push('    · ' + (baseline.headLabels.get(k) || k)));
+  }
+  const rest = [...baseline.changed].filter((f) => !claimed.has(f) && /^src\//.test(f));
+  if (rest.length) {
+    lines.push('▌未归类的改动（能力词表里没有；商家能感知的才写，并先在词表登记）');
+    rest.forEach((f) => lines.push('    · ' + f + (subjectsOf([f]).length ? '　← ' + subjectsOf([f]).join(' / ') : '')));
+  }
+  return lines;
 }
 
 function checkNewsBaseline(source, baseline) {
@@ -285,9 +370,25 @@ function checkNewsBaseline(source, baseline) {
     }
   }
 
+  // R5：本版改了的方面，要点里一条都没讲到（2026-12-10 用户口径）。
+  // 最常见的漏法：一个发布周期里改了好几个方面，日志只写了最后收尾的那一件。
+  // 判据只用「该方面登记的文件本版动过」+「没有一条要点命中它的词」，不做语义理解。
+  const unmentioned = [];
+  groups.forEach((g) => {
+    if (g.internal) return;
+    const touched = [...baseline.changed].some((f) => groupsOfFile(f, [g]).length);
+    if (touched && !meta.some((row) => row.hits.includes(g))) unmentioned.push(g.name);
+  });
+  unmentioned.forEach((name) => {
+    add('items', 'baseline-unmentioned', '本版改了「' + name + '」，但要点里没有一条讲到它 —— 请补上这个方面的变化', '');
+  });
+
   return {
     issues,
-    stats: { baseline: baseline.commit.slice(0, 7), changedFiles: baseline.changed.size, newFlags: newFlags.size, uncovered },
+    stats: {
+      baseline: baseline.commit.slice(0, 7), changedFiles: baseline.changed.size, newFlags: newFlags.size,
+      uncovered, unmentioned
+    }
   };
 }
 
@@ -370,7 +471,7 @@ function selfTest() {
   assert.equal(checkFlags(sample).issues.length, 0);
   assert(checkFlags(sample.replace('输入序号，滚到对应商品。', '长'.repeat(57))).issues.some((i) => i.rule === 'combined-length'));
   assert(checkFlags(sample.replace('输入序号，滚到对应商品。', '保证成功')).issues.some((i) => i.rule === 'absolute'));
-  assert.equal(checkNews('**本版一句话**：改善商品定位。\n## 本版要点\n- 定位后看得见。找到的商品会亮起。\n## 破坏性变更\n- 无。').issues.length, 0);
+  assert.equal(checkNews('**本版一句话**：改善商品定位。\n## 本版要点\n- 抖音｜定位后看得见。找到的商品会亮起。\n## 破坏性变更\n- 无。').issues.length, 0);
   assert(checkNews('**本版一句话**：改善商品定位。\n## 本版要点\n- **定位 · 速度**：更快\n- **定位 · 稳定**：更稳').issues.some((i) => i.rule === 'duplicate-feature'));
   assert(checkNews('**本版一句话**：改善定位。\n## 本版要点\n- 改用 histKey\n扩展管理页点检查更新').issues.some((i) => i.rule === 'wrong-entry'));
   assert(checkNews('**本版一句话**：商品定位。\n## 本版要点\n- 优化体验。提升稳定性。').issues.some(i => i.rule === 'vague'));
@@ -382,7 +483,9 @@ function selfTest() {
   assert.equal([previous, edited].filter((issue) => !baseline.has(signature(issue))).length, 1);
 
   /* ---------- 发布基线校验（2026-11-05） ---------- */
-  const newsDoc = (items) => '# 可可助手 26.11.05.1\n\n**本版一句话**：样本。\n\n## 本版要点\n' + items.map((t) => '- ' + t).join('\n') + '\n';
+  // 样本要点默认带平台标记;专门测「没标平台」的用例另写
+  const newsDoc = (items) => '# 可可助手 26.11.05.1\n\n**本版一句话**：样本。\n\n## 本版要点\n'
+    + items.map((t) => '- ' + (NEWS_PLAT_TAG.test(t) ? '' : '微信｜') + t).join('\n') + '\n';
   const bl = {
     commit: 'abcdef1',
     changed: new Set(['src/live/lucky-bag.js']),
@@ -406,12 +509,40 @@ function selfTest() {
   assert.equal(rules(newsDoc(['福袋面板可设发送间隔，按间隔自动发下一轮。'])).length, 0);
   // 不能把「同属福袋组但不同事」的两条判成矛盾（实测误报）
   assert(!rules(newsDoc(['福袋面板新增「发福袋间隔」滑条', '福袋抽屉打开更快'])).includes('baseline-split'));
-  // 对不上能力词表的要点进未覆盖清单，不阻断
+  // 对不上能力词表的要点进未覆盖清单，不阻断（福袋这个方面没被讲到，由 R5 单独提示）
   const uncovered = checkNewsBaseline(newsDoc(['店铺名称完整显示']), bl);
-  assert.equal(uncovered.issues.length, 0);
+  assert.equal(uncovered.issues.filter((i) => i.rule !== 'baseline-unmentioned').length, 0);
   assert.equal(uncovered.stats.uncovered.length, 1);
   // 没有基线时整体跳过
   assert.equal(checkNewsBaseline(newsDoc(['修好福袋间隔滑条不保存']), null).issues.length, 0);
+  // R5：本版同时改了福袋和库存，要点只讲福袋 → 库存这个方面被漏掉
+  const two = { ...bl, changed: new Set(['src/live/lucky-bag.js', 'src/content/clear-stock.js']) };
+  const missed = checkNewsBaseline(newsDoc(['福袋面板可设发送间隔。']), two);
+  assert(missed.issues.some((i) => i.rule === 'baseline-unmentioned' && i.value === '' && i.message.includes('库存')), '漏掉的方面应被点名');
+  assert.deepEqual(missed.stats.unmentioned, ['库存']);
+  // 两个方面都讲到了就不报
+  assert.equal(checkNewsBaseline(newsDoc(['福袋面板可设发送间隔。', '库存清零按钮更好找。']), two).stats.unmentioned.length, 0);
+  // 标了 internal 的能力组（商家无感）不要求写进日志
+  const internal = { ...bl, entities: bl.entities.concat([{ name: '注入', words: ['注入'], files: ['src/live/page-probe.js'], flags: [], internal: true }]),
+    changed: new Set(['src/live/lucky-bag.js', 'src/live/page-probe.js']) };
+  assert.deepEqual(checkNewsBaseline(newsDoc(['福袋面板可设发送间隔。']), internal).stats.unmentioned, []);
+  // R5 的提示不能触发自动删条（它挂在 items 上，不对应任何一条要点）
+  assert.equal(autofixNews(newsDoc(['福袋面板可设发送间隔。']), missed.issues).changes.length, 0);
+
+  /* ---------- 平台标记（2026-12-10 方案 A） ---------- */
+  assert(!checkNews(newsDoc(['福袋面板可设发送间隔。'])).issues.some((i) => i.rule === 'platform-tag'), '带了平台标记不报');
+  assert(checkNews('# 可可助手 26.11.05.1\n\n**本版一句话**：样本。\n\n## 本版要点\n\n- 福袋面板可设发送间隔。\n')
+    .issues.some((i) => i.rule === 'platform-tag'), '没标平台应提示');
+  // 标记不算字数:48 字正文 + 「微信｜」仍是 48 字
+  const full48 = '微信｜' + '字'.repeat(10) + '。' + '字'.repeat(36) + '。';
+  assert(!checkNews(newsDoc([full48])).issues.some((i) => i.rule === 'length'), '平台标记不计入 48 字');
+  assert(!checkNews(newsDoc([full48])).issues.some((i) => i.rule === 'title-detail'), '标记不参与格式检查');
+
+  /* ---------- 内部说法（2026-12-10「说人话」） ---------- */
+  assert(checkNews(newsDoc(['在售页工具栏对齐抖店口径。'])).issues.some((i) => i.rule === 'jargon'));
+  assert(!checkNews(newsDoc(['在售页右下角加了回到顶部的按钮。'])).issues.some((i) => i.rule === 'jargon'));
+  assert(checkNews(newsDoc(['商品列定宽 420px。名称自动折行。'])).issues.some((i) => i.rule === 'engineering'), '像素尺寸是实现细节');
+  assert(checkNews('# 标题\n\n## 本版要点\n\n- 某功能可用。\n\n## 详细说明\n\n1. 实现方式。\n').issues.some((i) => i.rule === 'dev-section'));
 
   /* ---------- 发布前自动整理（2026-11-05） ---------- */
   // 同能力「一条新增 + 一条修复」：删掉修复那条，保留功能描述
@@ -446,12 +577,12 @@ function selfTest() {
   assert(isBlocking({file: 'src/popup/popup.js', rule: 'punctuation'}));
   assert(!isBlocking({file: 'RELEASE_NOTES.md', rule: 'length'}));
   assert(isBlocking({file: 'RELEASE_NOTES.md', structural: true}));
-  console.log('文案检查器自测：菜单标点、术语、子菜单长度及阻断分级通过；原 21 组通过（短句、超长、绝对保证、更新结构、同功能重复、入口错误、存量差异、基线 R1/R2/R3/R4、正常终态、误报护栏、未覆盖、无基线跳过、自动整理删重复条、R1 只提示不删、全违规不删空、截断到 5 条、结构性分级）。');
+  console.log('文案检查器自测：菜单标点、术语、子菜单长度及阻断分级通过；原 21 组通过（短句、超长、绝对保证、更新结构、同功能重复、入口错误、存量差异、基线 R1/R2/R3/R4、正常终态、误报护栏、未覆盖、无基线跳过、自动整理删重复条、R1 只提示不删、全违规不删空、截断到 5 条、结构性分级）；新增 R5 漏方面 / 内部组免写 / R5 不触发删条 / 内部说法 / 像素尺寸 / 详细说明段 / 平台标记。');
 }
 
 try {
   if (args.includes('--self-test')) { selfTest(); process.exit(0); }
-  const allowed = new Set(['--gate', '--json', '--base', '--autofix']);
+  const allowed = new Set(['--gate', '--json', '--base', '--autofix', '--material']);
   let base = null;
   for (let i = 0; i < args.length; i++) {
     if (!allowed.has(args[i])) throw new Error('未知参数：' + args[i]);
@@ -460,6 +591,21 @@ try {
   const readHead = (f) => fs.readFileSync(path.join(root, f), 'utf8');
   const baseline = base ? loadBaseline(readHead, base) : null;
   if (base && !baseline) console.log('[提示] 取不到发布基线 ' + base + '，本轮跳过基线校验（只可能是首个版本或浅克隆）。');
+  /* --material：写更新日志前先看「本版到底改了哪些方面」。带 --base 时按基线列，
+     不带时默认拿最近一个版本标签当基线（写日志时最顺手的用法）。 */
+  if (args.includes('--material')) {
+    let mat = baseline;
+    if (!mat) {
+      const git = process.env.DYC_GIT || 'git';
+      let lastTag = '';
+      try { lastTag = cp.execFileSync(git, ['describe', '--tags', '--abbrev=0'], { cwd: root, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim(); } catch (e) { lastTag = ''; }
+      mat = lastTag ? loadBaseline(readHead, lastTag) : null;
+      if (!mat) { console.log('[改动素材] 没有可用的发布基线（没有版本标签，也没传 --base），列不出来。'); }
+      else console.log('本版改动素材（' + lastTag + ' → 现在）。写更新日志：每个方面最多一条，同一方面的多轮改动合成一句「现在能做什么」；只写商家看得到的变化。');
+    } else console.log('本版改动素材（' + base + ' → 现在）。写更新日志：每个方面最多一条，同一方面的多轮改动合成一句「现在能做什么」；只写商家看得到的变化。');
+    if (mat) materialReport(mat).forEach((line) => console.log(line));
+    process.exit(0);
+  }
   let result = collect(readHead, baseline);
 
   // 发布前自动整理：只在明确要求时改文件，平时保持只读
@@ -503,6 +649,10 @@ try {
       if (uncovered.length) {
         console.log('未覆盖（要点对不上能力词表，基线校验管不到，请人工确认）：' + uncovered.length + ' 条');
         uncovered.forEach((t) => console.log('  · ' + t));
+      }
+      const unmentioned = result.stats.unmentioned || [];
+      if (unmentioned.length) {
+        console.log('漏掉的方面（本版改了，但更新要点一条都没讲到）：' + unmentioned.length + ' 个 → ' + unmentioned.join('、'));
       }
     }
     result.issues.forEach((i) => {

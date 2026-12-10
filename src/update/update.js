@@ -1386,9 +1386,23 @@ function showUnsupported(isRollback) {
  */
 const NEWS_FILE = 'RELEASE_NOTES.md';
 
-/** 解析 RELEASE_NOTES.md → { summary, items[] }；解析不出内容时返回 null。 */
+/** 解析 RELEASE_NOTES.md → { summary, items[], plats[] }；解析不出内容时返回 null。 */
 function parseNewsMd(text) {
   return DYC_GITEE.parseReleaseNotes(text);
+}
+
+/** 平台标签用的名字与配色,同更新日志面板;本页是扩展页面,图标直接用包内路径。 */
+const NEWS_PLAT = {
+  dy: { name: '抖音', color: '#222633', bg: '#f2f3f5', icon: '../icons/platforms/dy.png' },
+  wx: { name: '微信', color: '#18a967', bg: '#e9f8f0', icon: '../icons/platforms/wx.png' },
+  xhs: { name: '小红书', color: '#ef3457', bg: '#ffeced', icon: '../icons/platforms/xhs.png' }
+};
+
+/** 要点拆成「短标题 + 说明」:开头是 ≤14 字、不含逗号分号的短语才算短标题,其余整句照排。 */
+function splitNewsItem(text) {
+  const m = /^(.{2,14}?)[。：:]\s*(.+)$/.exec(String(text == null ? '' : text));
+  if (m && !/[，,；;]/.test(m[1])) return { title: m[1], detail: m[2] };
+  return { title: '', detail: String(text == null ? '' : text) };
 }
 
 /** 渲染要点块。任何异常都吞掉 —— 它只是锦上添花，不能打扰用户。 */
@@ -1403,21 +1417,35 @@ async function renderWhatsNew() {
       bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes)));
     if (!news) return;
 
-    $('news-sum').textContent = news.items.length ? '' : news.summary;
-    $('news-sum').hidden = news.items.length > 0;
+    // 一句话总览永远显示(它是这一版的总括),要点排在它下面。
+    $('news-sum').textContent = news.summary || '';
+    $('news-sum').hidden = !news.summary;
     const ul = $('news-list');
     ul.innerHTML = '';
-    for (const t of news.items) {
+    const plats = news.plats || [];
+    for (const [idx, t] of news.items.entries()) {
       const li = document.createElement('li');
-      const split = t.search(/[。！!？?：:]/);
-      const title = document.createElement('strong');
-      title.textContent = (ul.children.length + 1) + '. ' + (split < 0 ? t : t.slice(0, split));
-      li.appendChild(title);
-      if (split >= 0 && t.slice(split + 1).trim()) {
-        const detail = document.createElement('div');
-        detail.textContent = t.slice(split + 1).trim();
-        li.appendChild(detail);
+      const meta = NEWS_PLAT[plats[idx]];
+      if (meta) {
+        // 平台标签(方案 A):图标 + 平台名;通用或认不出平台的不显示
+        li.className = 'has-plat';
+        const tag = document.createElement('span');
+        tag.className = 'news-plat';
+        tag.style.color = meta.color;
+        tag.style.background = meta.bg;
+        const img = document.createElement('img');
+        img.src = meta.icon;
+        img.alt = '';
+        tag.append(img, meta.name);
+        li.appendChild(tag);
       }
+      const { title, detail } = splitNewsItem(t);
+      if (title) {
+        const b = document.createElement('b');
+        b.textContent = title;
+        li.appendChild(b);
+      }
+      li.appendChild(document.createTextNode(detail));
       ul.appendChild(li);
     }
     $('block-news').hidden = false;

@@ -148,19 +148,40 @@
     // 视图容器(#106 迭代):两个 Tab 各自一个 view,切换 = hidden 切换,DOM 状态互不干扰。
     '.view { flex: 1; min-height: 0; display: flex; flex-direction: column; }',
     '.view[hidden] { display: none; }',
-    // 更新日志视图(#106 · 2026-10-24 并入):版本卡片列表,与原独立日志页同口径。
-    '.cl-body { flex: 1; min-height: 0; overflow-y: auto; padding: 12px 14px; }',
-    '.cl-status { font-size: 12px; color: #86909c; line-height: 1.6; margin-bottom: 8px; }',
+    /* 更新日志视图(#106 · 2026-10-24 并入;2026-12-10 重排)。
+       一张版卡 = 「版本号行 → 一句话总览 → 要点」。去掉卡片外框,用细分隔线分版;
+       总览永远显示 —— 它是这一版的总括,要点只讲其中几处(用户 2026-12-10:
+       只看要点就只剩最后一步做了什么,看不出这一版整体变了什么)。
+       要点统一「圆点 + 加粗短标题：说明」同一行,没有短标题的旧条目按整句排;
+       不再给要点编号,也不用「标题一行、说明一行」—— 那样一张卡要占满整屏。 */
+    '.cl-body { flex: 1; min-height: 0; overflow-y: auto; padding: 4px 14px 8px; }',
+    '.cl-status { font-size: 11px; color: #a9aeb8; line-height: 1.6; padding: 6px 0 2px; }',
     '.cl-status.err { color: #f53f3f; }',
-    '.cl-card { border: 1px solid #e5e6eb; border-radius: 6px; padding: 9px 11px; margin-bottom: 8px; background: #fff; }',
-    '.cl-head { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }',
-    '.cl-no { font-size: 13px; font-weight: 600; color: #1f2329; }',
-    '.cl-date { font-size: 11px; color: #86909c; }',
-    '.cl-now { font-size: 11px; color: #ff7d00; border: 1px solid #ff7d00; border-radius: 3px; padding: 0 4px; }',
-    '.cl-sum { font-size: 12.5px; color: #4e5969; margin-top: 5px; line-height: 1.7; }',
-    '.cl-list { margin: 6px 0 0; padding: 0; list-style: none; }',
-    '.cl-list strong { display: block; color: #1f2329; }',
-    '.cl-list li { margin-top: 10px; font-size: 12.5px; color: #4e5969; line-height: 1.7; }',
+    '.cl-card { padding: 12px 0 13px; border-bottom: 1px solid #f2f3f5; }',
+    '.cl-card[data-cl-state="loading"], .cl-card[data-cl-state="error"], .cl-card[data-cl-state="missing"] { padding: 9px 0 10px; }',
+    '.cl-head { display: flex; align-items: center; gap: 8px; }',
+    '.cl-no { font-size: 12.5px; font-weight: 600; color: #1f2329; }',
+    '.cl-date { margin-left: auto; font-size: 11px; color: #a9aeb8; }',
+    '.cl-now { flex-shrink: 0; font-size: 10px; line-height: 16px; color: #fff; background: #ff7d00;',
+    '  border-radius: 8px; padding: 0 7px; }',
+    '.cl-sum { margin-top: 7px; font-size: 13px; font-weight: 500; color: #1f2329; line-height: 1.65; }',
+    '.cl-list { margin: 8px 0 0; padding: 0; list-style: none; }',
+    '.cl-list li { position: relative; padding-left: 13px; margin-top: 6px; font-size: 12.5px;',
+    '  color: #4e5969; line-height: 1.7; }',
+    '.cl-list li::before { content: ""; position: absolute; left: 1px; top: 9px; width: 4px; height: 4px;',
+    '  border-radius: 50%; background: #ffcd9b; }',
+    '.cl-list b { font-weight: 600; color: #1f2329; }',
+    '.cl-list b::after { content: "："; font-weight: 400; color: #86909c; }',
+    /* 平台标注(用户 2026-12-10 定方案 A):要点前的「图标 + 平台名」小标签;
+       版本号后面顺带列出这一版涉及的平台图标。认不出平台或标了通用的不显示。 */
+    '.cl-plat { display: inline-flex; align-items: center; height: 17px; padding: 0 5px 0 3px;',
+    '  border-radius: 4px; font-size: 10.5px; line-height: 17px; font-weight: 500; margin-right: 5px;',
+    '  vertical-align: 1px; white-space: nowrap; }',
+    '.cl-plat img { display: block; width: 12px; height: 12px; border-radius: 3px; margin-right: 3px; }',
+    '.cl-list li.has-plat { padding-left: 0; }',
+    '.cl-list li.has-plat::before { display: none; }',
+    '.cl-picos { display: inline-flex; align-items: center; gap: 3px; }',
+    '.cl-picos img { display: block; width: 13px; height: 13px; border-radius: 3px; }',
     '.cl-miss { font-size: 11px; color: #86909c; margin-top: 4px; line-height: 1.6; }',
     '.cl-foot { font-size: 11px; color: #86909c; line-height: 1.7; margin-top: 2px; }',
     '.cl-foot a { color: #ff7d00; text-decoration: none; cursor: pointer; }',
@@ -855,20 +876,56 @@
     elList.appendChild(box);
   }
 
+  /** 要点拆成「短标题 + 说明」：只有开头是 ≤14 字、不含逗号分号的短语时才算短标题;
+      其余(旧版整句、带括注的长标题)整句照排,不硬拆 —— 以前一律按第一个句号切,
+      半个句子被加粗成标题,是排版看着乱的原因之一。 */
+  function clSplitItem(text) {
+    var t = String(text == null ? '' : text);
+    var m = /^(.{2,14}?)[。：:]\s*(.+)$/.exec(t);
+    if (m && !/[，,；;]/.test(m[1])) return { title: m[1], detail: m[2] };
+    return { title: '', detail: t };
+  }
+
+  /* 平台标签用的名字与配色,与弹窗平台切换一致,只分抖音 / 微信 / 小红书。
+     图标是 icons/platforms/*.png 的 base64:面板注入在别人网页的 Shadow DOM 里,
+     直接写扩展内路径会被页面的安全策略拦掉,只能内嵌(三张合计不到 4KB)。 */
+  var CL_PLAT = {
+    dy: { name: '抖音', color: '#222633', bg: '#f2f3f5', icon: 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAACAAAAAgCAYAAABzenr0AAAC40lEQVR4nMVXTWgTQRT+dptqaQ6ZQxQESQYLUhBpb0UpdvHgRdAI4kGU1otQsNBjD5bEmx60Ld4EbSpeZaW2eCi68ebJBOzBS5s0gqBWdyOthcT2yc6m3cRskt38tB88NpmZN983b9/svAEscAAaAB0A7YOpRU4Bvo/EpabvilCbmihvlNvkhBd/DU2vJG+QupOn9M62ZbNvSMWAlyigaQHaToH2oG+Qzq659pfRajA/WPQGFARdu1BLI1CEFn3sdg60RYCJ6OxTQjh0cAJMmAnKf3ypujtktBkRqRPp4HEkT5yFioGKfrnljJnvjs398COCYxXtPleTsgDQdxoIh4BAAJhfBNayzmPn3sHIfBU7Afxo3al9dYnHRi1jATBI4JIEnpORef4CKeQc3VJxFXPxGUSVq+B9p4B+DqQyHgWEQ8DSAsBDUKQORDu6oEjF4fJJxNGDW/hY1T2OLOKJR1ASQRH6PpgL6HQpIGyTT3V0YVw+jEaRwLqwapAdW1tE7ga+ipab1wX5iHzIJjc2gZkFYPq19Zv52yjg8kXxiJau/Mp9ILEsQjmDFaSMXBsFnBtERPKBS8W3k1gWZiZVraRrFHJFCwvY2W7i/bJ43MPnlpM7CzByYLnfJYL8IvQZ/HHeLRX+m00KWMtaH6BdDJ8HZ0ecvS9Z+VKGKh8c9wLmF2GQOCUtMD/41B1wdJePGxoEJifAIduvzFx9Ku0crRqgMguHSCls0P9IpleJP3xgHatLC+IYZvkcab/W7UGzb4kQoWHUrQHq1ANjo5TUf1aIMIvO2N8tGilsUnR7S/y3O78R8duUxgWvNQUcO5RnT8g19A1B3sDqqaoA02KxWH1y7dMeeQy9jVRVqDlgnJ8hffolUXKVdF23w61+IFLuCmLTxtHTUEknFS8HrFaWmjsghl4MIVi2GwwUMIcsprHiOfNLoXlRzNBJHN3Cmi5ogVfWAg/4crororlLqjdiM+qC/B+hgHRK+5GsIgAAAABJRU5ErkJggg==' },
+    wx: { name: '微信', color: '#18a967', bg: '#e9f8f0', icon: 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAACAAAAAgCAYAAABzenr0AAAC7UlEQVR4nO2WQUhUURSG/3NnHMecTSGiM4M5OJiESzetQgmqKVEnaKOuQiJahYtWgi0iWrhrExG5kHKRUyJmRGTSMm0hEiJjjvneJMMQLiRmJr0n7jiio+89Xzrqov7Vfff+53z/e9yZe4F/XWTX6B/xBznDTSBuBDjIQBlA5RurnCAgCVAUTOPkog9asxY9cIDgm6Arlf7VIZm7wThrN2yu81dB1OcuPjEQDUUzfx3A98rXwSz7wMi95T5FSBCJbr1NH7AVoHbEW7b6G0/A3Hog8C4SvfYUoWuuOZ40DVA9Wl2RSWXGAa4rKHwLN+tyuxpjV2LLuwIEhgPl6bX0xOHBt0IUO4vPL7QsJNST2JzOrKefWcGJaAWAtEGQOa+JuG6DtSGxteE4ZAgGZQQ5Luvh+EmCOE1E0xYhp5VHeVWNqjWMwBxSzGyAXu4VkPzQNC/hpRbW3qqxfk3XmNFj6mX0KI8aqxpVa/4h+IFii6fDjy8w2GtuzH90WPxz7FrbUZvPZ79iCynRbm7L7tLrvojvqhoHRgNVErhv5lVryqPGqkbVWvWWktrJF6n8zIwGK2MuySoAj9VbbSYGsAqGZ8+WhEknA9nEe8pGw5xPyZZXsYXtxoci8qifYezY8IAmiMjWsXkYYkZMgGjiuAIQ0ZjaA/0ESh09HWtuuJ8LPaz/BDB49HwMzofnE9mzwE0ldwEsHx2dkiXu0jtqmA2gkjiJOu3fEA8CBwSJm9FQNJl3HH8Px9+D6bbNI3f/cKYurU2LbJvKl3+ospVBLxjsRgGV3eiCbulten/+vIH8Ef8lyetjKJwmi8jVuRhenN25IIzcUsiZgmDV1VzQjdpTZ84ZwZWchnWSmnjbsUegOAhfGFwPRrUlk2gO4I9CYGip9cc7Nachbup3Gk0y+GKu2QpA9yqqKh5NNUytqbmaSE15ilL1TFxGTKcgs3fApIBMsMPxballyZxmFBgG8ka8n4gxU+pCz857/H+hwPoDItcX42NGyrEAAAAASUVORK5CYII=' },
+    xhs: { name: '小红书', color: '#ef3457', bg: '#ffeced', icon: 'data:image/png;base64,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' }
+  };
+
+  /** 要点前缀的平台小标签;没有平台(通用 / 认不出)返回空串。 */
+  function clPlatHtml(plat) {
+    var p = CL_PLAT[plat];
+    if (!p) return '';
+    return '<span class="cl-plat" style="color:' + p.color + ';background:' + p.bg + '"><img src="'
+      + p.icon + '" alt="">' + p.name + '</span>';
+  }
+
+  /** 这一版涉及哪些平台(版本号后面的小图标),固定按 微信 → 抖音 → 小红书 排。 */
+  function clPlatSet(r) {
+    var plats = (r.notes && r.notes.plats) || [];
+    var out = [];
+    ['wx', 'dy', 'xhs'].forEach(function (id) {
+      if (plats.indexOf(id) >= 0 && out.indexOf(id) < 0) out.push(id);
+    });
+    return out;
+  }
+
   /** 单个版本卡片的正文 HTML。render 与 patch 共用，避免两处口径漂移。 */
   function clBodyHtml(r) {
     if (r.notes) {
       var h = '';
-      if (r.notes.summary && !(r.notes.items || []).length) h += '<div class="cl-sum">' + clEsc(r.notes.summary) + '</div>';
+      var plats = r.notes.plats || [];
+      if (r.notes.summary) h += '<div class="cl-sum">' + clEsc(r.notes.summary) + '</div>';
       if (r.notes.items && r.notes.items.length) {
         h += '<ul class="cl-list">';
         for (var k = 0; k < r.notes.items.length; k++) {
-          var text = r.notes.items[k];
-          var split = text.search(/[。！!？?：:]/);
-          var title = split < 0 ? text : text.slice(0, split);
-          var detail = split < 0 ? '' : text.slice(split + 1).trim();
-          h += '<li><strong>' + (k + 1) + '. ' + clEsc(title) + '</strong>'
-            + (detail ? '<div>' + clEsc(detail) + '</div>' : '') + '</li>';
+          var p = clSplitItem(r.notes.items[k]);
+          var tag = clPlatHtml(plats[k]);
+          h += '<li' + (tag ? ' class="has-plat"' : '') + '>' + tag
+            + (p.title ? '<b>' + clEsc(p.title) + '</b>' : '') + clEsc(p.detail) + '</li>';
         }
         h += '</ul>';
       }
@@ -915,12 +972,16 @@
     card.className = 'cl-card';
     card.setAttribute('data-cl-tag', r.tag);
     card.setAttribute('data-cl-state', clStateOf(r));
+    var picos = clPlatSet(r).map(function (id) {
+      return '<img src="' + CL_PLAT[id].icon + '" alt="' + CL_PLAT[id].name + '">';
+    }).join('');
     card.innerHTML = '<div class="cl-head">'
       + '<span class="cl-no">' + clEsc(r.tag) + '</span>'
-      + (r.date ? '<span class="cl-date">' + clEsc(clFmtDate(r.date)) + '</span>' : '')
+      + (picos ? '<span class="cl-picos">' + picos + '</span>' : '')
       + (r.tag === clCur ? '<span class="cl-now">当前版本</span>' : '')
+      + (r.date ? '<span class="cl-date">' + clEsc(clFmtDate(r.date)) + '</span>' : '')
       + '</div>'
-      + '<div class="cl-body">' + clBodyHtml(r) + '</div>';
+      + '<div class="cl-main">' + clBodyHtml(r) + '</div>';
     return card;
   }
 
@@ -969,7 +1030,9 @@
   function clCloneItem(r) {
     return {
       tag: r.tag, date: r.date,
-      notes: r.notes ? { summary: r.notes.summary, items: (r.notes.items || []).slice() } : null,
+      notes: r.notes ? {
+        summary: r.notes.summary, items: (r.notes.items || []).slice(), plats: (r.notes.plats || []).slice()
+      } : null,
       loading: !!r.loading, error: r.error || '', missing: !!r.missing, fromCache: !!r.fromCache
     };
   }
@@ -984,8 +1047,7 @@
     clMoreNote(elList);
     var foot = document.createElement('div');
     foot.className = 'cl-foot';
-    foot.innerHTML = '以上说明取自各版本标签随仓库提交的 RELEASE_NOTES，'
-      + '完整文档见 <a data-cl-gitee>GitHub 仓库标签页</a>。';
+    foot.innerHTML = '以上是每个版本的主要变化，完整记录见 <a data-cl-gitee>仓库发布页</a>。';
     foot.querySelector('a').addEventListener('click', function () {
       if (clWebUrl) {
         try { window.open(clWebUrl, '_blank'); } catch (e) { /* 页面拦就拦了 */ }
@@ -1024,7 +1086,7 @@
     }
     if (!card) { refreshClStatus(elStatus, elList); return; }
     card.setAttribute('data-cl-state', clStateOf(clAll[idx]));
-    var body = card.querySelector('.cl-body');
+    var body = card.querySelector('.cl-main');
     if (body) body.innerHTML = clBodyHtml(clAll[idx]);
     refreshClStatus(elStatus, elList);
   }
