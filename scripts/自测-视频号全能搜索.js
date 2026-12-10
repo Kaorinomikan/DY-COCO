@@ -27,8 +27,16 @@ const { JSDOM } = require('jsdom');
 const ROOT = path.join(__dirname, '..');
 const read = (p) => fs.readFileSync(path.join(ROOT, p), 'utf8');
 const SRC = read('src/content/wx-omni-search.js');
+const WX_SCROLL = read('src/content/wx-scroll.js');
 const FLAGS = read('src/content/flags.js');
 const MANIFEST = read('manifest.json');
+
+/* 右侧那对滚动钮的真实几何（wx-scroll.js 的常量），测试桩照它摆 ——
+ * 2026-12-11 起浮岛**按常量对齐**，桩里再用假盒子就测不出真同高。 */
+const numFrom = (src, decl) => Number((src.match(new RegExp(decl + '\\s*=\\s*([\\d.]+)')) || [])[1]);
+const SB_BOTTOM = numFrom(WX_SCROLL, 'var BOTTOM_DOWN');   // 下滑到底底边距视口底
+const SB_BTN = numFrom(WX_SCROLL, 'var BTN');              // 直径
+const SB_GAP = numFrom(WX_SCROLL, 'var GAP');              // 两枚之间的缝
 
 const PAGE_URL = 'https://channels.weixin.qq.com/platform/live/commodity/onsale/index';
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -39,7 +47,7 @@ const INP = '#dyc-wx-omni-input';
 const FAB = '#dyc-wx-omni-fab';
 const PILL = '#dyc-wx-omni-pill';
 const PILL_INP = '#dyc-wx-omni-pill-input';
-const BADGE = '#dyc-wx-omni-badge';
+const BADGE = '#dyc-wx-omni-badge';        // 只用来断言「不存在」（2026-12-11 起禁挂）
 const COUNT = '#dyc-wx-omni-count';
 const GLOW = '#dyc-wx-omni-glow';
 const HL_NAME = 'dyc-wx-omni-kw';
@@ -130,11 +138,17 @@ function makeDom(html, opts) {
       }
       return id === 'dyc-wx-omni-fab' ? rect(842, 52.8, 52.8, 694) : rect(846, 46, 400, 520);
     }
-    if (id === 'dyb-wx-scroll') return rect(600, 114, 53, 900);
+    if (id === 'dyb-wx-scroll') {
+      const hostTop = win.innerHeight - SB_BOTTOM - SB_BTN * 2 - SB_GAP;
+      return rect(hostTop, SB_BTN * 2 + SB_GAP, SB_BTN, 900);
+    }
     if (this.classList && this.classList.contains('dyc-wx-sb')) {
-      /* 两枚滚动钮：data-dir="up" / "down"（down = 下滑到底） */
+      /* 两枚滚动钮：data-dir="up" / "down"（down = 下滑到底），
+       * 几何照 wx-scroll.js 的真实常量摆，不再用假的 45×45。 */
+      const downTop = win.innerHeight - SB_BOTTOM - SB_BTN;
       return this.getAttribute('data-dir') === 'down'
-        ? rect(664, 45, 45, 904) : rect(604, 45, 45, 904);
+        ? rect(downTop, SB_BTN, SB_BTN, 904)
+        : rect(downTop - SB_BTN - SB_GAP, SB_BTN, SB_BTN, 904);
     }
     if (id === 'dyc-wx-omni-glow') return rect(0, 0);
     /* 平台二次弹窗（模态）：给个体面的盒子，好让「让位」判据认得出它 */
@@ -225,8 +239,8 @@ async function testPlacement() {
       .split('#dyc-wx-omni-bar{')[1].split('}')[0];
     assert.ok(!/position:\s*fixed/.test(barRule),
       '条自己的规则里不许有 fixed —— 那就是滚动残影的来源，实际：' + barRule);
-    assert.ok(/margin:\s*0 auto 0 0/.test(barRule),
-      '右外边距必须是 auto：那一行是 space-between，否则条被摊到中间留大白，实际：' + barRule);
+    assert.ok(/margin:\s*0 0 0 10px/.test(barRule),
+      '左边要留 10px，不能跟平台原生搜索框贴成一个盒子（右外边距改为交给垫片），实际：' + barRule);
     win.close();
   });
 
@@ -272,6 +286,38 @@ async function testPlacement() {
     win.close();
   });
 
+  await check('常驻条搜到结果：浮岛自动展开，但不抢光标（光标留在常驻框）', async () => {
+    const { win, doc } = await boot(pageHtml(row(0, 'AW 羽绒服 NE1C0021W'), row(1, 'PM 牛仔裤')));
+    doc.querySelector(INP).focus();          // 用户正在常驻框里打字
+    search(win, doc, '羽绒服');
+    await sleep(400);
+
+    const pill = doc.querySelector(PILL);
+    assert.ok(pill.classList.contains('dyc-wx-omni-open'), '有命中就该把浮岛撑开');
+    assert.notEqual(doc.activeElement, doc.querySelector(PILL_INP),
+      '自动展开不许抢光标（还要接着按回车翻下一条）');
+    assert.equal(doc.querySelector(PILL_INP).value, '羽绒服', '浮岛里的词要跟常驻框一致');
+    win.close();
+  });
+
+  await check('0 命中：浮岛当场收成圆钮；再点开点框外也是立即收', async () => {
+    const { win, doc } = await boot(pageHtml(row(0, 'AW 羽绒服 NE1C0021W')));
+    openPill(win, doc);                      // 先让它开着
+    assert.ok(doc.querySelector(PILL).classList.contains('dyc-wx-omni-open'), '先确认展开');
+
+    search(win, doc, '不存在的词');
+    await sleep(400);
+    assert.ok(!doc.querySelector(PILL).classList.contains('dyc-wx-omni-open'),
+      '0 命中要当场收成圆钮（不用等点框外）');
+
+    openPill(win, doc);                      // 词还在、结果还是 0，手动再点开
+    doc.body.dispatchEvent(new win.MouseEvent('click', { bubbles: true }));
+    await sleep(60);
+    assert.ok(!doc.querySelector(PILL).classList.contains('dyc-wx-omni-open'),
+      '有词但 0 命中时，点框外必须立即收（15 秒宽限只给真命中的情况）');
+    win.close();
+  });
+
   await check('搜索框外面套着输入框外壳也一样内嵌在外壳右侧（与结构无关）', async () => {
     const html = '<!doctype html><body><div class="toolbar">'
       + '<div class="iwrap"><input id="q" placeholder="搜索商品名称 / ID"></div>'
@@ -287,7 +333,54 @@ async function testPlacement() {
     win.close();
   });
 
-  await check('浮岛：圆钮常驻 → 点开成胶囊 → × 收回成圆（词留下）', async () => {
+  await check('圆钮永远不挂数字：搜出结果也不冒徽标，数字只在胶囊里', async () => {
+    const { win, doc } = await boot(pageHtml(row(0, 'AW 羽绒服') + row(1, 'AW 牛仔裤')));
+    openPill(win, doc);
+    search(win, doc, 'AW');
+    await sleep(400);
+    /* 收回成圆：Esc（词与结果都留着） */
+    doc.querySelector(PILL_INP)
+      .dispatchEvent(new win.KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    assert.ok(!doc.querySelector(PILL).classList.contains('dyc-wx-omni-open'), '先确认已收回成圆');
+    const fab = doc.querySelector(FAB);
+    assert.equal(doc.querySelector(BADGE), null, '圆钮上没有徽标节点');
+    const numeric = Array.prototype.filter.call(
+      fab.querySelectorAll('*'), (el) => el.className !== 'dyc-wx-omni-tip'
+        && /^\s*\d+\+?\s*$/.test(el.textContent || ''));
+    assert.equal(numeric.length, 0, '圆钮里不许出现任何纯数字的角标');
+    assert.equal(doc.querySelector(COUNT).textContent, '1/2', '数字只留在胶囊的计数位');
+    win.close();
+  });
+
+  await check('圆钮悬停出黑气泡「全能搜索」（样式表控制，不写内联 opacity）', async () => {
+    const { win, doc } = await boot(pageHtml(row(0, 'AW 羽绒服')));
+    const fab = doc.querySelector(FAB);
+    const tip = fab.querySelector('.dyc-wx-omni-tip');
+    assert.ok(tip, '圆钮里要有气泡节点');
+    assert.equal(tip.textContent.trim(), '全能搜索', '气泡文案就叫「全能搜索」');
+    assert.equal(tip.style.opacity, '', 'opacity 不许写成内联（会压过 :hover{opacity:1}，滚动钮踩过这个坑）');
+    assert.equal(fab.getAttribute('title'), null, '不挂原生 title，免得两层提示叠一起');
+
+    const css = doc.querySelector('style#dyc-wx-omni-bar-style').textContent;
+    const tipRule = css.split('.dyc-wx-omni-tip{')[1].split('}')[0];
+    assert.ok(/rgba\(20,20,20,\.92\)/.test(tipRule), '气泡要黑底（照右侧滚动钮那款），实际：' + tipRule);
+    assert.ok(/#dyc-wx-omni-fab:hover \.dyc-wx-omni-tip\{[^}]*opacity:\s*1/.test(css),
+      '悬停圆钮时气泡要显形');
+    win.close();
+  });
+
+  await check('展开后的命中计数数字放大到 14px 加粗', async () => {
+    const { win, doc } = await boot(pageHtml(row(0, 'AW 羽绒服') + row(1, 'PM 牛仔裤')));
+    const css = doc.querySelector('style#dyc-wx-omni-bar-style').textContent;
+    const countRule = css.split('#dyc-wx-omni-count{')[1].split('}')[0];
+    const m = countRule.match(/font:\s*(\d+)\s+(\d+(?:\.\d+)?)px/);
+    assert.ok(m, '计数要有字号声明，实际：' + countRule);
+    assert.ok(parseInt(m[1], 10) >= 600, '要加粗（600），实际：' + countRule);
+    assert.ok(parseFloat(m[2]) >= 14, '字号要从 11 抬到 14 以上，实际：' + countRule);
+    win.close();
+  });
+
+  await check('浮岛：圆钮常驻 → 点开成胶囊 → Esc 收回成圆（词留下）', async () => {
     const { win, doc } = await boot(pageHtml(row(0, 'AW 羽绒服 NE1C0021W')));
     const fab = doc.querySelector(FAB);
     const pill = doc.querySelector(PILL);
@@ -297,17 +390,20 @@ async function testPlacement() {
 
     openPill(win, doc);
     assert.ok(doc.querySelector(PILL).classList.contains('dyc-wx-omni-open'), '点圆钮应展开');
-    assert.equal(doc.querySelector(FAB).style.display, 'none', '展开时圆钮让位');
+    assert.equal(doc.querySelector('#dyc-wx-omni-close'), null,
+      '2026-12-10 用户定：胶囊右端不要 × 关闭键');
+    /* 圆钮不隐藏：胶囊与它同心同尺寸、z-index 更高，撑开时天然把它盖住。
+     * 这样收起时胶囊缩回即为「圆钮」，不存在「先没了再冒出来」的跳变。 */
+    assert.notEqual(fab.style.display, 'none', '圆钮不该被显示隐藏（要靠胶囊覆盖）');
 
     const pin = doc.querySelector(PILL_INP);
     pin.value = '牛仔裤';
     pin.dispatchEvent(new win.Event('input', { bubbles: true }));
     await sleep(320);
 
-    doc.querySelector('#dyc-wx-omni-close').dispatchEvent(new win.MouseEvent('click', { bubbles: true }));
-    assert.ok(!doc.querySelector(PILL).classList.contains('dyc-wx-omni-open'), '× 应收回成圆');
-    assert.equal(doc.querySelector(FAB).style.display, 'flex', '圆钮应回来');
-    assert.equal(doc.querySelector(PILL_INP).value, '牛仔裤', '× 只收起，词留着');
+    pin.dispatchEvent(new win.KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    assert.ok(!doc.querySelector(PILL).classList.contains('dyc-wx-omni-open'), 'Esc 应收回成圆');
+    assert.equal(doc.querySelector(PILL_INP).value, '牛仔裤', 'Esc 只收起，词留着');
     win.close();
   });
 
@@ -343,7 +439,8 @@ async function testPlacement() {
     assert.ok(hlSize(win) >= 2, '两行都该涂上');
     assert.equal(win.__msgs.length, before, '静默重算不许刷消息');
     assert.equal(list.scrollTop, 274, '静默重算不许滚动列表');
-    assert.equal(doc.querySelector(BADGE).textContent, '2', '圆钮徽标应显示命中数');
+    assert.equal(doc.querySelector(BADGE), null,
+      '2026-12-11 用户定：圆钮不许挂数字徽标（像未读提醒那种，不要）');
     win.close();
   });
 
@@ -356,16 +453,26 @@ async function testPlacement() {
     win.close();
   });
 
-  await check('常驻框与原生搜索框同款（40 高 / 8 圆角 / 浅灰边），另加浅蓝描边', async () => {
+  await check('常驻框与原生搜索框同款（40 高 / 8 圆角），描边是更亮的半透明蓝', async () => {
     const { win, doc } = await boot(pageHtml(row(0, 'AW 云朵绒羽绒服')));
     const css = doc.querySelector('style#dyc-wx-omni-bar-style').textContent;
     const inputRule = css.split('#dyc-wx-omni-input{')[1].split('}')[0];
     assert.ok(/height:\s*40px/.test(inputRule), '高度应与原生框齐平（40px）');
     assert.ok(/border-radius:\s*8px/.test(inputRule), '圆角应与周边一致（8px）');
-    assert.ok(/border:\s*1px solid #e5e6eb/.test(inputRule), '边框应与周边同色');
     assert.ok(/13\.5px/.test(inputRule), '字号应与周边一致');
-    assert.ok(/box-shadow:\s*0 0 0 2px rgba\(47,107,255/.test(inputRule),
-      '自建框必须有浅蓝描边，实际：' + inputRule);
+    /* 2026-12-11 用户：占位整句看不全 → 200 → 280，窄窗口按 32vw 退让 */
+    const w = inputRule.match(/width:\s*(\d+)px/);
+    assert.ok(w && parseInt(w[1], 10) >= 260,
+      '输入框要加宽到 260px 以上（整句占位放得下），实际：' + inputRule);
+    assert.ok(/max-width:\s*32vw/.test(inputRule),
+      '窄窗口要有 32vw 上限，别把序号定位挤走，实际：' + inputRule);
+    /* 2026-12-10 用户：「边框的蓝色太淡了，要亮一点」 —— 边框本身要带蓝，
+     * 外发光比原来的 .18 更实（≥ .28） */
+    assert.ok(/border:\s*1px solid rgba\(47,107,255,\.5/.test(inputRule),
+      '边框本身要是蓝色（不能只剩灰边），实际：' + inputRule);
+    const halo = inputRule.match(/box-shadow:\s*0 0 0 2px rgba\(47,107,255,\.(\d+)\)/);
+    assert.ok(halo && parseInt(halo[1], 10) >= 28,
+      '浅蓝外发光要不透明度 ≥ .28（比原来亮），实际：' + inputRule);
     win.close();
   });
 
@@ -452,6 +559,26 @@ async function testPlacement() {
     win.close();
   });
 
+  await check('空白挂在序号定位之后（条与定位紧挨着，计数继续靠右）', async () => {
+    const html = '<!doctype html><body><div class="toolbar">'
+      + '<input id="q" placeholder="搜索商品名称 / ID"><button id="go">搜索</button></div>'
+      + '<div id="list">' + row(0, 'AW 羽绒服') + '</div></body>';
+    const { win, doc } = await boot(html);
+    const bar = doc.querySelector(BAR);
+    const go = doc.getElementById('go');
+    /* 模拟序号定位脚本已经把控件插在条后面（真实加载顺序就是这样） */
+    const loc = doc.createElement('div');
+    loc.id = 'dyc-wx-locate';
+    bar.parentNode.insertBefore(loc, bar.nextSibling);
+    await sleep(900);                        // 等一拍心跳重排
+
+    assert.equal(bar.nextElementSibling, loc, '全能搜索右边必须紧跟序号定位，中间不许夹东西');
+    assert.equal(go.style.marginLeft, 'auto',
+      '空白要挂到序号定位之后那个兄弟的左边（否则定位被 space-between 顶到行尾）');
+    assert.equal(loc.style.marginLeft, '', '定位自己不许被推出去');
+    win.close();
+  });
+
   await check('被 space-between 撑到中间时，把下一个兄弟顶出去、条回到紧贴位', async () => {
     const { win, doc } = await boot(pageHtml(row(0, 'AW 羽绒服')));
     const bar = doc.querySelector(BAR);
@@ -466,26 +593,42 @@ async function testPlacement() {
     await sleep(900);                        // 等一拍心跳跑一次落点校验
 
     assert.equal(go.style.marginLeft, 'auto', '剩余空间应改挂在下一个兄弟左边');
-    assert.ok(/^0(px)?$/.test(bar.style.marginRight), '条自己的 auto 右外边距要让位，实际：'
-      + bar.style.marginRight);
+    assert.ok(!/auto/.test(bar.style.marginRight || ''),
+      '条自己不再吃 auto 右外边距（空白交给链尾之后的兄弟），实际：' + bar.style.marginRight);
     win.close();
   });
 
-  await check('胶囊展开后的布局照抖店：[‹][›] 计数 [输入框 含清空] [全能搜索] ×', async () => {
+  await check('胶囊展开后的布局：[‹][›] 计数 [输入框 含清空] [全能搜索]（无 ×）', async () => {
     const { win, doc } = await boot(pageHtml(row(0, 'AW 羽绒服')));
     openPill(win, doc);
     const pill = doc.querySelector(PILL);
     const inner = pill.firstElementChild;
     const kids = Array.prototype.map.call(inner.children, (el) => el.id || el.className);
     assert.deepEqual(kids, ['dyc-wx-omni-prev', 'dyc-wx-omni-next', 'dyc-wx-omni-count',
-      'dyc-wx-omni-inputwrap', 'dyc-wx-omni-pill-go', 'dyc-wx-omni-close'],
-    '顺序应为 ‹ → › → 计数 → 输入框(含清空) → 全能搜索 → ×，实际 ' + kids.join('|'));
+      'dyc-wx-omni-inputwrap', 'dyc-wx-omni-pill-go'],
+    '顺序应为 ‹ → › → 计数 → 输入框(含清空) → 全能搜索，实际 ' + kids.join('|'));
 
     const wrap = inner.querySelector('.dyc-wx-omni-inputwrap');
     assert.ok(wrap.querySelector('#dyc-wx-omni-pill-input'), '输入框要在圆框里');
     assert.ok(wrap.querySelector('#dyc-wx-omni-pill-clear'), '清空也要在圆框里（抖店同款）');
     assert.ok(/width:\s*520px/.test(doc.querySelector('style#dyc-wx-omni-bar-style').textContent),
       '展开宽度应为 520');
+    win.close();
+  });
+
+  await check('清空键文字居中（不是顶在框上）、内容淡入晚于盒子撑开', async () => {
+    const { win, doc } = await boot(pageHtml(row(0, 'AW 羽绒服')));
+    const css = doc.querySelector('style#dyc-wx-omni-bar-style').textContent;
+    const clearRule = css.split('.dyc-wx-omni-clear{')[1].split('}')[0];
+    assert.ok(/align-items:\s*center/.test(clearRule) && /justify-content:\s*center/.test(clearRule),
+      '清空键要用 flex 居中，否则文字会顶在框上方（实际 ' + clearRule + '）');
+    assert.ok(/line-height:\s*1/.test(clearRule), '行高要压成 1，避免上下偏移');
+
+    const pillRule = css.split('#dyc-wx-omni-pill{')[1].split('}')[0];
+    assert.ok(/transition:\s*width[^;]*cubic-bezier/.test(pillRule),
+      '宽高要用同一条缓动曲线（缩写里带 cubic-bezier），实际：' + pillRule);
+    assert.ok(/#dyc-wx-omni-pill\.dyc-wx-omni-open > \*\{[^}]*transition:[^}]*\.10s/.test(css),
+      '展开时内容要晚 100ms 淡入，别跟盒子同时挤');
     win.close();
   });
 
@@ -497,12 +640,26 @@ async function testPlacement() {
     const fr = fab.getBoundingClientRect();
     const vw = win.innerWidth;
 
+    /* 2026-12-11 用户定：默认就得同高，不靠量真实按钮 —— 所以这里连
+     * 「对齐常量是否与 wx-scroll 同源」一起盯，常量漂了会在这儿红。 */
+    assert.equal(numFrom(SRC, 'var ROLL_BOTTOM'), SB_BOTTOM,
+      '浮岛用的底距必须等于 wx-scroll 的 BOTTOM_DOWN');
+    assert.equal(numFrom(SRC, 'var FAB_R') * 2, SB_BTN,
+      '圆心偏移必须等于「下滑到底」的半径（直径 ' + SB_BTN + '）');
+
     assert.ok(Math.abs((fr.top + fr.height / 2) - (last.top + last.height / 2)) <= 1,
       '圆心 y 应与「下滑到底」中心齐平，实际 fab=' + (fr.top + fr.height / 2)
       + ' ring=' + (last.top + last.height / 2));
     assert.ok(Math.abs((fr.left + fr.width / 2) - vw / 2) <= 1,
       '圆心 x 应落在视口水平中心，实际 ' + (fr.left + fr.width / 2) + ' / 期望 ' + vw / 2);
     assert.ok(fr.right < last.left, '不许贴到右边那颗钮身上');
+
+    /* 样式表里的默认落点也要是同一个值：滚钮还没挂上、JS 还没跑的那一帧
+     * 就得在同一高度（这正是用户说的「不要刷新之后才对齐」）。 */
+    const css = doc.querySelector('style#dyc-wx-omni-bar-style').textContent;
+    const fabRule = css.split(FAB + '{')[1].split('}')[0];
+    assert.ok(new RegExp('top:\\s*calc\\(100vh - ' + (SB_BOTTOM + SB_BTN / 2) + 'px\\)').test(fabRule),
+      '样式表默认 top 应为 100vh −（BOTTOM_DOWN + 半径），实际：' + fabRule);
     win.close();
   });
 
@@ -675,15 +832,16 @@ async function testNav() {
     win.close();
   });
 
-  await check('浮岛 × 只收起胶囊，词与涂色都留着', async () => {
+  await check('浮岛 Esc 只收起胶囊，词与涂色都留着', async () => {
     const { win, doc } = await boot(pageHtml(row(0, 'AW 羽绒服') + row(1, 'PM 牛仔裤')));
     openPill(win, doc);
     search(win, doc, '羽绒服');
     await sleep(420);
     assert.ok(hlSize(win) > 0, '先确认涂上了');
 
-    doc.querySelector('#dyc-wx-omni-close').dispatchEvent(new win.MouseEvent('click', { bubbles: true }));
-    assert.ok(!doc.querySelector(PILL).classList.contains('dyc-wx-omni-open'), '应按 × 收回成圆');
+    doc.querySelector(PILL_INP)
+      .dispatchEvent(new win.KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    assert.ok(!doc.querySelector(PILL).classList.contains('dyc-wx-omni-open'), '应按 Esc 收回成圆');
     assert.ok(hlSize(win) > 0, '收起不该清掉涂色');
     assert.equal(doc.querySelector(INP).value, '羽绒服', '常驻条的词也要留着');
     assert.ok(doc.querySelector(BAR).isConnected, '常驻条不受影响');

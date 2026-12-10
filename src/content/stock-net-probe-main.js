@@ -26,13 +26,32 @@
  *   {type:'ready'}                    已在场（每次 eval 都发一条）
  *   {type:'record', data:{...}}       一条请求记录
  *   data = { kind, url, method, reqBody, status, respText, t }
+ *
+ * 【沙箱帧模式（2026-12-12 新增）】本文件也会被后台 allFrames 直注进页面的
+ *   子 iframe —— 视频号助手页是 wujie 微前端，业务 JS 在 channels.weixin.qq.com
+ *   的沙箱 iframe 里发请求，顶层钩子永远看不到（真机 2026-12-11/12 两份诊断
+ *   实证：取样只回埋点 hepler_merlin_mmdata）。在子 frame 里跑时
+ *   （window !== window.top）：
+ *   · 就绪/记录改发父窗口：{type:'frameReady'} / {type:'frameRecord', data}；
+ *   · 只认父窗口（ev.source === window.parent、同源）发来的 arm 命令；
+ *   · 不参与转发（send）与参数采集（params）—— 沙箱探针只当纯记录器。
+ *   顶层 frame 行为与旧版完全一致。
  */
 (function () {
   'use strict';
 
-  // 每次被注入都先报到场（防重入早退之前）—— 隔离世界用它确认注入通道活着
+  // 沙箱帧判定（在子 iframe 里跑时走帧模式：记录发父窗口、只认父窗口的 arm）
+  var inFrame = false;
+  try { inFrame = window !== window.top; } catch (e) { inFrame = false; }
+
+  // 每次被注入都先报到场（防重入早退之前）—— 隔离世界用它确认注入通道活着；
+  // 帧模式里再向父窗口补发一条 frameReady，父窗口据此给本帧补发 arm 命令
+  //（解决「arm 之后才被注入」的时序：30 秒窗口内任何时刻上线都立刻开窗）。
   try {
     window.postMessage({ source: 'DYC_STOCK_PROBE', type: 'ready' }, '*');
+    if (inFrame) {
+      window.parent.postMessage({ source: 'DYC_STOCK_PROBE', type: 'frameReady' }, '*');
+    }
   } catch (e) { /* postMessage 理论上不会失败 */ }
 
   if (window.__DYC_STOCK_PROBE_MAIN__) return;   // 防重入
@@ -317,7 +336,12 @@
     }
     rec.t = Date.now();
     try {
-      window.postMessage({ source: 'DYC_STOCK_PROBE', type: 'record', data: rec }, '*');
+      if (inFrame) {
+        // 帧模式：记录发给父窗口（本 frame 的隔离世界没有收发方）
+        window.parent.postMessage({ source: 'DYC_STOCK_PROBE', type: 'frameRecord', data: rec }, '*');
+      } else {
+        window.postMessage({ source: 'DYC_STOCK_PROBE', type: 'record', data: rec }, '*');
+      }
     } catch (e) { /* 结构化克隆失败就丢这条,不影响页面 */ }
   }
 
@@ -345,9 +369,16 @@
   try { window.__dycStockSendAllowed = allowSendUrl; } catch (e) { /* 暴露不了只影响自测 */ }
 
   window.addEventListener('message', function (ev) {
-    if (ev.source !== window) return;
+    // 顶层：只听本窗口；帧模式：额外认父窗口（且必须同源）发来的命令
+    if (ev.source !== window) {
+      if (!(inFrame && ev.source === window.parent)) return;
+      try { if (ev.origin !== location.origin) return; } catch (e0) { return; }
+    }
     var m = ev.data;
     if (!m || m.source !== 'DYC_STOCK_PROBE_CMD') return;
+
+    // 帧模式只当纯记录器：只收 arm，转发/参数采集一律不参与
+    if (inFrame && m.type !== 'arm') return;
 
     if (m.type === 'arm') {
       var ttl = Number(m.ttl);

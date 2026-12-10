@@ -32,7 +32,8 @@ try { ({ JSDOM } = require('jsdom')); }
 catch (_) { ({ JSDOM } = require('C:/Users/79412/.workbuddy/binaries/node/workspace/node_modules/jsdom')); }
 
 const ROOT = path.join(__dirname, '..');
-const CODE = fs.readFileSync(path.join(ROOT, 'src/content/wx-goods-tools.js'), 'utf8');
+const CODE = fs.readFileSync(path.join(ROOT, 'src/content/item-code.js'), 'utf8')
+  + '\n' + fs.readFileSync(path.join(ROOT, 'src/content/wx-goods-tools.js'), 'utf8');
 
 let pass = 0;
 let fail = 0;
@@ -369,7 +370,7 @@ function rowOf(sr, i) {
     }
   })();
 
-  console.log('\n【四】名字里没写货号 → 读「规格/编码」弹层，只取第一段');
+  console.log('\n【四】名字里没写货号 → 读「规格/编码」弹层，整段保留编码');
   await (async () => {
     try {
       const before = A.copied.length;
@@ -379,21 +380,21 @@ function rowOf(sr, i) {
       await waitFor(() => A.copied.length > before, 12000);
       await sleep(80);           // 让关弹层与提示收尾
       assert.equal(A.copied.length, before + 1, '没有复制');
-      assert.equal(A.copied[A.copied.length - 1], 'NE1C1142W',
-        '没切成第一段：' + A.copied[A.copied.length - 1]);
+      assert.equal(A.copied[A.copied.length - 1], 'NE1C1142W-35-38',
+        '没整段保留：' + A.copied[A.copied.length - 1]);
       assert.equal(A.opens.sku, 1, '没有打开规格编码弹层');
       assert.equal(A.doc.querySelectorAll('.sku-popover').length, 0, '弹层没关掉');
       const t = A.toasts[A.toasts.length - 1];
       // 2026-10-31 三段式：中段＝对象（货号本身），结果「已复制」进右端弱位
-      assert.equal(t.text, 'NE1C1142W', '中段应只写货号本身：' + t.text);
+      assert.equal(t.text, 'NE1C1142W-35-38', '中段应只写货号本身：' + t.text);
       assert.equal(t.opts.count, '已复制', '右端尾声应是「已复制」：' + t.opts.count);
       assert.ok(t.text.indexOf('已复制') < 0, '「已复制」是结果，不该混进中段：' + t.text);
       assert.equal(t.type, 'success', '成功消息应是 success（绿点）：' + t.type);
       assert.equal(t.opts.source, '货号复制', '来源词不对：' + t.opts.source);
-      pass++; console.log('  ✓ 弹层里的 NE1C1142W-35-38 只复制 NE1C1142W，弹层自动关掉');
+      pass++; console.log('  ✓ 弹层里的 NE1C1142W-35-38 整段复制，弹层自动关掉');
     } catch (e) {
       fail++; failures.push('弹层取号 —— ' + e.message);
-      console.log('  ✗ 弹层里的 NE1C1142W-35-38 只复制 NE1C1142W，弹层自动关掉');
+      console.log('  ✗ 弹层里的 NE1C1142W-35-38 没整段复制，弹层自动关掉');
     }
   })();
 
@@ -405,7 +406,7 @@ function rowOf(sr, i) {
       btn.click();
       await sleep(200);
       assert.equal(A.opens.sku, n, '又开了一次弹层（缓存没生效）');
-      assert.equal(A.copied[A.copied.length - 1], 'NE1C1142W', '缓存值不对');
+      assert.equal(A.copied[A.copied.length - 1], 'NE1C1142W-35-38', '缓存值不对');
       pass++; console.log('  ✓ 第二次点击直接用缓存，弹层不再闪');
     } catch (e) {
       fail++; failures.push('货号缓存 —— ' + e.message);
@@ -521,53 +522,53 @@ function rowOf(sr, i) {
   console.log('\n【五·三】货号也走页面数据：与名字不一致时以 SKU 为准');
   await (async () => {
     try {
-      // 数据里的 SKU 是 LX90-1-2，名字末尾写的是 NE1C1162W0 —— 必须取 LX90
+      // 数据里的 SKU 是 LX90-1-2，名字末尾写的是 NE1C1162W0 —— 必须取整段 LX90-1-2
       const codeBtn = rowOf(F.sr, 0).querySelector('[data-dyc-wx-btn]');
       codeBtn.click();
       await sleep(150);
-      assert.equal(F.copied[F.copied.length - 1], 'LX90',
+      assert.equal(F.copied[F.copied.length - 1], 'LX90-1-2',
         '没以页面数据里的 SKU 为准：' + F.copied[F.copied.length - 1]);
       assert.equal(F.opens.sku, 0, '数据里已有 SKU 编码，不该开弹层');
-      pass++; console.log('  ✓ 零点击取到 LX90（SKU 编码第一段），弹层没开');
+      pass++; console.log('  ✓ 零点击取到 LX90-1-2（SKU 编码整段），弹层没开');
     } catch (e) {
       fail++; failures.push('L1 取货号 —— ' + e.message);
-      console.log('  ✗ 零点击取到 LX90（SKU 编码第一段），弹层没开');
+      console.log('  ✗ 零点击取到 LX90-1-2（SKU 编码整段），弹层没开');
     }
   })();
   F.dom.window.close();
 
-  console.log('\n【五·四】名字末尾本身带分隔号时，也要切成第一段');
+  console.log('\n【五·四】名字末尾带横杠时，整段保留');
   const G = await boot({ rows: 3, rowNames: ['测试商品 NE1C1142W-35-38'] });
   await (async () => {
     try {
       rowOf(G.sr, 0).querySelector('[data-dyc-wx-btn]').click();
       await sleep(80);
-      assert.equal(G.copied[0], 'NE1C1142W', '没按分隔号切：' + G.copied[0]);
+      assert.equal(G.copied[0], 'NE1C1142W-35-38', '横杠被切掉：' + G.copied[0]);
       assert.equal(G.opens.sku, 0, '名字里已能取到，不该开弹层');
-      pass++; console.log('  ✓ 名字写的是 NE1C1142W-35-38，复制的是 NE1C1142W');
+      pass++; console.log('  ✓ 名字写的是 NE1C1142W-35-38，整段复制');
     } catch (e) {
-      fail++; failures.push('名字带分隔号 —— ' + e.message);
-      console.log('  ✗ 名字写的是 NE1C1142W-35-38，复制的是 NE1C1142W');
+      fail++; failures.push('名字带横杠 —— ' + e.message);
+      console.log('  ✗ 名字写的是 NE1C1142W-35-38，横杠被切掉');
     }
   })();
   G.dom.window.close();
 
-  console.log('\n【五·五】几个 SKU 的第一段不一致时，取出现最多的那个');
+  console.log('\n【五·五】几个 SKU 编码不一致时，取出现最多的那个');
   const H = await boot({
     rows: 3,
     rowNames: [NAME_NO_CODE],
-    skuCodes: ['AB11-1-1', 'AB11-1-2', 'CD22-2-2']
+    skuCodes: ['AB11-1-1', 'AB11-1-1', 'CD22-2-2']
   });
   await (async () => {
     try {
       rowOf(H.sr, 0).querySelector('[data-dyc-wx-btn]').click();
       // 等剪贴板出现内容（原先是固定等 1000ms）
       await waitFor(() => H.copied.length > 0, 12000);
-      assert.equal(H.copied[0], 'AB11', '没取出现最多的：' + H.copied[0]);
-      pass++; console.log('  ✓ 三个 SKU 里 AB11 出现两次 → 取 AB11，不取 CD22');
+      assert.equal(H.copied[0], 'AB11-1-1', '没取出现最多的：' + H.copied[0]);
+      pass++; console.log('  ✓ 三个 SKU 里 AB11-1-1 出现两次 → 取 AB11-1-1，不取 CD22-2-2');
     } catch (e) {
       fail++; failures.push('多 SKU 不一致 —— ' + e.message);
-      console.log('  ✗ 三个 SKU 里 AB11 出现两次 → 取 AB11，不取 CD22');
+      console.log('  ✗ 三个 SKU 里 AB11-1-1 出现两次 → 取 AB11-1-1，不取 CD22-2-2');
     }
   })();
   H.dom.window.close();
@@ -576,35 +577,35 @@ function rowOf(sr, i) {
   const I = await boot({
     rows: 3,
     withData: true,
-    rowNames: ['测试商品 CD22'],
-    dataSku: ['AB11-1-1', 'AB11-1-2', 'CD22-2-2']
+    rowNames: ['测试商品 CD22-2-2'],
+    dataSku: ['AB11-1-1', 'AB11-1-1', 'CD22-2-2']
   });
   await (async () => {
     try {
       rowOf(I.sr, 0).querySelector('[data-dyc-wx-btn]').click();
       await sleep(120);
-      assert.equal(I.copied[0], 'CD22', '没优先取与名字一致的那个：' + I.copied[0]);
+      assert.equal(I.copied[0], 'CD22-2-2', '没优先取与名字一致的那个：' + I.copied[0]);
       assert.equal(I.opens.sku, 0, '数据里已有 SKU 编码，不该开弹层');
-      pass++; console.log('  ✓ AB11 出现两次，仍按商品名取 CD22');
+      pass++; console.log('  ✓ AB11-1-1 出现两次，仍按商品名取 CD22-2-2');
     } catch (e) {
       fail++; failures.push('优先名字 —— ' + e.message);
-      console.log('  ✗ AB11 出现两次，仍按商品名取 CD22');
+      console.log('  ✗ AB11-1-1 出现两次，仍按商品名取 CD22-2-2');
     }
   })();
   I.dom.window.close();
 
-  console.log('\n【五·七】纯数字货号（6 位以上）也要能取到');
-  const J = await boot({ rows: 3, rowNames: [NAME_NO_CODE], skuCodes: ['12345678-1-1'] });
+  console.log('\n【五·七】纯数字编码（6 位以上）也要能取到');
+  const J = await boot({ rows: 3, rowNames: [NAME_NO_CODE], skuCodes: ['12345678'] });
   await (async () => {
     try {
       rowOf(J.sr, 0).querySelector('[data-dyc-wx-btn]').click();
       // 等剪贴板出现内容（原先是固定等 1000ms）
       await waitFor(() => J.copied.length > 0, 12000);
       assert.equal(J.copied[0], '12345678', '纯数字编码没取到：' + J.copied[0]);
-      pass++; console.log('  ✓ 12345678-1-1 → 12345678');
+      pass++; console.log('  ✓ 12345678 取到');
     } catch (e) {
       fail++; failures.push('纯数字货号 —— ' + e.message);
-      console.log('  ✗ 12345678-1-1 → 12345678');
+      console.log('  ✗ 12345678 没取到');
     }
   })();
   J.dom.window.close();
@@ -701,19 +702,19 @@ function rowOf(sr, i) {
   await (async () => {
     try {
       const btns = rowOf(NM.sr, 0).querySelectorAll('[data-dyc-wx-btn]');
-      btns[0].click();                       // 名字里没货号 → 走弹层，取到 NE1C1142W 并缓存
+      btns[0].click();                       // 名字里没货号 → 走弹层，取到 NE1C1142W-35-38 并缓存
       await sleep(1200);
-      assert.equal(NM.copied[NM.copied.length - 1], 'NE1C1142W', '货号没取到');
+      assert.equal(NM.copied[NM.copied.length - 1], 'NE1C1142W-35-38', '货号没取到');
       btns[1].click();                       // 再取链接
       await sleep(400);
       const t = NM.toasts[NM.toasts.length - 1];
-      assert.equal(t.text, 'NE1C1142W',
+      assert.equal(t.text, 'NE1C1142W-35-38',
         '条上中段应沿用已缓存的货号：' + t.text);
       assert.equal(t.opts.count, '已复制', '右端尾声应是「已复制」：' + t.opts.count);
-      pass++; console.log('  ✓ 货号已缓存 → 段面「商品链接 ｜ NE1C1142W ｜ 已复制」');
+      pass++; console.log('  ✓ 货号已缓存 → 段面「商品链接 ｜ NE1C1142W-35-38 ｜ 已复制」');
     } catch (e) {
       fail++; failures.push('条上复用缓存货号 —— ' + e.message);
-      console.log('  ✗ 货号已缓存 → 段面「商品链接 ｜ NE1C1142W ｜ 已复制」');
+      console.log('  ✗ 货号已缓存 → 段面「商品链接 ｜ NE1C1142W-35-38 ｜ 已复制」');
     }
   })();
   NM.dom.window.close();

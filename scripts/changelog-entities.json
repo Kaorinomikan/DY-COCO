@@ -69,6 +69,18 @@
       "flags": ["hideElements"]
     },
     {
+      "name": "复制货号与商品ID",
+      "words": ["复制货号与商品ID", "商品ID", "item-code"],
+      "files": ["src/content/wx-onsale-copy.js", "src/content/item-code.js", "src/content/wx-window.js"],
+      "flags": ["wxOnsaleRowCopy"]
+    },
+    {
+      "name": "视频号粘贴加车",
+      "words": ["视频号粘贴加车"],
+      "files": ["src/content/wx-cart-paste.js", "src/content/wx-cart-paste-main.js", "src/background/service-worker.js"],
+      "flags": ["wxCartPaste"]
+    },
+    {
       "name": "微信小店",
       "words": ["微信小店", "视频号"],
       "files": ["src/content/wx-goods-title.js", "src/content/wx-goods-tools.js", "src/content/wx-link-main.js"],

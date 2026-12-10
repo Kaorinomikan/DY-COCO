@@ -211,8 +211,39 @@ ok('未移动时还原原始样式', /if \(!d\.moved\)[\s\S]{0,320}origin\.botto
 ok('按钮不触发拖动', /closest\('button'\)\) return;/.test(SRC));
 
 // ⑩ 默认位置与「归位」同源:CSS 里那份默认值只有一个出处
-ok('默认位置仍贴消息盒子右侧',
-  SRC.includes("'bottom:34px', 'left:348px'"), '默认位置被改动?');
+//    2026-12-11 用户改口径:不再排在盒子右侧(left:348px),改成**压在盒子上方**——
+//    左对齐、同宽 340px,底边由 followBox() 按盒子当前高度算。
+ok('默认左对齐、压在消息盒子上方',
+  SRC.includes("'position:fixed', 'bottom:34px', 'left:0'"), '默认位置被改动?');
+ok('面板与消息盒子同宽 340px', /var PANEL_WIDTH = 340;/.test(SRC),
+  '宽度契约被改动?');
+
+// ⑩-2 一次性定位、之后冻结(2026-12-11 二次修订)
+//    上一版挂 ResizeObserver/MutationObserver 让面板跟着盒子涨,副作用是
+//    盒子一收起面板就往下跳;用户定「状态独立,不许因盒子的变化而变动」。
+ok('打开时量一次、定在盒子上方', /function placeAboveBox\(\) \{/.test(SRC));
+ok('盒子顶点取状态条与历史盒子的较高者', /function boxTopEdge\(\)/.test(SRC)
+  && /querySelector\('\.dyb-history'\)/.test(SRC));
+// 未展开的历史盒子是 transform:scale(0)，rect 宽高全 0 —— 用它量会当成「没有盒子」，
+// 面板落到盒子底下被盖住。必须用布局尺寸（offsetHeight/offsetTop，不吃 transform）。
+ok('未展开(scale 0)时用布局尺寸量盒子顶点', /h\.offsetHeight/.test(SRC)
+  && /r\.top \+ h\.offsetTop/.test(SRC));
+ok('拖过的位置优先,自动定位让路', /function placeAboveBox\(\) \{\s*\n\s*if \(!hostEl \|\| pos\) return;/.test(SRC));
+ok('不再挂任何观察器(不得跟随盒子)', !/new ResizeObserver/.test(SRC)
+  && !/new MutationObserver/.test(SRC) && !/scheduleFollow/.test(SRC),
+  '面板又被绑回消息盒子了?');
+ok('只在打开时定位一次,之后不再重算', /placeAboveBox\(\);/.test(SRC)
+  && !/placeAboveBox\(\)[\s\S]{0,80}setTimeout/.test(SRC));
+ok('高度上限只跟视口走', /function limitPanelHeight\(bottom\)/.test(SRC));
+ok('窗口尺寸变了只改高度、不重新定位', /function onWinResize\(\) \{[\s\S]{0,200}limitPanelHeight\(/.test(SRC)
+  && !/function onWinResize\(\) \{[\s\S]{0,200}placeAboveBox\(\)/.test(SRC));
+ok('收面板时断开视口监听', /function teardown[\s\S]{0,200}unbindResize\(\);/.test(SRC));
+ok('开面板时挂上视口监听', /bindResize\(\);/.test(SRC));
+
+// ⑩-3 与消息盒子同一帧出现(2026-12-11)
+//   捕获阶段点标记时盒子还没 display:flex,此刻挂面板会量到收起态的高度,
+//   面板先落在低处再跳上去 = 「盒子先弹、调试框慢悠悠跟上」。故延到下一帧。
+ok('点标记开面板延到下一帧', /requestAnimationFrame\(function \(\) \{\s*\n\s*if \(!panelOpen\(\)\) openPanel\(\);/.test(SRC));
 
 // ⑪ 提示语与真实行为一致(标题栏可拖)
 ok('面板提示写明可拖动', SRC.includes('按住标题栏可拖动'));

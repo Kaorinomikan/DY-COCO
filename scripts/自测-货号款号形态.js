@@ -21,12 +21,19 @@ const path = require('path');
 const ROOT = path.resolve(__dirname, '..');
 const SRC_UNDER_TEST = 'src/content/item-code.js';
 
-/** 消费方（四个页面取的是同一批商品名，判据必须共用一份） */
+/** 消费方（抖店四页 + 微信三页取的是同一批商品名，判据必须共用一份） */
 const CONSUMERS = [
   'src/live/copy-code.js',
   'src/live/compass-table.js',
   'src/live/live-detail.js',
   'src/live/live-screen.js'
+];
+
+/** 微信侧三个消费方：只接推算档与形态判据，标签词由本地 WX_CODE_LABELS 提供 */
+const WX_CONSUMERS = [
+  'src/content/wx-goods-tools.js',
+  'src/content/wx-window.js',
+  'src/content/wx-onsale-copy.js'
 ];
 
 /** 按函数名抠出源码（花括号配平） */
@@ -54,9 +61,10 @@ const sharedSrc = fs.readFileSync(path.join(ROOT, SRC_UNDER_TEST), 'utf8');
 
 const judge = new Function(
   sharedSrc + '\nreturn { isCodeLike: dycIsCodeLike, isSizeOnly: dycIsSizeOnly, ' +
-  'pick: dycPickCodeFromName, official: dycFindOfficialInText, selfCheck: dycCodeSelfCheck };'
+  'pick: dycPickCodeFromName, official: dycFindOfficialInText, selfCheck: dycCodeSelfCheck, ' +
+  'labels: dycCodeLabels, addLabels: dycAddCodeLabels };'
 )();
-const { isCodeLike, pick: guessFromName, official: findOfficial } = judge;
+const { isCodeLike, pick: guessFromName, official: findOfficial, labels: codeLabels, addLabels } = judge;
 
 /* ---------- 断言工具 ---------- */
 let pass = 0, fail = 0;
@@ -115,6 +123,10 @@ eq('纯数字货号（用户明确要保留）',
   guessFromName('某测试商品 10086'),
   '10086');
 
+eq('款号后挂中文括号说明（赠腰带）',
+  guessFromName('AW 加厚打底衫 半高领 黑 A2321（赠腰带）'),
+  'A2321');
+
 /* ============================================================
  * 2. 尺码不得被当款号（放宽到 3 位后的主要副作用）
  * ============================================================ */
@@ -157,6 +169,22 @@ eq('官方档：平台写了整串复合货号', findOfficial('商品名 货号 
 eq('官方档：普通货号', findOfficial('货号：NE1C0021W'), 'NE1C0021W');
 noMatch('官方档：正则命中但形态不合法', findOfficial('货号 A1 库存'));
 
+/* 4b. 标签词共享表：默认登记可取值、新叫法追加生效、追加幂等、模块不许自带 */
+console.log('\n----------- 4b. 标签词共享表 -----------');
+eq('共享表默认含「款号」', /款号/.test(codeLabels()), true);
+eq('共享表默认含「SKU编码」', /SKU\\s\*编码|SKU编码/.test(codeLabels()), true);
+eq('官方档：默认表直接认「款号」标签', findOfficial('款号：AB123'), 'AB123');
+eq('官方档：默认表直接认「SKU编码」标签', findOfficial('SKU编码 XY99Z1'), 'XY99Z1');
+const before = codeLabels();
+eq('追加幂等：重复追加不改变表', addLabels('款号|货号'), before);
+eq('追加新叫法生效', addLabels('货品编号'), before + '|货品编号');
+eq('追加后官方档认新叫法', findOfficial('货品编号:XY99Z1'), 'XY99Z1');
+WX_CONSUMERS.forEach((file) => {
+  const src = fs.readFileSync(path.join(ROOT, file), 'utf8');
+  const short = file.replace('src/content/', '');
+  eq(short + ' 不自带标签词串', /WX_CODE_LABELS/.test(src), false);
+});
+
 /* ============================================================
  * 5. 两档一致性（#137 的根因就是两档口径分叉）
  * ============================================================ */
@@ -190,6 +218,16 @@ CONSUMERS.forEach((file) => {
   eq(short + ' 接了共享官方档', /dycFindOfficialInText\s*\(/.test(src), true);
 });
 
+WX_CONSUMERS.forEach((file) => {
+  const src = fs.readFileSync(path.join(ROOT, file), 'utf8');
+  const short = file.replace('src/content/', '');
+  eq(short + ' 无本地 isCodeLike', /function\s+isCodeLike\s*\(/.test(src), false);
+  eq(short + ' 无本地 SIZE_ONLY', /var\s+SIZE_ONLY\s*=/.test(src), false);
+  eq(short + ' 无本地 isSizeOnly', /function\s+isSizeOnly\s*\(/.test(src), false);
+  eq(short + ' 接了共享推算', /dycPickCodeFromName\s*\(/.test(src), true);
+  eq(short + ' 接了共享形态判据', /dycIsCodeLike\s*\(/.test(src), true);
+});
+
 /* ============================================================
  * 7. 接线护栏（静态字符串不算数，真跑一遍各模块的取号函数）
  * ============================================================ */
@@ -209,6 +247,21 @@ CONSUMERS.forEach((file) => {
     sharedSrc + '\n' + stub + sliceFunction(src, 'guessFromName') + '\nreturn guessFromName;'
   )();
   const short = file.replace('src/live/', '');
+  NAMES.forEach(([name, want]) => {
+    eq(short + ' 取到 ' + want, fn(nameOf(name)), want);
+  });
+});
+
+/* 微信三页：guessFromName 入参是元素，textWithoutExt/textOf 给等价桩 */
+WX_CONSUMERS.forEach((file) => {
+  const src = fs.readFileSync(path.join(ROOT, file), 'utf8');
+  const stub =
+    'var textWithoutExt = function (el) { return (el && el.textContent) || ""; };\n' +
+    'var textOf = function (el) { return (el && el.textContent) || ""; };\n';
+  const fn = new Function(
+    sharedSrc + '\n' + stub + sliceFunction(src, 'guessFromName') + '\nreturn guessFromName;'
+  )();
+  const short = file.replace('src/content/', '');
   NAMES.forEach(([name, want]) => {
     eq(short + ' 取到 ' + want, fn(nameOf(name)), want);
   });

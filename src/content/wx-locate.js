@@ -114,12 +114,34 @@
     try { return !!el.closest(OVERLAY_SEL); } catch (e) { return false; }
   }
 
+  /* 自家根 id（含公共 UI：消息盒子长在状态条里、调试面板、确认弹窗、全能搜索条） */
+  var OWN_ROOT_IDS = [BOX_ID, INPUT_ID, GO_ID,
+    'dyb-status-bar', 'dyb-debug-panel', 'dyb-dialog-root',
+    'dyc-wx-omni-btn', 'dyc-wx-omni-bar'];
+
+  /** 自家判定：沿祖先链找 data-dyc-skip / 自家根 id。
+   *  2026-12-11 消息盒子事故（与 wx-omni-search 同源同修）：旧版只查 el 自身的
+   *  SKIP 属性 + 自己 BOX_ID 的 closest，认不出「消息盒子里的消息行」——
+   *  文本在自家根**内部**，自身没标记；开机瞬间平台搜索框还没渲染，
+   *  第三路兜底扫全页文本就把消息行认成了锚点。
+   *  另：closest 不跨 shadow 边界（调试面板整棵在 shadow 里），所以不用 closest，
+   *  手写祖先链爬升：ShadowRoot(nodeType 11) 经 .host 回到主文档继续往上。 */
   function isOwn(el) {
     if (!el || el.nodeType !== 1) return true;
+    var node = el, guard = 0;
     try {
-      if (el.getAttribute && el.getAttribute(SKIP_ATTR) !== null) return true;
-      return !!(el.closest && el.closest('#' + BOX_ID));
+      while (node && guard++ < 40) {
+        if (node.nodeType === 1) {
+          if (node.getAttribute && node.getAttribute(SKIP_ATTR) !== null) return true;
+          var nid = node.id || '';
+          for (var i = 0; i < OWN_ROOT_IDS.length; i++) {
+            if (nid === OWN_ROOT_IDS[i]) return true;
+          }
+        }
+        node = (node.nodeType === 11) ? node.host : node.parentNode;
+      }
     } catch (e) { return false; }
+    return false;
   }
 
   function say(message, type, opts) {
@@ -529,7 +551,28 @@
       }
       if (!hit3) continue;
       if (!visible(el) || inOverlay(el) || isOwn(el)) continue;
-      return { el: el, via: 'text' };
+      /* 附近（最多往上爬 3 层，且不跳进明显更宽的整块）必须有一个真输入框才认锚。
+         纯文本不是搜索锚点 —— 锚上去就会把控件塞进那行字里
+         （2026-12-11 消息盒子事故就是这里认了消息行文本）。 */
+      var box = el.parentElement;
+      var near = null;
+      var guard3 = 0;
+      while (box && guard3++ < 3 && !near) {
+        try { near = box.querySelector('input'); } catch (e4) { near = null; }
+        if (near) break;
+        var wr, er;
+        try {
+          wr = box.getBoundingClientRect();
+          er = el.getBoundingClientRect();
+        } catch (e5) { break; }
+        if (!wr || !er || !wr.width || !er.width) break;
+        if (wr.width > er.width * 2.2 || wr.height > er.height * 2.2) break;  // 这层已是整块
+        box = box.parentElement;
+      }
+      if (near && visible(near) && !inOverlay(near) && !isOwn(near)) {
+        return { el: near, via: 'text-input' };
+      }
+      continue;   // 附近没有输入框的纯文本不认锚，换下一个候选
     }
     return null;
   }
@@ -591,11 +634,17 @@
       if (!parent) continue;
       /* 全能搜索条也内嵌在同一个位置（紧贴搜索框右缘）。它的脚本比我们后加载，
        * 但重插次数比我们多，谁后插谁就在前 —— 所以这里让一步：发现右边已经
-       * 是全能搜索条，就排到它后面，保证「搜索框 → 全能搜索 → 序号+定位」。 */
+       * 是全能搜索条，就排到它后面，保证「搜索框 → 全能搜索 → 序号+定位」。
+       * 它还会在两颗之间塞一个弹性垫片（#dyc-wx-omni-gap，flex:1）；
+       * 那是「这一行剩下的空白」的容器，必须排到垫片**前面**，
+       * 否则我们会被垫片顶到行尾去（2026-12-10 用户：「定位错了」）。 */
       var ref = n.nextSibling;
       try {
         var sib = n.nextElementSibling;
-        if (sib && sib.id === 'dyc-wx-omni-bar') ref = sib.nextSibling;
+        if (sib && sib.id === 'dyc-wx-omni-bar') {
+          var after = sib.nextElementSibling;
+          ref = (after && after.id === 'dyc-wx-omni-gap') ? after : sib.nextSibling;
+        }
       } catch (eRef) { /* 忽略 */ }
       try { parent.insertBefore(el, ref); } catch (e) { continue; }
       inserted = true;

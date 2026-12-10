@@ -42,8 +42,20 @@
  *   ② 浮岛（搬抖店那条）：52.8px 白圆，**与页面右侧「下滑到底」圆钮同一
  *      水平线、摆在它左边**（2026-12-10 用户定），点开从圆心撑成 520px
  *      胶囊；内部顺序照抖店 `[‹][›] 计数 [输入框 内含清空] [全能搜索]`，
- *      末尾多一个 × 收起；圆钮右上角挂命中数徽标。
- *      点胶囊外面：空词立即收，有词 15 秒无操作才收。
+ *      **右端没有 × 关闭键**（2026-12-10 用户定：不需要），点胶囊外面 /
+ *      Esc / 15 秒无操作收起。**圆钮上不挂任何数字**（2026-12-11 用户：
+ *      「不要有数字的标号，就像那种未读提醒一样，不要有」）。
+ *      展开与收起是**一条时间轴**：盒子宽高同刻起止，内容晚 100ms 淡入、
+ *      收起时先淡出再缩盒，不会两条动画互相打断。
+ *   ②.5 常驻条与原生搜索框之间留 10px，不粘成一个盒子；描边用更亮的半透明
+ *      蓝（2026-12-10 用户：「不要连在一起」「蓝色太淡，要亮一点」）。
+ *   ②.6 搜索与浮岛的开合（2026-12-10 用户对齐抖店，母版 src/live/search.js）：
+ *      · 有命中 ⇒ 从常驻条搜完**自动展开浮岛**，且**不抢光标**（光标留在常驻框，
+ *        接着按回车就能翻下一条；抖店 2026-10-15 定，见 showResults / expandPill）；
+ *      · 0 命中 ⇒ 浮岛**当场收成圆钮**（抖店 hideSearchUi），不用等点框外；
+ *      · 点胶囊外面：空词或 0 命中 → **立即收**；有词且有命中 → 15 秒宽限。
+ *        （抖店 outsideActivity 只判「有词」，这里按用户 2026-12-10 的口径
+ *        把「有结果」也纳入 —— 关键差别只体现在「有词但没搜到」这一种情况。）
  *   ③ 两框**实时同步**：任一边打字另一边立刻同字；命中集合只算一份。
  *      打字 220ms 防抖后静默重算（只涂色 + 改计数，不滚不闪不报消息），
  *      回车 / 点【全能搜索】才走完整搜索（滚到第 1 个 + 呼吸灯 + 三段式）。
@@ -73,11 +85,10 @@
   var FAB_ID = 'dyc-wx-omni-fab';
   var PILL_ID = 'dyc-wx-omni-pill';
   var PILL_INP_ID = 'dyc-wx-omni-pill-input';
-  var BADGE_ID = 'dyc-wx-omni-badge';
   var PREV_ID = 'dyc-wx-omni-prev';
   var NEXT_ID = 'dyc-wx-omni-next';
   var COUNT_ID = 'dyc-wx-omni-count';
-  var CLOSE_ID = 'dyc-wx-omni-close';
+  var LOCATE_ID = 'dyc-wx-locate';             // 序号定位控件（另一个脚本挂的）
   var CLR_ID = 'dyc-wx-omni-clear';            // 常驻条「清空」
   var PCLR_ID = 'dyc-wx-omni-pill-clear';      // 浮岛胶囊「清空」
   var PGO_ID = 'dyc-wx-omni-pill-go';          // 浮岛胶囊「全能搜索」（照抖店右端那颗）
@@ -100,9 +111,18 @@
   var HEARTBEAT_MS = 800;
   var TYPING_MS = 220;
   var PILL_W = '520px';     // 胶囊展开宽度（抖店是 576，这页留一点余地）
-  var ROLL_SEL = '#dyb-wx-scroll';                    // 右侧那对滚动钮的容器
-  var ROLL_BTN_SEL = '.dyc-wx-sb[data-dir="down"]';   // 其中「下滑到底」那一颗
-                                                      // （注意 .dyc-wx-ring 是钮里的 SVG 圆环，不是按钮）
+  /* 浮岛落点 = **按固定几何算**，不去量右侧那颗按钮（2026-12-11 用户定）。
+   * 那对滚动钮是 wx-scroll.js 自己摆的 fixed 元素：right 32 / bottom 56 /
+   * 直径 52.8。既然位置是我们自己定的常量，浮岛直接照同一个常量摆就行。
+   * 旧做法（量「下滑到底」的 rect，量不到就退回 bottom:18）有两个病：
+   *   ① 滚钮脚本比浮岛晚挂载时，浮岛先落在 18px，等下一拍量到才往上跳 38px
+   *      —— 用户看到的就是「刷新之后才对齐」；
+   *   ② 平台上只要有一次量歪（过渡中 / 缩放中 / 被隐藏），浮岛就跟着歪。
+   * ⚠ 下面两个常量必须与 wx-scroll.js 的 BOTTOM_DOWN / BTN 同源，自测会盯。
+   */
+  var ROLL_BOTTOM = 56;     // = wx-scroll.js 的 BOTTOM_DOWN（下滑到底底边距视口底）
+  var FAB_R = 26.4;         // 浮岛半径 = 52.8 / 2（圆心与下滑到底圆心齐平）
+  var FAB_CENTER_BOTTOM = ROLL_BOTTOM + FAB_R;   // 视口底 → 圆心 = 82.4px
   var IDLE_MS = 15000;      // 抖店口径：有词时点外部 → 15 秒无操作才收纳
   var GLOW_MS = 3000;
   var SCROLL_MS = 300;
@@ -119,7 +139,6 @@
   var fab = null;          // 浮岛圆钮
   var pill = null;         // 浮岛胶囊
   var pillInput = null;    // 浮岛输入框
-  var badgeEl = null;      // 浮岛圆钮上的命中数徽标
   var syncing = false;     // 两框互写时的锁，防止来回触发
   var typingTimer = 0;     // 边打字边算的防抖
   var idleTimer = 0;       // 有词时点外部后的收纳计时（抖店同款 15s）
@@ -177,13 +196,32 @@
     try { return !!el.closest(OVERLAY_SEL); } catch (e) { return false; }
   }
 
+  /* 自家根 id（含公共 UI：消息盒子长在状态条里、调试面板、确认弹窗） */
+  var OWN_ROOT_IDS = [BTN_ID, BAR_ID, GLOW_ID,
+    'dyb-status-bar', 'dyb-debug-panel', 'dyb-dialog-root'];
+
+  /** 自家判定：沿祖先链找 data-dyc-skip / 自家根 id。
+   *  2026-12-11 消息盒子事故：旧版只查 el 自身的 SKIP 属性 + 三个自家 id 的
+   *  closest，认不出「消息盒子里的消息行」—— 文本在自家根**内部**，自身没标记；
+   *  开机瞬间平台搜索框还没渲染，第三路兜底扫全页文本就把消息行认成了锚点。
+   *  另：closest 不跨 shadow 边界（调试面板整棵在 shadow 里），所以不用 closest，
+   *  手写祖先链爬升：ShadowRoot(nodeType 11) 经 .host 回到主文档继续往上。 */
   function isOwn(el) {
     if (!el || el.nodeType !== 1) return true;
+    var node = el, guard = 0;
     try {
-      if (el.getAttribute && el.getAttribute(SKIP) !== null) return true;
-      return !!(el.closest && (el.closest('#' + BTN_ID) || el.closest('#' + BAR_ID)
-        || el.closest('#' + GLOW_ID)));
+      while (node && guard++ < 40) {
+        if (node.nodeType === 1) {
+          if (node.getAttribute && node.getAttribute(SKIP) !== null) return true;
+          var nid = node.id || '';
+          for (var i = 0; i < OWN_ROOT_IDS.length; i++) {
+            if (nid === OWN_ROOT_IDS[i]) return true;
+          }
+        }
+        node = (node.nodeType === 11) ? node.host : node.parentNode;
+      }
     } catch (e) { return false; }
+    return false;
   }
 
   function say(message, type, opts) {
@@ -340,20 +378,26 @@
       '  position: static; box-sizing: border-box; height: 40px;',
       '  display: inline-flex; align-items: center; gap: 8px;',
       '  flex: 0 0 auto; vertical-align: middle; padding: 0;',
-      /* 关键：那一行是 justify-content: space-between，插进去会被摊到中间
-       * 留一大段空白（2026-12-10 用户截图「中间空一大块」）。右外边距给
-       * auto 让「剩余空间全归我右边」，条就永远紧贴搜索框，后面那几个
-       * （序号 / 定位 / 共 N 个）继续被推到行尾 —— 跟没插我们时一样。 */
-      '  margin: 0 auto 0 0;',
+      /* 左边留 10px：这框是我们自建的，不能跟平台原生搜索框贴成同一个盒子
+       * （2026-12-10 用户：「输入框不要跟系统原始输入框连在一起」）。
+       * 右侧不再写 auto —— 空白交给 ensureGap() 插的弹性垫片，
+       * 垫片落在「序号定位」之后，于是「全能搜索 → 序号定位」永远紧贴。 */
+      '  margin: 0 0 0 10px;',
       '  font: 12px/1 "PingFang SC","Microsoft YaHei",sans-serif;',
       '}',
       '#' + INP_ID + '{',
-      '  width: 200px; height: 40px; box-sizing: border-box;',
-      '  padding: 0 12px 0 34px; border: 1px solid #e5e6eb; border-radius: 8px;',
+      /* 2026-12-11 用户：「这个输入框再长一些吧，里面的字我都看不全」——
+       * 200px 时占位那句「款号片段 / 多个关键词 / 价格」被切到「/ 刀」。
+       * 占位整句约 240px（13.5px 字号 + 左右内边距），故放到 280px。
+       * 窄窗口按 32vw 退让（不放宽就会把后面的序号定位挤掉），
+       * 大屏（1707 CSS px 实测）一律取满 280。 */
+      '  width: 280px; max-width: 32vw; height: 40px; box-sizing: border-box;',
+      '  padding: 0 12px 0 34px; border: 1px solid rgba(47,107,255,.55); border-radius: 8px;',
       '  font: 13.5px/1 "PingFang SC","Microsoft YaHei",sans-serif;',
       '  color: #1f2329; background-color: #fff; outline: none; margin: 0;',
-      /* 同款里唯一的区别：浅蓝描边，一眼看出这是我们自建的框 */
-      '  box-shadow: 0 0 0 2px rgba(47,107,255,.18);',
+      /* 自建框的描边：浅蓝但够亮（2026-12-10 用户：「边框的蓝色太淡了，
+       * 要亮一点」）。2px 外发光 + 半透明蓝边，不抢眼又能一眼认出是自己的框。 */
+      '  box-shadow: 0 0 0 2px rgba(47,107,255,.30);',
       '  background-image: url("data:image/svg+xml;charset=utf8,'
         + "%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 16 16'%3E"
         + "%3Ccircle cx='7' cy='7' r='4.6' fill='none' stroke='%239aa1ab' stroke-width='1.6'/%3E"
@@ -362,54 +406,87 @@
       '  background-repeat: no-repeat; background-position: 12px center;',
       '}',
       '#' + INP_ID + ':focus{',
-      '  border-color: #2f6bff; box-shadow: 0 0 0 2px rgba(47,107,255,.28);',
+      '  border-color: #2f6bff; box-shadow: 0 0 0 2px rgba(47,107,255,.45);',
       '}',
       '#' + INP_ID + '::placeholder{ color: #9aa1ab; }',
       /* ---------- 浮岛圆钮（抖店同款 52.8px） ----------
        * 2026-12-10 用户定：浮岛与页面右侧「下滑到底」圆钮同一水平线，
-       * 横向水平居中（不贴钮）。位置由 syncFabPos() 算：x 取视口中心、
-       * y 对齐滚钮中心，CSS 只留中心变换基准（圆态 / 展开态中心不动）。 */
+       * 横向水平居中（不贴钮）。
+       * 2026-12-11：**默认站位直接写在样式表里**（top = 100vh − 82.4px，
+       * 就是下滑到底的圆心），JS 的 syncFabPos() 只负责把同一个值补成内联
+       * —— 不再「先落在别处、刷新/量到按钮后再挪过去」。
+       * 圆态 / 展开态都用 translate(-50%,-50%)，中心点不变、只改宽高。 */
       '#' + FAB_ID + '{',
-      '  position: fixed; left: 50%; top: 50%; transform: translate(-50%,-50%);',
+      '  position: fixed; left: 50%; top: calc(100vh - ' + FAB_CENTER_BOTTOM + 'px);',
+      '  transform: translate(-50%,-50%);',
       '  width: 52.8px; height: 52.8px; padding: 0; border: 0; border-radius: 50%;',
       '  background: #fff; box-shadow: 0 2px 8px rgba(0,0,0,.18);',
       '  display: flex; align-items: center; justify-content: center;',
       '  cursor: pointer; z-index: 2147482003;',
+      /* 展开时圆钮不 display:none（那样收起来会「啪」地冒出一个新圆），
+       * 改成淡出：52.8 的圆比 46 高的胶囊上下各高出 3.4px，
+       * 淡出后不会露出白边，收起时又是同一个圆淡回来。 */
+      '  transition: opacity .18s ease;',
       '}',
+      '#' + FAB_ID + '.dyc-wx-omni-gone{ opacity: 0; pointer-events: none; }',
       '#' + FAB_ID + ':hover{ box-shadow: 0 4px 14px rgba(0,0,0,.22); }',
-      '#' + BADGE_ID + '{',
-      '  position: absolute; top: -2px; right: -2px; min-width: 16px; height: 16px;',
-      '  padding: 0 4px; border-radius: 8px; background: #2f6bff; color: #fff;',
-      '  font: 10px/16px "PingFang SC","Microsoft YaHei",sans-serif; text-align: center;',
-      '  display: none;',
+      /* ---------- 悬停气泡（照右侧滚动钮 .dyc-wx-tip 的黑底款） ----------
+       * 2026-12-10 用户：「鼠标指向浮动按钮的时候，也要一个黑色说明，
+       * 就叫全能搜索」。气泡朝上，小三角指向圆钮。
+       * **整段写在样式表里**：opacity:0 一旦写成内联，样式表的 :hover{opacity:1}
+       * 永远压不过内联 —— 滚动钮那边就是这么踩过坑的。 */
+      '.dyc-wx-omni-tip{',
+      '  position: absolute; left: 50%; transform: translateX(-50%);',
+      '  bottom: calc(100% + 10px);',
+      '  background: rgba(20,20,20,.92); color: #fff; font-size: 12.5px;',
+      '  font-family: "PingFang SC","Microsoft YaHei",sans-serif;',
+      '  line-height: 1.4; padding: 6px 10px; border-radius: 6px;',
+      '  white-space: nowrap; opacity: 0; pointer-events: none;',
+      '  transition: opacity .15s ease; z-index: 1;',
       '}',
+      '.dyc-wx-omni-tip::after{',
+      '  content: ""; position: absolute; left: 50%; margin-left: -4px; top: 100%;',
+      '  border: 4px solid transparent; border-top-color: rgba(20,20,20,.92);',
+      '}',
+      '#' + FAB_ID + ':hover .dyc-wx-omni-tip{ opacity: 1; }',
       /* ---------- 浮岛胶囊：52.8 圆 → 520 胶囊（布局照抖店） ----------
        * 抖店那条的顺序（src/live/search.js buildPill）：
        *   [‹][›] 计数 [输入框 内含「清空」] [🔍 全能搜索]
        * 这里照搬，只多了最右的 ×（收起；抖店靠点界外收）。
        * 原「转发平台搜索」的 🔍 圆钮不搬 —— 本功能明确不走平台搜索。 */
       '#' + PILL_ID + '{',
-      '  position: fixed; left: 50%; top: 50%; transform: translate(-50%,-50%);',
+      '  position: fixed; left: 50%; top: calc(100vh - ' + FAB_CENTER_BOTTOM + 'px);',
+      '  transform: translate(-50%,-50%);',
       '  width: 52.8px; height: 52.8px; box-sizing: border-box; padding: 0 14px;',
       '  border-radius: 999px; background: #fff; border: .5px solid rgba(0,0,0,.25);',
       '  box-shadow: 0 2px 8px rgba(0,0,0,.18); overflow: hidden;',
       '  display: flex; align-items: center;',
       '  font: 12px/1 "PingFang SC","Microsoft YaHei",sans-serif;',
       '  opacity: 0; pointer-events: none; z-index: 2147482004;',
-      '  transition: width .3s ease, height .3s ease, opacity .2s ease;',
+      /* 展开 / 收起只走一条时间轴（2026-12-10 用户：“上一个动画没做完，
+       * 下一个动画就突兀地出来了”）：
+       *   · 宽、高用同一条 cubic-bezier，起止同刻，不会一个先到一个后到；
+       *   · 里面的内容晚 100ms 淡入 —— 盒子先撑开、内容再出现，
+       *     不会挤在 52.8 的小圆里一闪而过；
+       *   · 收起时内容立刻淡出（无延迟、120ms），盒子随后缩回圆，
+       *     顺序永远是「内容先走、盒子后收」，两条动画不互相打断。 */
+      '  transition: width .26s cubic-bezier(.4,0,.2,1),',
+      '    height .26s cubic-bezier(.4,0,.2,1), opacity .16s ease-out;',
       '}',
-      '#' + PILL_ID + ' > *{ opacity: 0; transition: opacity .18s ease; }',
+      '#' + PILL_ID + ' > *{ opacity: 0; transition: opacity .12s ease-out; }',
       '#' + PILL_ID + '.dyc-wx-omni-open{',
       '  width: ' + PILL_W + '; max-width: calc(100vw - 24px); height: 46px; opacity: 1; pointer-events: auto;',
       '}',
-      '#' + PILL_ID + '.dyc-wx-omni-open > *{ opacity: 1; }',
+      '#' + PILL_ID + '.dyc-wx-omni-open > *{ opacity: 1; transition: opacity .2s ease .10s; }',
       '.' + 'dyc-wx-omni-inner{',
       '  display: flex; align-items: center; gap: 8px; width: 100%; min-width: 0;',
       '}',
       '.' + 'dyc-wx-omni-inputwrap{',
       '  flex: 1 1 auto; min-width: 0; height: 30px; box-sizing: border-box;',
       '  display: flex; align-items: center; gap: 2px;',
-      '  padding: 0 4px 0 12px;',
+      /* 右边多留一点：胶囊两端是 999px 的圆弧，清空挤到弧线上就会看着「出框」
+       * （2026-12-10 用户：「清空按钮是歪的」） */
+      '  padding: 0 10px 0 12px;',
       '  border: 1px solid #e5e6eb; border-radius: 999px; background: #fff;',
       '}',
       '.' + 'dyc-wx-omni-inputwrap:focus-within{ border-color: #2f6bff; }',
@@ -427,8 +504,11 @@
       '.' + 'dyc-wx-omni-nav:hover{ color: #2f6bff; }',
       '.' + 'dyc-wx-omni-nav[disabled]{ color: #c9cdd4; cursor: default; }',
       '#' + COUNT_ID + '{',
-      '  min-width: 42px; text-align: center; color: #86909c; flex: 0 0 auto;',
-      '  font: 11px/1 "PingFang SC","Microsoft YaHei",sans-serif;',
+      '  min-width: 46px; text-align: center; color: #1d2129; flex: 0 0 auto;',
+      /* 2026-12-10 用户：「展开之后，搜索结果的数字要再大一些」——
+       * 11px 太细，抬到 14px 并加粗，扫一眼就看得出 1/12。 */
+      '  font: 600 14px/1 "PingFang SC","Microsoft YaHei",sans-serif;',
+      '  letter-spacing: .2px;',
       '}',
       '#' + PGO_ID + '{',
       '  flex: 0 0 auto; height: 28px; padding: 0 10px; box-sizing: border-box;',
@@ -438,18 +518,17 @@
       '  font: 12.5px/1 "PingFang SC","Microsoft YaHei",sans-serif;',
       '}',
       '#' + PGO_ID + ':hover{ border-color: #2f6bff; color: #2f6bff; }',
-      '#' + CLOSE_ID + '{',
-      '  width: 22px; height: 26px; padding: 0; border: 0; background: transparent;',
-      '  color: #86909c; font: 14px/1 "PingFang SC","Microsoft YaHei",sans-serif;',
-      '  cursor: pointer; flex: 0 0 auto;',
-      '}',
-      '#' + CLOSE_ID + ':hover{ color: #f53f3f; }',
-      /* ---------- 清空（抖店口径：两个框都有，有词时才出现） ---------- */
+      /* ---------- 清空（抖店口径：两个框都有，有词时才出现） ----------
+       * 2026-12-10 用户报「清空按钮是歪的」：按钮被设成 inline-flex 后，
+       * 里面的文字成了 flex 项、默认拉伸到 24px 高，字就顶在框上方。
+       * 这里补 align-items / justify-content 居中，字才落在行中线上。 */
       '.' + 'dyc-wx-omni-clear{',
-      '  height: 24px; padding: 0 6px; border: 0; border-radius: 5px;',
+      '  height: 24px; padding: 0 6px; margin: 0; border: 0; border-radius: 5px;',
       '  background: transparent; color: #4e5969; cursor: pointer;',
       '  font: 12px/1 "PingFang SC","Microsoft YaHei",sans-serif;',
-      '  display: none; white-space: nowrap; flex: 0 0 auto;',
+      '  display: none; align-items: center; justify-content: center;',
+      '  white-space: nowrap; flex: 0 0 auto; align-self: center;',
+      '  vertical-align: middle; line-height: 1;',
       '}',
       '.' + 'dyc-wx-omni-clear:hover{ color: #2f6bff; background: #f2f6ff; }',
       /* 平台弹二次窗（确认框 / 编辑抽屉）时浮岛让位，别压在人家身上 */
@@ -798,16 +877,6 @@
    * 结果导航
    * ========================================================== */
   function updateCount() {
-    /* 徽标：浮岛收成圆时也能看到命中数 */
-    if (badgeEl) {
-      var n = matches.length;
-      if (n > 0) {
-        badgeEl.textContent = n > 99 ? '99+' : String(n);
-        badgeEl.style.display = 'block';
-      } else {
-        badgeEl.style.display = 'none';
-      }
-    }
     if (!countEl) return;
     if (!matches.length) { countEl.textContent = '—'; return; }
     countEl.textContent = (cur + 1) + '/' + matches.length;
@@ -911,6 +980,10 @@
 
     if (!matches.length) {
       updateCount();
+      /* 0 命中：照抖店母版 —— 浮岛当场收成圆钮，不用等用户点框外
+       * （2026-12-10 用户对齐口径：「无搜索结果：点击框外及时关闭成圆形按钮」）。
+       * 词留着：圆钮角上挂 0，再点开还是这个词，改一下就能重搜。 */
+      if (pillOpen()) closePill();
       noteDiag('关键词 ' + raw + '｜行 ' + list.length + ' 个', '0 命中');
       say('“' + raw + '”', 'success', {
         count: '0 个', standalone: true,
@@ -920,6 +993,10 @@
       return;
     }
 
+    /* 有命中：照抖店母版 —— 从常驻条搜完自动把浮岛展开，
+     * 但**不抢光标**（光标留在常驻框，接着按回车就能翻下一条）。
+     * 已展开就不重放动画，免得观感「关了又开」。 */
+    if (!pillOpen()) openPill({ focus: false });
     goto(0);
     noteDiag('关键词 ' + raw + '｜行 ' + list.length + ' 个',
       '命中 ' + matches.length + ' 个｜涂色 ' + painted + ' 段');
@@ -939,8 +1016,8 @@
    *      竖直居中，随滚动跟随；**加载即显示、永不收拢**（没有 ×、不自动
    *      隐藏；Esc 只清词与高亮，条本身留着）。
    *   ② 浮岛搬抖店那条：52.8px 白圆（蓝放大镜）底部居中，点开从圆心向
-   *      两侧撑成 400px 胶囊（输入框 + 搜索 + ◀ 1/12 ▶ + ×），× 收回
-   *      成圆；圆钮右上角挂命中数徽标。
+   *      两侧撑成胶囊（输入框 + 搜索 + ◀ 1/12 ▶），点外面 / Esc 收回成圆；
+   *      **圆钮上不挂数字徽标**（2026-12-11 用户：像未读提醒那样，不要）。
    *   ③ 两框内容**实时同步**：任一边打字另一边立刻同字；命中集合只算
    *      一份（matches），两边看到同一份结果。
    */
@@ -1043,8 +1120,11 @@
     b.type = 'button';
     b.id = FAB_ID;
     b.setAttribute(SKIP, '1');
-    b.title = '浮动全能搜索（与上方搜索框内容同步）';
-    b.innerHTML = omniIcon(24) + '<span id="' + BADGE_ID + '"></span>';
+    /* 不再挂原生 title：那样鼠标悬停会同时冒出浏览器灰框和我们的黑气泡，
+     * 两层提示叠在一起（2026-12-10 用户要的是黑色那款）。 */
+    b.setAttribute('aria-label', '全能搜索');
+    b.innerHTML = omniIcon(24)
+      + '<span class="dyc-wx-omni-tip">全能搜索</span>';
     b.addEventListener('mousedown', function (e) {
       if (e) e.preventDefault();
     });
@@ -1052,7 +1132,6 @@
       if (e) { e.preventDefault(); e.stopPropagation(); }
       openPill();
     });
-    badgeEl = b.querySelector('#' + BADGE_ID);
     return b;
   }
 
@@ -1150,24 +1229,14 @@
       runSearch(pillInput);
     });
 
-    var close = document.createElement('button');
-    close.type = 'button';
-    close.id = CLOSE_ID;
-    close.setAttribute(SKIP, '1');
-    close.textContent = '×';
-    close.title = '收起浮岛（词留着）';
-    close.addEventListener('click', function (e) {
-      if (e) { e.preventDefault(); e.stopPropagation(); }
-      closePill();
-    });
-
-    /* 顺序照抖店：[‹][›] 计数 [输入框 内含清空] [全能搜索] —— 末尾多一个 × */
+    /* 顺序照抖店：[‹][›] 计数 [输入框 内含清空] [全能搜索]
+     * 2026-12-10 用户定：**不要 × 关闭键** —— 点胶囊外面 / Esc / 15 秒无操作
+     * 都会收起，右端那颗 × 反而挤压输入框。 */
     inner.appendChild(prev);
     inner.appendChild(next);
     inner.appendChild(cnt);
     inner.appendChild(wrap);
     inner.appendChild(pgo);
-    inner.appendChild(close);
     el.appendChild(inner);
 
     pillInput = inp;
@@ -1259,11 +1328,12 @@
     if (idleTimer) startIdle();
   }
 
-  /** 点在胶囊外面：空词立即收；有词给 15 秒宽限 */
+  /** 点在胶囊外面：空词或 0 命中立即收；有词且有命中才给 15 秒宽限
+   *  （2026-12-10 用户对齐抖店口径：「有结果 → 15 秒内关；无结果 → 及时关」） */
   function outsidePill() {
     if (!pillOpen()) return;
     var has = !!(clean(inputEl && inputEl.value) || clean(pillInput && pillInput.value));
-    if (!has) { closePill(); return; }
+    if (!has || !matches.length) { closePill(); return; }
     startIdle();
   }
 
@@ -1332,44 +1402,64 @@
     return br.left >= sr.right - 1;                          // 压在外壳上 / 跑到左边都不算
   }
 
-  /* ---------- 贴紧右邻：space-between 会把条摊到中间 ----------
-   * 样式里已经给了 `margin-right: auto`（flex 下足够）。但容器也可能不是
-   * flex（或平台用了 flex:1 的垫片），那样 auto 会失效、中间留一大块白。
-   * 于是插完量一次间隙：超过 40px 就把「下一个兄弟」的 margin-left 设成
-   * auto —— 剩余空间改挂在它左边，条自然回到紧贴位，后面几个继续靠行尾。
+  /* ---------- 把空白挂到「我们这条链之后」的左边 ----------
+   * 这一行是 justify-content: space-between。只给条自己 margin-right:auto 时，
+   * 空白全堆在条右边，**后面插进来的序号定位会被一路推到行尾**
+   * （2026-12-10 用户截图：定位跑到「共 120 个商品」旁边，离全能搜索老远）。
+   * 现在改为：先找到我们这条链的最后一项（序号定位紧跟在后面时就是它），
+   * 再把它的**下一个兄弟**的 margin-left 设成 auto —— 空白全归那一段，
+   * 于是「搜索框 → 全能搜索 → 序号定位」永远紧挨着靠左排，
+   * 后面平台自己的「共 N 个商品」「消息」继续靠行尾。
    * 只动兄弟的 margin-left，不动内容；撤掉时原样还回去。
    */
-  var pulledSib = null;
+  var pushedSib = null;
+
+  /** 我们这条内嵌链的最后一项（序号定位紧跟其后时，以它为尾） */
+  function chainTail() {
+    var last = bar;
+    var guard = 0;
+    try {
+      var nx = bar ? bar.nextElementSibling : null;
+      while (nx && guard++ < 4) {
+        if (nx.id === LOCATE_ID) { last = nx; nx = nx.nextElementSibling; continue; }
+        break;
+      }
+    } catch (e) { /* 忽略 */ }
+    return last;
+  }
 
   function releaseNeighbor() {
-    if (pulledSib) {
-      try { pulledSib.style.marginLeft = ''; } catch (e) { /* 忽略 */ }
-      pulledSib = null;
+    if (pushedSib) {
+      try {
+        /* 还回平台原来的行内值（不是一律清空 —— 人家本来写了边距的别吞掉） */
+        pushedSib.style.marginLeft = pushedSib.__dycMl || '';
+        pushedSib.__dycMl = '';
+      } catch (e) { /* 忽略 */ }
+      pushedSib = null;
     }
     if (bar && bar.style.marginRight) bar.style.marginRight = '';
   }
 
-  function pullNeighbor(shell) {
-    if (!bar || !shell) return;
-    var sr, br;
-    try { sr = shell.getBoundingClientRect(); br = bar.getBoundingClientRect(); } catch (e) { return; }
-    var gap = br.left - sr.right;
-    if (gap <= 40) { releaseNeighbor(); return; }           // auto 已经生效，别多事
-    var sib = bar.nextElementSibling;
-    if (!sib) return;
-    if (pulledSib === sib) return;                       // 已经拉过，别每拍刷诊断
-    if (pulledSib && pulledSib !== sib) releaseNeighbor();
-    bar.style.marginRight = '0';
-    try { sib.style.marginLeft = 'auto'; } catch (e) { return; }
-    pulledSib = sib;
-    noteDiag('搜索条被撑开 ' + Math.round(gap) + 'px｜已改推下一个兄弟', '已贴紧');
+  function settleRow() {
+    if (!bar || !bar.isConnected) return false;
+    var tail = chainTail() || bar;
+    var next = tail.nextElementSibling;
+    if (!next) { releaseNeighbor(); return true; }     // 我们已在行尾，天然靠左
+    if (pushedSib === next && next.style.marginLeft === 'auto') return true;
+    releaseNeighbor();
+    try {
+      next.__dycMl = next.style.marginLeft || '';
+      next.style.marginLeft = 'auto';
+    } catch (e) { return false; }
+    pushedSib = next;
+    return true;
   }
 
   function placeInline() {
     if (!bar || !anchorEl || !anchorEl.isConnected) return false;
     var shell = shellOf(anchorEl);
     if (!shell || !shell.parentElement) return false;
-    if (inlineOk(anchorEl, shell)) { pullNeighbor(shell); return true; }   // 已就位，只顺手拉紧
+    if (inlineOk(anchorEl, shell)) { settleRow(); return true; }   // 已就位，只顺手拉紧
 
     var home = shell.parentElement;
     var up = home.parentElement;
@@ -1387,7 +1477,7 @@
       } catch (e) { continue; }
       if (inlineOk(anchorEl, shell)) {
         ensureBarStyle(rootOf(bar));       // 插进 shadow 就把条样式也送进那棵树
-        pullNeighbor(shell);               // 被 space-between 撑开就再拉紧一次
+        settleRow();                       // 空白挂到我们这条链之后
         if (i > 0) noteDiag('搜索条落在第 ' + (i + 1) + ' 候选位｜' + home.tagName, '已内嵌');
         return true;
       }
@@ -1403,52 +1493,30 @@
    * 2026-12-10 用户定：「保持同一个水平线的高度，但是必须居中」——
    * 只借滚钮的**纵向**位置（与它齐平），横向一律视口居中，
    * 不靠到右边去挤那颗钮（早前版本贴在钮左边 12px，用户明确不要）。
-   * 那对滚动圆钮是另一个脚本（wx-scroll）挂 body 的 fixed 元素，容器
-   * `#dyb-wx-scroll` 里两个按钮本体 `.dyc-wx-sb[data-dir="down"]`。
-   * 圆态与展开态都用 translate(-50%,-50%)，中心点不变、只改宽高。
-   * 滚钮本身是 fixed、不随页面滚，所以这里量它的位置不会产生残影；
-   * 滚钮没了（用户关掉滚动开关）就退回底部居中。
+   *
+   * 2026-12-11 用户改口径：**默认就该在同一高度**，别再「刷新之后再量真
+   * 按钮去对齐」。于是这里不再查 DOM、不再 getBoundingClientRect：
+   *   x = 视口中心；y = 视口底 − 82.4px（= 下滑到底的圆心）
+   * 滚钮开没开、挂没挂上都不影响 —— 同一个常量摆出来的就是同一条线。
+   * 样式表里也写了同一个 calc()，JS 只补内联值，首帧就已经对齐。
    */
-  function rollRect() {
-    /* 先找「下滑到底」那颗按钮本体（wx-scroll 的 .dyc-wx-sb[data-dir=down]）；
-     * 找不到就退回容器本身，再找不到就 null（调用方会退回底部居中）。 */
-    var cand = [];
-    try { cand = cand.concat(Array.prototype.slice.call(deepQueryAll(ROLL_BTN_SEL))); } catch (e0) { cand = []; }
-    if (!cand.length) {
-      try { cand = Array.prototype.slice.call(deepQueryAll(ROLL_SEL)); } catch (e1) { cand = []; }
-    }
-    for (var i = 0; i < cand.length; i++) {
-      var w = cand[i];
-      if (!w || isOwn(w)) continue;
-      var r;
-      try { r = w.getBoundingClientRect(); } catch (e2) { continue; }
-      if (!r || !r.width || !r.height) continue;
-      return r;
-    }
-    return null;
-  }
-
   function syncFabPos() {
-    if (!fab && !pill) return false;
+    if (!fab && !pill) return;
     var vw = window.innerWidth || 0;
     var vh = window.innerHeight || 0;
-    var cx = vw / 2;                   // 横向：视口居中，不贴右边那颗钮
-    var cy;
-    var r = rollRect();
-    if (r) {
-      cy = r.top + r.height / 2;       // 纵向：与「下滑到底」同一水平线
-    } else {
-      cy = vh - 18 - 26.4;
-    }
-    cy = Math.max(40, Math.min(cy, vh - 40));
-    var left = Math.round(cx) + 'px';
+    if (!vw || !vh) return;
+    var cy = vh - FAB_CENTER_BOTTOM;          // 与「下滑到底」圆心齐平
+    cy = Math.max(40, Math.min(cy, vh - 40)); // 极端矮窗口不至于跑出屏幕
+    var left = Math.round(vw / 2) + 'px';     // 横向：视口居中，不贴右边那颗钮
     var top = Math.round(cy) + 'px';
     if (fab) { fab.style.left = left; fab.style.top = top; }
     if (pill) { pill.style.left = left; pill.style.top = top; }
-    return !!r;
   }
 
-  function openPill() {
+  /** 展开胶囊。opt.focus === false 时**不抢光标**（搜索后自动展开用：
+   *  光标留在原生/常驻框，接着按回车就能翻下一条 —— 抖店 2026-10-15 定） */
+  function openPill(opt) {
+    var noFocus = !!(opt && opt.focus === false);
     /* 平台二次弹窗正开着：圆钮已让位（display:none），别再弹出来压人 */
     if (fab && fab.classList.contains('dyc-wx-omni-muted')) return;
     ensureBarStyle();
@@ -1457,13 +1525,15 @@
     if (!pill.parentNode) (document.body || document.documentElement).appendChild(pill);
     pill.classList.add('dyc-wx-omni-open');
     stopIdle();                        // 刚展开不算「界外无操作」
-    if (fab) fab.style.display = 'none';
+    if (fab) fab.classList.add('dyc-wx-omni-gone');   // 淡出，不做 display 切换
     if (pillInput) {
       try { pillInput.value = inputEl ? inputEl.value : pillInput.value; } catch (e) { /* 忽略 */ }
-      try {
-        pillInput.focus();
-        pillInput.select();
-      } catch (e2) { /* 忽略 */ }
+      if (!noFocus) {
+        try {
+          pillInput.focus();
+          pillInput.select();
+        } catch (e2) { /* 忽略 */ }
+      }
     }
     syncClearKeys();
   }
@@ -1471,7 +1541,7 @@
   function closePill() {
     stopIdle();
     if (pill) pill.classList.remove('dyc-wx-omni-open');
-    if (fab) fab.style.display = 'flex';
+    if (fab) fab.classList.remove('dyc-wx-omni-gone');
   }
 
   /* ==========================================================
@@ -1576,14 +1646,29 @@
       }
       if (!hit3) continue;
       if (!visible(el) || inOverlay(el) || isOwn(el)) continue;
+      /* 附近（最多往上爬 3 层，且不跳进明显更宽的整块）必须有一个真输入框才认锚。
+         纯文本不是搜索锚点 —— 锚上去就会把搜索条塞进那行字里
+         （2026-12-11 消息盒子事故就是这里认了消息行文本）。 */
       var box = el.parentElement;
       var near = null;
-      try { near = box && box.querySelector('input'); } catch (e) { near = null; }
-      if (near && visible(near)) {
+      var guard3 = 0;
+      while (box && guard3++ < 3 && !near) {
+        try { near = box.querySelector('input'); } catch (e) { near = null; }
+        if (near) break;
+        var wr, er;
+        try {
+          wr = box.getBoundingClientRect();
+          er = el.getBoundingClientRect();
+        } catch (e2) { break; }
+        if (!wr || !er || !wr.width || !er.width) break;
+        if (wr.width > er.width * 2.2 || wr.height > er.height * 2.2) break;  // 这层已是整块
+        box = box.parentElement;
+      }
+      if (near && visible(near) && !inOverlay(near) && !isOwn(near)) {
         anchorInput = near;
         return { el: near, via: 'text-input' };
       }
-      return { el: el, via: 'text' };
+      continue;   // 附近没有输入框的纯文本不认锚，换下一个候选
     }
     return null;
   }
@@ -1620,7 +1705,7 @@
     if (!fab.parentNode) (document.body || document.documentElement).appendChild(fab);
     bindOutside();
     bindMutation();
-    syncFabPos();                            // 先站到与滚钮同高、水平居中，别在别处闪一下
+    syncFabPos();                            // 常量直接落位：与「下滑到底」同高、水平居中
     syncClearKeys();
     syncOverlay();
     if (!resizeBound) {
@@ -1641,7 +1726,7 @@
     if (pill && pill.parentNode) pill.parentNode.removeChild(pill);
     pill = null; pillInput = null;
     if (fab && fab.parentNode) fab.parentNode.removeChild(fab);
-    fab = null; badgeEl = null;
+    fab = null;
     countEl = null; prevEl = null; nextEl = null;
     btn = null;
     anchorEl = null;
@@ -1671,9 +1756,9 @@
   function heartbeat() {
     if (!onPage()) return;
 
-    if (bar && !bar.isConnected) { bar = null; inputEl = null; btn = null; }
+    if (bar && !bar.isConnected) { bar = null; inputEl = null; btn = null; releaseNeighbor(); }
     if (pill && !pill.isConnected) { pill = null; pillInput = null; countEl = null; }
-    if (fab && !fab.isConnected) { fab = null; badgeEl = null; }
+    if (fab && !fab.isConnected) { fab = null; }
 
     if (!anchorEl || !anchorEl.isConnected) {
       anchorEl = null;
@@ -1696,7 +1781,7 @@
       }
     } else {
       placeInline();
-      syncFabPos();                          // 滚钮位置偶尔会变（开关滚动按钮 / 缩窗口）
+      syncFabPos();                          // 只跟视口尺寸走（缩窗口 / 内嵌条重排），不看滚钮
       syncOverlay();
     }
 

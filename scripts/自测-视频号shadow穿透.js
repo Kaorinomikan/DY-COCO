@@ -174,7 +174,7 @@ async function main() {
     const host = doc.getElementById('dyb-wx-scroll');
     assert.equal(host.style.display, 'flex');
     const right = parseFloat(host.style.right);
-    assert.equal(right, 20, '距浏览器右缘固定 20px（抖店母版 CSS right:20px，不随页面滚动条变）');
+    assert.equal(right, 32, '距浏览器右缘固定 32px（2026-12-10 用户：再远一些，不随页面滚动条变）');
     win.close();
   });
 
@@ -321,7 +321,7 @@ async function main() {
     win.close();
   });
 
-  await check('右侧留白：固定 20px（抖店母版 right:20px），任何环境下都不贴死最右缘', async () => {
+  await check('右侧留白：固定 32px，任何环境下都不贴死最右缘', async () => {
     const { win, doc, list, side } = makeShadowDom(20);
     /* 这一页整页高度 = 视口，拿不到窗口滚动条，也没有内部条带（overlay 滚动条） */
     geo(list, { clientHeight: 600, scrollHeight: 20 * ROW_H, clientWidth: 800, scrollWidth: 800, scrollTop: 0 });
@@ -333,7 +333,7 @@ async function main() {
     const host = doc.getElementById('dyb-wx-scroll');
     assert.equal(host.style.display, 'flex');
     const right = parseFloat(host.style.right);
-    assert.equal(right, 20, '量不到滚动条也固定 20px，不贴死最右缘（实际 ' + host.style.right + '）');
+    assert.equal(right, 32, '量不到滚动条也固定 32px，不贴死最右缘（实际 ' + host.style.right + '）');
     win.close();
   });
 

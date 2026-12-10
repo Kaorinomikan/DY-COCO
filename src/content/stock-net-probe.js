@@ -21,6 +21,14 @@
  *   reportSection()                给诊断报告的附加段文本（无记录也有状态行）
  *   records()                      记录副本（调试用）
  *   clear()                        清空记录
+ *
+ * 【沙箱帧收发（2026-12-12 新增）】视频号助手页是 wujie 微前端，业务 JS 在
+ *   子 iframe（empty.html）里跑，主页面钩子永远看不到业务请求（真机两份
+ *   诊断实证：取样只回埋点）。arm 时顺手把同一个 MAIN 探针注入所有同源
+ *   子 iframe：路① = 往子文档写 script 标签（探针文件已在
+ *   web_accessible_resources），路② = 请后台 allFrames 直注（CSP 管不着）。
+ *   子帧记录经 frameRecord 发回，独立缓冲（上限 60 条），报告里单列「沙箱」
+ *   段；arm 后任何时刻上线的子帧都会按剩余窗口时长收到补发的 arm 命令。
  */
 (function () {
   'use strict';
@@ -30,6 +38,10 @@
   var xhs = /(?:^|\.)xiaohongshu\.com$/i.test(location.hostname);
   var MAX_RECORDS = 120;
   var records = [];
+  var frameRecords = [];      // 沙箱子 iframe 传回的记录（wujie 微前端业务接口在这）
+  var MAX_FRAME_RECORDS = 60;
+  var armDeadline = 0;        // 本轮监听窗口截止时间；子帧上线按剩余时长补发 arm
+  var frameProbeCount = 0;    // 已回话的沙箱探针数（报告里给「注入了几个」）
   var ready = false;          // MAIN world 探针是否已回话
   var armedEver = false;      // 本页是否开过监听窗（区分「没开窗」与「开窗失败」）
   var sendSeq = 0;            // 转发请求序号
@@ -116,6 +128,80 @@
       }
     }
   });
+
+  /* ---- 沙箱帧收发（2026-12-12）----
+   * 子 iframe 探针的两类消息都走这里：frameReady（给该帧按剩余窗口补发 arm）、
+   * frameRecord（进独立缓冲，报告单列「沙箱」段）。只认同源发来的
+   *（ev.origin 必须等于本页），跨域 iframe 的消息一律不收。 */
+  window.addEventListener('message', function (ev) {
+    if (ev.source === window) return;                 // 本窗口消息归上面的老监听管
+    var m = ev.data;
+    if (!m || m.source !== 'DYC_STOCK_PROBE') return;
+    try { if (ev.origin !== location.origin) return; } catch (e0) { return; }
+
+    if (m.type === 'frameReady') {
+      frameProbeCount++;
+      armFrame(ev.source);
+      say('沙箱探针已上线(' + frameProbeCount + ' 个)，本轮窗口剩余 ' +
+          Math.max(0, armDeadline - Date.now()) + 'ms');
+      return;
+    }
+
+    if (m.type === 'frameRecord' && m.data) {
+      frameRecords.push(m.data);
+      if (frameRecords.length > MAX_FRAME_RECORDS) frameRecords.shift();
+    }
+  });
+
+  /** 给一个已上线的沙箱帧补发 arm 命令（按本轮窗口的剩余时长） */
+  function armFrame(win) {
+    var left = armDeadline - Date.now();
+    if (left < 1000) return;   // 窗口基本结束，补发没意义
+    try {
+      win.postMessage({ source: 'DYC_STOCK_PROBE_CMD', type: 'arm', ttl: left }, '*');
+    } catch (e) { /* 帧已销毁就算了 */ }
+  }
+
+  /**
+   * 把 MAIN 探针装进所有同源子 iframe（arm 时调用）。
+   * 路①往子文档写 script 标签；路②请后台 allFrames 直注 —— 后者把顶层也
+   * 带上（探针防重入、顶层行为与旧版一致，幂等无害）。跨域 iframe 一律跳过。
+   */
+  function injectFrames() {
+    try {
+      if (document.querySelectorAll) {
+        var frames = document.querySelectorAll('iframe');
+        for (var i = 0; i < frames.length; i++) {
+          var fr = frames[i];
+          var win = null, doc = null;
+          try { win = fr.contentWindow; doc = fr.contentDocument; } catch (e1) { continue; }
+          if (!win || !doc) continue;
+          try { void win.location.href; } catch (e2) { continue; }   // 跨域，跳过
+          try {
+            var s = doc.createElement('script');
+            s.src = chrome.runtime.getURL('src/content/stock-net-probe-main.js');
+            s.onload = function () { if (this.parentNode) this.parentNode.removeChild(this); };
+            (doc.head || doc.documentElement).appendChild(s);
+          } catch (e3) {
+            say('沙箱 script 标签注入失败(多半是 CSP)，等后台 allFrames 兜底');
+          }
+        }
+      }
+    } catch (e) { /* 遍历失败不影响主页面自己的探针 */ }
+    try {
+      chrome.runtime.sendMessage({ type: 'dyc:stockProbeMainFrames' }, function (r) {
+        void chrome.runtime.lastError;   // 静默读掉，失败还有路①
+        if (r && r.ok === false) {
+          say('后台 allFrames 直注未成功:' + (r.error || '?') + '(不影响 script 标签通道)');
+        }
+      });
+    } catch (e) {
+      if (e && /Extension context invalidated/i.test(e.message || '')) {
+        say('扩展刚更新过，本页脚本已失效 —— 请刷新页面后再试接口取样');
+      }
+      /* 其余情况静默：还有路① */
+    }
+  }
 
   /**
    * 等 MAIN 侧探针就绪(未装则现场装,script 标签 + 后台直注双通道)。
@@ -220,13 +306,18 @@
   function arm(ttlMs) {
     armedEver = true;
     records = [];
+    frameRecords = [];
+    frameProbeCount = 0;
+    var ttl = isFinite(ttlMs) && ttlMs > 0 ? ttlMs : 30000;
+    armDeadline = Date.now() + ttl;
+    injectFrames();   // 沙箱子帧同步开装：不等主页面探针，两条注入路并行
     return ensureReady(2500).then(function (ok) {
       if (!ok) {
         say('网络监听未注入成功，本轮抓不到请求');
         return false;
       }
       window.postMessage({
-        source: 'DYC_STOCK_PROBE_CMD', type: 'arm', ttl: ttlMs
+        source: 'DYC_STOCK_PROBE_CMD', type: 'arm', ttl: ttl
       }, '*');
       return true;
     });
@@ -244,8 +335,9 @@
       return lines.join('\n');
     }
 
-    lines.push('- 状态:已注入,记录 ' + records.length + ' 条(只记本站接口,静态资源不计)');
-    if (records.length === 0) {
+    lines.push('- 状态:已注入,主页面 ' + records.length + ' 条 · 沙箱 ' + frameRecords.length +
+               ' 条(只记本站接口,静态资源不计)');
+    if (records.length === 0 && frameRecords.length === 0) {
       lines.push('- 未采到请求，请在开始接口取样后 30 秒内完成要记录的操作。');
       return lines.join('\n');
     }
@@ -259,6 +351,20 @@
       if (r.reqBody) lines.push('- 请求体: ' + r.reqBody);
       if (r.respText) lines.push('- 响应体: ' + r.respText);
     }
+
+    /* 沙箱段：wujie 微前端的业务请求在这帧里发，主页面钩子天然看不到 ——
+       这段就是为它开的（2026-12-12）。探针数为 0 说明注入没到位，报告里
+       要能看出来，不静默。 */
+    lines.push('');
+    lines.push('- 沙箱(wujie iframe):探针 ' + frameProbeCount + ' 个,记录 ' + frameRecords.length + ' 条');
+    for (var j = 0; j < frameRecords.length; j++) {
+      var fr = frameRecords[j];
+      lines.push('');
+      lines.push('### 沙箱请求#' + (j + 1) + ' ' + (fr.method || '?') + ' ' +
+                 (fr.url || '?') + '  [' + (fr.status != null ? fr.status : '?') + ']');
+      if (fr.reqBody) lines.push('- 请求体: ' + fr.reqBody);
+      if (fr.respText) lines.push('- 响应体: ' + fr.respText);
+    }
     return lines.join('\n');
   }
 
@@ -268,7 +374,8 @@
     sendRequest: sendRequest,
     apiParams: apiParams,
     records: function () { return records.slice(); },
-    clear: function () { records = []; }
+    frameRecords: function () { return frameRecords.slice(); },
+    clear: function () { records = []; frameRecords = []; }
   };
 
 })();

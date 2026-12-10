@@ -29,6 +29,16 @@ assert.deepEqual(Array.from(root.querySelectorAll('.btns button'), b => b.id), [
 // 按钮少了不等于能力少了 —— 合并后点一次同时带走两段（断言在按钮文案上，
 // 防止有人只删按钮、把页面结构那半条链路一起丢了还以为正常）。
 assert.equal(root.querySelector('#dyb-debug-report').textContent, '复制诊断信息');
+// 2026-12-11：收起按钮改用**向下**的矢量图标。原来靠 content:'\2304'（字符 ⌄）拼箭头，
+// 字符来自 Symbol 区，回退字体一变就歪，用户看到的是「一截下滑的箭头」。
+assert.ok(!/\\2304/.test(source), '收起按钮不应再用字符箭头');
+assert.ok(root.querySelector('.head .close svg path'), '收起按钮应有矢量箭头');
+// 开合动效（2026-12-11 二次修订）：只淡入淡出，**不许有任何位移**。
+//  上一版收起时往下沉（translateY），用户说像一块东西掉下去，明确「不要下坠」。
+//  断言钉在「模板里不能出现 translateY」上 —— 谁再往里加位移动效，这里先红。
+assert.ok(/@keyframes dyb-panel-in/.test(source), '缺少展开动效');
+assert.ok(/\.panel\.is-closing/.test(source), '缺少收起动效');
+assert.ok(!/translateY/.test(css[1]), '开合动效不许带位移（用户明确不要下坠）');
 const log = root.querySelector('#dyb-debug-log');
 context.log = log;
 const message = '<img src=x onerror="alert(1)"> 商品\n第二行';

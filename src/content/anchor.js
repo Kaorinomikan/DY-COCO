@@ -48,6 +48,8 @@
       if (!bar) {
         bar = document.createElement('div');
         bar.id = 'dyb-status-bar';
+        // 自家 UI 根上带 data-dyc-skip（探针最先跑，标记必须从这里就存在）
+        bar.setAttribute('data-dyc-skip', '1');
 
         var mark = document.createElement('div');
         mark.className = 'dyb-badge';

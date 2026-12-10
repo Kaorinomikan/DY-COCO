@@ -155,6 +155,7 @@ MAIN_WORLD = {
 
     'src/live/xhs-card-popup-main.js',  # 小红书中控台弹卡接口回执桥，hook 页面 fetch/XHR
     'src/content/wx-link-main.js',
+    'src/content/wx-cart-paste-main.js',  # 视频号粘贴加车请求中继(2026-12-12)：hook 业务请求学信封 + 替发请求
     'src/content/fabric-smart-fill-main.js',
 }
 

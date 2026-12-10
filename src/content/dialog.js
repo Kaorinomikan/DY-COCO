@@ -15,6 +15,8 @@ function ensureDialogRoot() {
   if (!root) {
     root = document.createElement('div');
     root.id = DIALOG_ID;
+    // 自家 UI 根上带 data-dyc-skip：锚点/文本扫描类功能靠它剔除扩展节点（铁律 23）
+    root.setAttribute('data-dyc-skip', '1');
     document.body.appendChild(root);
   }
   return root;
@@ -272,6 +274,12 @@ function ensureStatusBar() {
     badge.textContent = 'DY-COCO';
     bar.appendChild(badge);
     document.body.appendChild(bar);
+  }
+  // 消息盒子(含历史面板)整个长在状态条里：根上必须带 data-dyc-skip，
+  // 否则锚点扫描会把消息行文本当成平台搜索框（2026-12-11 消息盒子事故）。
+  // 幂等：无论状态条是谁建的（anchor.js / debug-panel.js 兜底）都补上标记。
+  if (bar.getAttribute('data-dyc-skip') === null) {
+    bar.setAttribute('data-dyc-skip', '1');
   }
   // 消息列与历史盒子由本模块补齐(幂等,anchor.js 只建了 bar+badge)
   if (!bar.querySelector(':scope > .dyb-msg-col')) {

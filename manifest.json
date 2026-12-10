@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "可可助手",
-  "version": "26.12.10.5",
+  "version": "26.12.11.1",
   "description": "抖音抖店、微信小店、中控台小助手",
   "permissions": [
     "storage",
@@ -40,7 +40,8 @@
     },
     {
       "resources": [
-        "src/content/wx-link-main.js"
+        "src/content/wx-link-main.js",
+        "src/content/wx-cart-paste-main.js"
       ],
       "matches": [
         "https://store.weixin.qq.com/*",
@@ -369,6 +370,7 @@
         "src/content/diag.js",
         "src/content/anchor.js",
         "src/content/dialog.js",
+        "src/content/item-code.js",
         "src/content/wx-goods-title.js",
         "src/content/wx-goods-tools.js",
         "src/content/stock-net-probe.js",
@@ -381,6 +383,8 @@
         "src/content/wx-locate.js",
         "src/content/wx-search-flash.js",
         "src/content/wx-omni-search.js",
+        "src/content/wx-onsale-copy.js",
+        "src/content/wx-cart-paste.js",
         "src/content/wx-stock.js"
       ],
       "css": [
@@ -396,7 +400,8 @@
       ],
       "js": [
         "src/content/wx-link-main.js",
-        "src/content/wx-stock-main.js"
+        "src/content/wx-stock-main.js",
+        "src/content/wx-cart-paste-main.js"
       ],
       "run_at": "document_start",
       "world": "MAIN",

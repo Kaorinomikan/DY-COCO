@@ -27,6 +27,7 @@ const window = {
   }
 };
 const store = new Map();
+window.top = window;   // 顶层帧语义:探针按 window !== window.top 判定是否沙箱帧
 const sessionStorage = {
   getItem: (k) => (store.has(k) ? store.get(k) : null),
   setItem: (k, v) => { store.set(k, String(v)); }

@@ -81,12 +81,12 @@
  *      「抹了不补、永久两行」；只看样式则每次补涂都要重写。两者都看。
  *
  * 【货号从哪来 —— 达人侧没有商家 SKU 字段，只能两档】
- *   商品列表那页的货号口径是「商家 SKU 编码第一个分隔符之前那段」，靠页面数据
+ *   商品列表那页的货号口径是「商家 SKU 编码整段」，靠页面数据
  *   与「规格/编码」弹层两级取号。**橱窗是达人侧页面，本来就不持有商家的 SKU 编码**，
  *   报告里也没有任何「货号/编码」列 —— 所以:
  *     L1 行内带标签的编码：行文本里出现「货号 / 商品编码 / 商家编码 / 款号」后
  *        紧跟的字母数字串（平台将来加这一列，自动就能用）；
- *     L2 商品名末尾：≥4 位且含数字的字母数字串，按 `- _ / 空格` 切第一段
+ *     L2 商品名末尾：≥4 位且含数字的字母数字串，整段保留（横杠不切）
  *        （与商品列表、中控台同一套便道；用户 2026-10-31 说过「常常写在名字最后面」）。
  *   两档都拿不到 ⇒ 按钮显示「无货号」，**绝不复制半截内容**（抖店 2026-10-18 口径），
  *   同时把「名字末尾是什么」写进调试日志，方便下一轮收敛。
@@ -158,7 +158,8 @@
 
   var NOT_NAME = /^(到手价|售价|价格|已售|售出|库存|货号|规格|ID|时间|销量|佣金|预估)/;
   var ONLY_NUM = /^[\d\s.,:%\-+()（）#¥￥]+$/;
-  var LABELLED_CODE = /(?:货号|商品编码|商家编码|款号|SKU\s*编码)\s*[:：]?\s*([A-Za-z0-9][A-Za-z0-9._\-\/]{3,})/i;
+  // 行内标签词用真源共享表（货号 / 款号 / 商品编码 / 商家编码 / SKU编码 …）；
+  // 形态判定同样交真源。本模块不再自带叫法。
   // 商品 ID：微信小店的 ID 是 15~20 位纯数字，页面以「ID：10001816614795」形式给出。
   // 只认带标签的数字串 —— 不带标签的 6 位以上数字可能是价格、时间戳、佣金，
   // 猜错就是把别人的 ID 写进剪贴板，比取不到严重得多。
@@ -448,46 +449,35 @@
   }
 
   /**
-   * 取「第一个分隔符之前」那一段（与商品列表 headOf 同口径）：
-   *   `NE1C1142W-35-38` → `NE1C1142W`；`NE1C1142W` → 原样。
-   * 切完太短、夹中文、不含数字的，一律当取不到 —— 宁可空，不给半截。
+   * 归一一段编码：剥掉外层括号/引号与末尾括号说明，再交真源判形态。
+   * 形态判据（长度 / 字符集 / 纯数字下限 / 尺码排除）在 item-code.js，不在本文件回抄。
    */
   function headOf(raw) {
     var s = stripWrap(String(raw || '').trim());
     if (!s) return '';
-    var i = s.search(/[-_\/\s]/);
-    var head = i > 0 ? s.slice(0, i) : s;
-    head = head.replace(/[（(].*$/, '').trim();
-    if (head.length < 3 || head.length > 40) return '';
-    if (!/\d/.test(head)) return '';
-    if (/[\u4e00-\u9fa5]/.test(head)) return '';
-    return head;
+    s = s.replace(/[（(].*$/, '').trim();
+    if (typeof dycIsCodeLike !== 'function' || !dycIsCodeLike(s)) return '';
+    if (dycIsSizeOnly(s)) return '';
+    return s;
   }
 
   /**
-   * 名称末尾的款号（商品列表、中控台同一套便道）。
-   * ⚠️ 用正则取**结尾的字母数字串**，不能按空格切词 —— 真机名字常常是
-   *    「加厚打底衫NE1C1142W」这样中英文粘在一起，切词会拿不到。
+   * 名称末尾的款号：判据走真源 dycPickCodeFromName（3 位下限 / 斜杠复合 / 尺码排除）。
+   * 本文件只负责取到剔除扩展节点的干净文本。
    */
   function guessFromName(nameEl) {
     var t = textWithoutExt(nameEl);
     if (!t) return '';
-    var m = t.match(/([A-Za-z0-9][A-Za-z0-9\-_]*)\s*$/);
-    if (!m) return '';
-    var cand = m[1];
-    if (cand.length < 4) return '';
-    if (!/\d/.test(cand)) return '';
-    return headOf(cand);
+    if (typeof dycPickCodeFromName !== 'function') return '';
+    return dycPickCodeFromName(t);
   }
 
   /** 这一行的货号：行内带标签的编码 → 商品名末尾 */
   function codeOf(row, nameEl) {
     var text = textWithoutExt(row);
-    var m = text.match(LABELLED_CODE);
-    if (m && m[1]) {
-      var labelled = headOf(m[1]);
-      if (labelled) return { code: labelled, via: 'row' };
-    }
+    // 标签词用真源共享表；是否像货号由真源 dycFindOfficialInText 判定。
+    var labelled = dycFindOfficialInText(text);
+    if (labelled) return { code: labelled, via: 'row' };
     var fromName = guessFromName(nameEl);
     if (fromName) return { code: fromName, via: 'name' };
     return null;

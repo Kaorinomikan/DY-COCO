@@ -13,8 +13,8 @@
  *
  * 【货号从哪来 —— 权威源是 SKU 编码，三级取号】(2026-10-31 第三轮)
  *
- *   用户定口径:**货号 = 「规格/编码」弹层里商家 SKU 编码的第一个分隔符之前
- *   那一段**。例：SKU 编码 `NE1C1142W-35-38` → 货号 `NE1C1142W`。
+ *   用户定口径:**货号 = 商家 SKU 编码整段**（横杠是货号的一部分，不切段）。
+ *   例：SKU 编码 `Y8913-8` → 货号 `Y8913-8`。
  *   并补充事实:「常常会写在商品名最后面,但是有时候商品名漏写,但是 SKU
  *   一般不会」—— 所以名字是**便道**,SKU 才是准的。
  *
@@ -24,17 +24,17 @@
  *        sku 列表里的编码字段 —— 零点击、零闪烁、且是 SKU 的原文。
  *        (与取链接共用一套 walker;找不到对应关系就放弃,绝不猜。)
  *
- *     L2 商品名末尾「≥4 位且含数字」的字母数字串,并同样按分隔符切第一段。
+ *     L2 商品名末尾「≥4 位且含数字」的字母数字串,整段保留（横杠不切）。
  *        零点击,但**可能缺**(用户说的「商品名漏写」)、也可能写错。
  *        只在 L1 拿不到时用,拿来即用、不额外开面板。
  *
- *     L3 点开这一行的「规格/编码」弹层,读里面所有 SKU 编码,切第一段。
+ *     L3 点开这一行的「规格/编码」弹层,读里面所有 SKU 编码,整段保留。
  *        准,但面板会闪一下。**只在 L1/L2 都没有时**才走;读到后按商品 ID
  *        缓存 10 分钟,同一商品再点不再开面板。
  *
  *   拿不到就显示「无货号」并提示，**绝不复制半截内容**（沿用抖店 2026-10-18 的口径）。
  *
- *   ⚠️ 多个 SKU 的第一段不一致时（等于这一行的 SKU 编码规则本身不统一）:
+ *   ⚠️ 多个 SKU 编码不一致时（等于这一行的 SKU 编码规则本身不统一）:
  *      优先取与商品名末尾一致的那个,否则取出现次数最多的;不一致这件事
  *      会写进调试日志,不闷着。
  *
@@ -157,8 +157,7 @@
   var NOT_NAME = /^(到手价|售出|已售|库存|货号|规格|ID|时间|销量|佣金)/;
   var ONLY_NUM = /^[\d\s.,:%\-+()（）#¥￥]+$/;
 
-  // 货号 = SKU 编码第一个分隔符之前那段。半角/全角连字符与下划线、斜杠都算分隔符。
-  var SKU_SEP_RE = /[-－—–_＿／\/]/;
+  // 横杠/下划线/斜杠都是货号字符本身，不再按它们切段（2026-12-11 用户定）。
   // 组件数据里哪些键名算「SKU 编码」
   var SKU_KEY_RE = /^(sku_?code|sku_?sn|sku_?no|sku_?id|sku_?num|outer_?sku_?id|outer_?id|outer_?code|goods_?code|product_?code|merchant_?code|code)$/i;
   var SKU_GROUP_RE = /sku|spec|sale_?prop/i;
@@ -312,25 +311,17 @@
     return null;
   }
 
-  /* ---------- 取号：货号 = SKU 编码的第一段 ---------- */
+  /* ---------- 取号：货号 = SKU 编码整段 ---------- */
 
   /**
-   * 名称末尾推算款号:末尾「≥4 位且含数字」的字母数字串。
-   * 与抖店 copy-code.js 同口径 —— 纯英文字尾不当款号,必须含数字。
-   */
-  /**
-   * 从商品名末尾取货号候选。
-   * 入参可以是元素，也可以直接是名字文本（消息场景只拿得到字符串）。
+   * 从商品名末尾取货号候选：判据走真源 dycPickCodeFromName
+   * （3 位下限 / 斜杠复合 / 纯尺码排除）。入参可以是元素，也可以是名字文本。
    */
   function guessFromName(nameEl) {
     var t = (typeof nameEl === 'string') ? nameEl : textOf(nameEl);
     if (!t) return '';
-    var m = t.match(/([A-Za-z0-9][A-Za-z0-9\-_]*)\s*$/);
-    if (!m) return '';
-    var cand = m[1];
-    if (cand.length < 4) return '';
-    if (!/\d/.test(cand)) return '';
-    return cand;
+    if (typeof dycPickCodeFromName !== 'function') return '';
+    return dycPickCodeFromName(t);
   }
 
   /** 去掉外面包的括号/引号/顿号 —— 弹层里编码写作「(NE1C1142W-35-38)」 */
@@ -340,36 +331,26 @@
       .replace(/[\s）)\]】」"'，,、；;。]+$/, '');
   }
 
-  /** 像不像一个 SKU 编码:纯 ASCII、字母数字、含数字、不带中文 */
+  /** 像不像一个 SKU 编码：形态判据交真源 dycIsCodeLike（长度 / 字符集 / 纯数字下限 / 尺码排除） */
   function looksLikeSku(s) {
     var t = stripWrap(s);
-    if (!t || t.length < 4 || t.length > 48) return false;
-    if (/[\u4e00-\u9fa5\u3000-\u303f\uff00-\uffef]/.test(t)) return false;
-    if (!/^[A-Za-z0-9][A-Za-z0-9._\-\/]*$/.test(t)) return false;
-    if (!/\d/.test(t)) return false;
-    // 纯数字也放过,但要求 6 位以上 —— 弹层里「38」「90」这种规格数字不算编码
-    if (!/[A-Za-z]/.test(t)) {
-      if (!/^\d[\d._\-\/]*$/.test(t)) return false;
-      if (t.replace(/[^0-9]/g, '').length < 6) return false;
-    }
-    return true;
+    if (!t) return false;
+    if (typeof dycIsCodeLike !== 'function') return false;
+    if (dycIsSizeOnly(t)) return false;
+    return dycIsCodeLike(t);
   }
 
   /**
-   * 取「第一个分隔符之前」那一段。
-   * `NE1C1142W-35-38` → `NE1C1142W`；`NE1C1142W` → 原样。
-   * 切完太短、或夹中文的，一律当取不到（宁可空，不给半截）。
+   * 归一一段编码：剥掉外层括号/引号与末尾括号说明，再交真源判形态。
+   * `Y8913-8` → `Y8913-8`；末尾括号说明剥掉；不像编码返回 ''（宁可空，不给半截）。
    */
   function headOf(raw) {
     var s = stripWrap(String(raw || '').trim());
     if (!s) return '';
-    var i = s.search(SKU_SEP_RE);
-    var head = i > 0 ? s.slice(0, i) : s;
-    head = head.replace(/[（(].*$/, '').trim();
-    if (head.length < 3 || head.length > 40) return '';
-    if (!/\d/.test(head)) return '';
-    if (/[\u4e00-\u9fa5]/.test(head)) return '';
-    return head;
+    s = s.replace(/[（(].*$/, '').trim();
+    if (typeof dycIsCodeLike !== 'function' || !dycIsCodeLike(s)) return '';
+    if (dycIsSizeOnly(s)) return '';
+    return s;
   }
 
   /** 一组原始编码 → 去重后的货号列表（保持出现顺序） */
@@ -1665,7 +1646,7 @@
     wrap.style.setProperty('flex', '0 0 auto');
 
     var btnCode = makeBtn('货号', 44);
-    btnCode.title = '复制货号（SKU 编码第一段）';
+    btnCode.title = '复制货号（SKU 编码整段）';
     // 悬停时把这一行的货号显示在提示里 —— 不用点也能看清是多少
     btnCode.addEventListener('mouseenter', function () {
       if (btnCode.__dycPrev) return;

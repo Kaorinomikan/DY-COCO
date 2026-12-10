@@ -33,6 +33,7 @@ const window = {
   fetch: async () => new Response('{}')
 };
 const location = new URL('https://pgy.xiaohongshu.com/commerce/redlive/live_center_control');
+window.top = window;   // 顶层帧语义:探针按 window !== window.top 判定是否沙箱帧
 vm.runInNewContext(main, { window, location, URL, URLSearchParams, XMLHttpRequest: PageXHR });
 
 function send(id, credentials) {

@@ -423,6 +423,27 @@
   //                取 576 留 11px 余量(换字体/缩放也不会把末尾「关键词」切掉)
   const PILL_W = '576px';        // 胶囊展开态宽度
   const PILL_R = '26.4px';       // 胶囊圆角(= 直径一半,收拢时恰为正圆)
+  /* 形变动画常量(2026-12-11 二稿):展开与收拢共用 morphPill 一段代码,
+   * 但**时长刻意不同** —— 原因见下一行,不要再"统一"回去。 */
+  const MORPH_OPEN_MS = 300;                     // 展开:用户认可的原速,不动
+  /* 收拢:用户两次反馈「太快、没有从胶囊过渡到球的过程」。
+   * 300 → 460ms,并且内容层**跟着一起被挤小**(文字到 54% 才开始淡),
+   * 而不是一上来就空白 —— 看得见「搜索框被压成一枚球」才叫过渡。
+   * (展开是「长出内容」,收拢是「挤掉内容」;同样的毫秒数在这边就是不够看。) */
+  const MORPH_CLOSE_MS = 460;
+  const MORPH_EASE = 'cubic-bezier(.4,0,.2,1)';  // 两个方向同一条曲线(Material 标准)
+  /* 收拢后段三项(毫秒,总长 460):内容 250–380 淡出、
+   * 居中放大镜 320–460 淡入、整体透明度 340–460 落到圆钮那一档。
+   * 全都排在**后半程**,前半程专心演「胶囊变窄」。 */
+  const MORPH_CLOSE_CONTENT_DELAY = 250;
+  const MORPH_CLOSE_CONTENT_MS = 130;
+  const MORPH_CLOSE_GLYPH_DELAY = 320;
+  const MORPH_CLOSE_GLYPH_MS = 140;
+  const MORPH_CLOSE_ALPHA_DELAY = 340;
+  const MORPH_CLOSE_ALPHA_MS = 120;
+  const MORPH_OPEN_CONTENT_DELAY = 120;   // 展开:内容层 120ms 后淡入(150ms)
+  const MORPH_OPEN_CONTENT_MS = 150;
+  const MORPH_OPEN_GLYPH_MS = 150;        // 展开:居中放大镜立刻淡出
   // 二十二轮:两档全能搜索模式(2026-10-18 三档改两档)
   //   'none'   默认原生搜索 —— 回车走平台原生,全能只认按钮(缺省)
   //   'always' 默认全能搜索 —— 回车直接走全能扫描
@@ -487,7 +508,7 @@
    */
 
   // 五轮 UI 的状态(胶囊 + 正中下方按钮)
-  let pill = null;          // {root, inner, lens, prevBtn, nextBtn, countEl, input, clearBtn}
+  let pill = null;          // {root, inner, glyph, prevBtn, nextBtn, countEl, input, clearBtn}
   let uiState = 'hidden';   // hidden(什么都没有) | docked(按钮待命) | shown(胶囊展开)
 
   /* ★ 2026-10-18 修「页面还没进去，浮动按钮就常驻显示」（用户报的 bug）：
@@ -3481,6 +3502,15 @@
       '  display: flex; align-items: center; gap: 6px;',
       '  padding: 0 20px; box-sizing: border-box;',
       '}',
+      /* 居中放大镜(2026-12-11):胶囊缩到 52.8px 时,画面必须和圆钮一模一样 ——
+         展开的首帧、收拢的末帧都靠它在「白圆」上补出图标。
+         没有它,两端就是「空白白圆 ↔ 有图标的圆钮」的硬跳,正是用户说的掉帧感。 */
+      '#dyc-search-pill .dyc-sp-glyph {',
+      '  position: absolute; left: 0; top: 0; width: 100%; height: 100%;',
+      '  display: flex; align-items: center; justify-content: center;',
+      '  pointer-events: none; opacity: 0;',
+      '}',
+      '#dyc-search-pill .dyc-sp-glyph svg { display: block; }',
       '#dyc-search-pill button {',
       '  border: 0.5px solid rgba(0,0,0,.25); background: #ffffff; border-radius: 5px;',
       '  padding: 3px 8px; font-size: 12px; line-height: 1.4; color: #333333;',
@@ -3618,6 +3648,16 @@
       + '<span class="dyc-omni-text">全能搜索</span>';
     inner.appendChild(omniBtn);
     root.appendChild(inner);
+    /* 居中放大镜:与圆钮**同一份 SVG**(44 画布 / 48px 渲染、同样的描边),
+     * 只在「胶囊 = 圆」的两端出现。形变首尾两帧因此与圆钮逐像素一致,
+     * 交班那一帧看不出换了人(见 morphPill)。 */
+    const glyph = document.createElement('div');
+    glyph.className = 'dyc-sp-glyph';
+    glyph.innerHTML = '<svg width="48" height="48" viewBox="0 0 44 44" aria-hidden="true">'
+      + '<circle cx="20" cy="19.5" r="7" fill="none" stroke="#333333" stroke-width="2"/>'
+      + '<path d="M25 24.5L31 30.5" stroke="#333333" stroke-width="2" stroke-linecap="round"/>'
+      + '</svg>';
+    root.appendChild(glyph);
     document.body.appendChild(root);
     /* 浮层让位(2026-11-01，反馈 #126/#127):平台弹窗 / 抽屉 / 下拉面板盖住胶囊时
      * 自动隐藏，浮层关掉恢复。判定与心跳都在 overlay-guard.js，这里只登记节点;
@@ -3686,7 +3726,7 @@
       pillTouched();
       startOmniSearch(raw, input);
     });
-    return { root: root, inner: inner, prevBtn: prevBtn, nextBtn: nextBtn, countEl: countEl, input: input, clearBtn: clearBtn, searchBtn: searchBtn, omniBtn: omniBtn };
+    return { root: root, inner: inner, glyph: glyph, prevBtn: prevBtn, nextBtn: nextBtn, countEl: countEl, input: input, clearBtn: clearBtn, searchBtn: searchBtn, omniBtn: omniBtn };
   }
 
   function updatePillCount() {
@@ -3718,6 +3758,7 @@
       //   「关闭再开启」。已展开 → 只确保可见、内容不透明,不重放动画。
       if (pill.root.style.display !== 'block') pill.root.style.display = 'block';
       pill.inner.style.opacity = '1';
+      if (pill.glyph) pill.glyph.style.opacity = '0';   // 已展开:居中放大镜不该露头
       syncPillNavState();
       updatePillCount();
     } else {
@@ -3847,9 +3888,75 @@
   }
 
   /**
+   * 胶囊形变 —— expandPill / collapsePill 的**唯一实现**,两个方向同一段代码、
+   * 同一条曲线、同一套「两端与圆钮逐像素对齐」的收口,只有时长与分段不同。
+   *
+   * 展开(open=true,300ms):
+   *   0ms      宽度 52.8 → 576 起步;画面 = 白圆 + 居中放大镜(与圆钮一致)
+   *   0–150    居中放大镜淡出
+   *   120–270  内容层淡入
+   *
+   * 收拢(open=false,460ms;用户两次嫌快后定):
+   *   0–460    宽度 576 → 52.8(唯一的主戏,全程可看)
+   *   0–250    内容层**保持不透明**,跟着容器一起被挤窄 —— 看到的才是
+   *            「搜索框压成一枚球」,而不是一块空白白条在缩小
+   *   250–380  内容层淡出(此时已窄到只剩碎片)
+   *   320–460  居中放大镜淡入
+   *   340–460  整体透明度落到圆钮那一档(样式表 .55)
+   *   ⇒ 460ms 那一帧与圆钮逐像素一致,480ms 交班时看不到任何跳变。
+   *
+   * 起手统一「transition:none 写起点 → 强制一帧 → 挂过渡」:
+   * 保证每帧都有真实起点(收拢途中被展开打断也不会从半路跳)。
+   */
+  function morphPill(open, fabOpacityIn) {
+    const root = pill.root;
+    const inner = pill.inner;
+    const glyph = pill.glyph;
+    /* 圆钮当下的实际不透明度:悬停点开是 1,待命是 .55。
+     * 展开从这一档起手、收拢落到这一档,两端都不出现明暗跳变。
+     * 展开那次必须由调用方**趁圆钮还没隐藏**读好传进来(隐藏后只剩样式表的 .55)。 */
+    let fabOpacity = fabOpacityIn || '0.55';
+    if (!fabOpacityIn && fabEl) {
+      try {
+        const cs = window.getComputedStyle(fabEl);
+        if (cs && cs.opacity) fabOpacity = cs.opacity;
+      } catch (e) { /* 拿不到就按 .55 兜底 */ }
+    }
+    const widthMs = open ? MORPH_OPEN_MS : MORPH_CLOSE_MS;
+    const contentDelay = open ? MORPH_OPEN_CONTENT_DELAY : MORPH_CLOSE_CONTENT_DELAY;
+    const contentMs = open ? MORPH_OPEN_CONTENT_MS : MORPH_CLOSE_CONTENT_MS;
+    const glyphDelay = open ? 0 : MORPH_CLOSE_GLYPH_DELAY;
+    const glyphMs = open ? MORPH_OPEN_GLYPH_MS : MORPH_CLOSE_GLYPH_MS;
+    const alphaDelay = open ? 0 : MORPH_CLOSE_ALPHA_DELAY;
+    const alphaMs = open ? MORPH_OPEN_GLYPH_MS : MORPH_CLOSE_ALPHA_MS;
+    root.style.transition = 'none';
+    inner.style.transition = 'none';
+    if (glyph) glyph.style.transition = 'none';
+    if (open) {
+      // 起点:圆 + 居中放大镜 + 透明内容(上一轮收拢被打断时也一并复位)
+      root.style.width = BTN_SIZE;
+      root.style.opacity = fabOpacity;
+      if (glyph) glyph.style.opacity = '1';
+      inner.style.opacity = '0';
+    }
+    // 收拢不回写起点:当前布局就是起点(576 全宽、内容不透明)
+    void root.offsetWidth;   // 提交「无过渡的起点」
+    root.style.transition = 'width ' + widthMs + 'ms ' + MORPH_EASE
+      + ', opacity ' + alphaMs + 'ms ease ' + alphaDelay + 'ms';
+    root.style.opacity = open ? '1' : fabOpacity;
+    inner.style.transition = 'opacity ' + contentMs + 'ms ease ' + contentDelay + 'ms';
+    inner.style.opacity = open ? '1' : '0';
+    if (glyph) {
+      glyph.style.transition = 'opacity ' + glyphMs + 'ms ease ' + glyphDelay + 'ms';
+      glyph.style.opacity = open ? '0' : '1';
+    }
+    root.style.width = open ? PILL_W : BTN_SIZE;
+  }
+
+  /**
    * 展开:胶囊以 52.8px 圆的形态出现在按钮原位(与按钮一模一样,
-   * 肉眼看是「按钮变成搜索框」),然后宽度 52.8 → 400 从中心向
-   * 左右两侧同时撑开;放大镜从圆心滑到左端;输入区延迟淡入。
+   * 肉眼看是「按钮变成搜索框」),然后宽度 52.8 → 576 从中心向
+   * 左右两侧同时撑开;居中放大镜淡出、输入区延迟淡入(时间轴见 morphPill)。
    */
   function expandPill(opt) {
     // 2026-10-15 用户定:搜索后自动展开浮动框时**不抢光标**(光标留在原生框,
@@ -3873,47 +3980,45 @@
     }
     if (animTimer) { clearTimeout(animTimer); animTimer = null; }
     stopIdleTimer();   // 重新展开:旧计时作废(sticky 起步,点外部才重新裁决)
+    /* 圆钮此刻的不透明度(悬停点开 = 1,待命 = .55)必须先读再隐藏:
+     * 隐藏之后 getComputedStyle 只返回样式表的 .55,展开首帧会平白暗一下。 */
+    let fabOpacity = '';
+    try {
+      const cs = window.getComputedStyle(fabEl);
+      if (cs && cs.opacity) fabOpacity = cs.opacity;
+    } catch (e) { /* 拿不到就让 morphPill 用 .55 兜底 */ }
     hideFab(true);   // 瞬时隐藏:胶囊以同款圆形态接管,不能两个圆叠影
     pill.root.style.display = 'block';
-    // 起始态:52.8 圆 + 放大镜居中 + 输入区透明
-    pill.root.style.transition = 'none';
-    pill.root.style.width = BTN_SIZE;
-    pill.inner.style.transition = 'none';
-    pill.inner.style.opacity = '0';
-    void pill.root.offsetWidth;
-    // 形变:宽度从中心向左右两侧同时撑开
-    pill.root.style.transition = 'width .3s cubic-bezier(.4,0,.2,1)';
-    pill.root.style.width = PILL_W;
-    pill.inner.style.transition = 'opacity .15s ease .12s';
-    pill.inner.style.opacity = '1';
+    pill.root.style.pointerEvents = 'auto';
+    // 形变走 morphPill:与收拢同一段代码、同一条曲线、同一套收口
+    morphPill(true, fabOpacity);
     uiState = 'shown';
     // 聚焦但不引发任何容器滚动(五轮「不滚动容器」口径)
     if (wantFocus) {
       setTimeout(function () {
         try { pill.input.focus({ preventScroll: true }); }
         catch (e) { try { pill.input.focus(); } catch (e2) { /* 尽力而为 */ } }
-      }, 320);
+      }, MORPH_OPEN_MS + 20);
     }
   }
 
-  /** 收纳:与展开正相反,向中间收拢回圆后按钮才回来(避免叠影) */
+  /** 收纳:同一个 morphPill 的收拢方向(460ms,内容跟着一起被挤窄),收尾交班给圆钮 */
   function collapsePill() {
     if (uiState !== 'shown') return;
     uiState = 'docked';
     stopIdleTimer();   // 收缩后计时作废(下次点外部重新裁决)
-    pill.inner.style.transition = 'opacity .1s ease';
-    pill.inner.style.opacity = '0';
-    pill.root.style.transition = 'width .3s cubic-bezier(.4,0,.2,1)';
-    pill.root.style.width = BTN_SIZE;
+    if (!pill) return;
+    // 收缩途中不吞点击:此时圆钮还没回来,点到缩到一半的白条就当点空白页
+    pill.root.style.pointerEvents = 'none';
+    morphPill(false);
     if (animTimer) clearTimeout(animTimer);
     animTimer = setTimeout(function () {
       animTimer = null;
       if (uiState !== 'docked') return;   // 收拢期间被展开打断
+      // 此时宽度已是 52.8、画面与圆钮逐像素一致 ⇒ 这一刀切下去看不见
       pill.root.style.display = 'none';
-      pill.root.style.transition = 'none';
-      pill.root.style.width = PILL_W;   // 复位,下次展开从圆起步
       if (fabShouldShow()) showFab(false); else hideSearchUi();
-    }, 320);
+    }, MORPH_CLOSE_MS + 20);
   }
 
   // 2026-10-14 用户改口径:
@@ -3990,7 +4095,10 @@
     // 搜索按钮:跟随同一判据显隐(向下消失动效由 hideFab 处理)
     if (shouldShow) {
       if (!fabEl) buildFab();
-      if (uiState !== 'shown' && fabEl.style.display !== 'flex') {
+      // 收拢动画进行中(animTimer 还在)**不许抢跑**:圆钮这时冒出来会盖在
+      // 缩到一半的胶囊上,看着就是「突然蹦出个圆球」(用户报的收拢掉帧感之一)。
+      // 到点由 collapsePill 的收尾回调用同一判据放出,两处不重复显示。
+      if (uiState !== 'shown' && !animTimer && fabEl.style.display !== 'flex') {
         showFab();   // 带浮现动效
       }
     } else {

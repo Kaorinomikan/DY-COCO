@@ -38,7 +38,7 @@ catch (_) { ({ JSDOM } = require('C:/Users/79412/.workbuddy/binaries/node/worksp
 
 const ROOT = path.join(__dirname, '..');
 const read = (p) => fs.readFileSync(path.join(ROOT, p), 'utf8');
-const CODE = read('src/content/wx-window.js');
+const CODE = read('src/content/item-code.js') + '\n' + read('src/content/wx-window.js');
 
 let pass = 0;
 let fail = 0;
@@ -401,8 +401,8 @@ const click = (win, el) => el.dispatchEvent(new win.MouseEvent('click', { bubble
   console.log('\n【二·二】行内带标签的编码优先于名字末尾');
   const C = await boot({ rows: 2, inlineCode: true });
   click(C.win, C.groups[0].querySelector('[data-dyc-wxw-btn="code"]'));
-  check('行内「货号：AB12345-01」→ 复制 AB12345', () => {
-    assert.equal(C.copied[0], 'AB12345', '复制到 ' + C.copied[0]);
+  check('行内「货号：AB12345-01」→ 整段复制 AB12345-01', () => {
+    assert.equal(C.copied[0], 'AB12345-01', '复制到 ' + C.copied[0]);
   });
 
   console.log('\n【二·三】取不到就不复制（绝不复制半截）');

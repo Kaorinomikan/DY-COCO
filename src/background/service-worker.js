@@ -48,7 +48,7 @@
 // │ 发布会被直接中止。不需要靠人记。                                 │
 // └──────────────────────────────────────────────────────────────────┘
 // 全面整改：后台统一设置写入、私有历史与反馈来源截图，更新导入的开关定义。
-var DYC_BUILD = '26.12.10.5+sw64';
+var DYC_BUILD = '26.12.11.1+sw65';
 
 // classic worker，可以 importScripts（manifest 里没有设 type: module）
 importScripts('../shared/gitee.js', '../content/flags.js', '../shared/live-control-assets.js');
@@ -599,6 +599,23 @@ chrome.runtime.onMessage.addListener(function (msg, sender, sendResponse) {
     return true;
   }
 
+  // ---- 库存清零·网络监听 MAIN 直注(allFrames 版，2026-12-12) ----
+  // 沙箱子帧(wujie 微前端)里跑的业务请求，顶层注入看不到；arm 时由隔离世界
+  // 请后台把同一探针注进所有 frame。探针防重入 + 顶层判定，幂等无害。
+  if (msg.type === 'dyc:stockProbeMainFrames') {
+    var stockProbeFramesTabId = sender && sender.tab && sender.tab.id;
+    if (stockProbeFramesTabId === undefined || stockProbeFramesTabId === null) {
+      sendResponse({ ok: false, error: '读不到当前标签页' });
+      return false;
+    }
+    injectMainFileAllFrames(stockProbeFramesTabId, 'src/content/stock-net-probe-main.js').then(function () {
+      sendResponse({ ok: true });
+    }, function (e) {
+      sendResponse({ ok: false, error: (e && e.message) || String(e) });
+    });
+    return true;
+  }
+
   // ---- 微信小店·商品链接读取 MAIN 直注(2026-10-31 新增) ----
   // 同上一段的双通道思路：页面 CSP 可能拦 chrome-extension:// 的 script 标签,
   // 因此隔离世界同时请后台直注。探针侧自带防重入,两条都到也只会挂一套 hook。
@@ -609,6 +626,23 @@ chrome.runtime.onMessage.addListener(function (msg, sender, sendResponse) {
       return false;
     }
     injectMainFile(wxLinkTabId, 'src/content/wx-link-main.js').then(function () {
+      sendResponse({ ok: true });
+    }, function (e) {
+      sendResponse({ ok: false, error: (e && e.message) || String(e) });
+    });
+    return true;
+  }
+
+  // ---- 视频号粘贴加车·MAIN 中继 allFrames 直注(2026-12-12 新增) ----
+  // 业务请求只从 wujie 沙箱帧里发(四轮取样实证),请求中继必须进帧 ——
+  // 与上面 stockProbeMainFrames 同一套通道,只是文件不同。脚本防重入,双通道幂等。
+  if (msg.type === 'dyc:wxPasteMainFrames') {
+    var wxPasteTabId = sender && sender.tab && sender.tab.id;
+    if (wxPasteTabId === undefined || wxPasteTabId === null) {
+      sendResponse({ ok: false, error: '读不到当前标签页' });
+      return false;
+    }
+    injectMainFileAllFrames(wxPasteTabId, 'src/content/wx-cart-paste-main.js').then(function () {
       sendResponse({ ok: true });
     }, function (e) {
       sendResponse({ ok: false, error: (e && e.message) || String(e) });
@@ -972,6 +1006,27 @@ function injectMainFile(tabId, file) {
 
 function injectStockProbeMain(tabId) {
   return injectMainFile(tabId, 'src/content/stock-net-probe-main.js');
+}
+
+/**
+ * MAIN 直注（allFrames 版，2026-12-12）。
+ *
+ * 视频号助手页是 wujie 微前端：业务 JS 在子 iframe（empty.html）里发请求，
+ * 只注顶层永远抓不到（真机两份诊断实证）。allFrames 会把同一探针注进
+ * 所有 frame —— 探针自带防重入与顶层判定（window === top 时行为与旧版
+ * 完全一致），重复注入无副作用。老内核没有 chrome.scripting 时如实报错，
+ * 隔离世界还有「往子文档写 script 标签」那条路兜底。
+ */
+function injectMainFileAllFrames(tabId, file) {
+  if (chrome.scripting && chrome.scripting.executeScript) {
+    return chromeCb(function (done) {
+      chrome.scripting.executeScript(
+        { target: { tabId: tabId, allFrames: true }, world: 'MAIN', files: [file] },
+        done
+      );
+    }, 8000);
+  }
+  return Promise.reject(new Error('本内核没有 chrome.scripting,MAIN world 直注不可用'));
 }
 
 /**

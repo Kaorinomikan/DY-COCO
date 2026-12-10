@@ -45,7 +45,7 @@
  *   （格式：版本+r序号，序号 = 本版本的第几轮内容脚本改动）。
  *   自测 scripts/自测-素材页商品名与货号.js 会断言它存在且格式正确。
  * ========================================================== */
-var DYC_BUILD_TAG = '26.12.01.1+r23';
+var DYC_BUILD_TAG = '26.12.01.1+r25';
 try { window.__DYC_BUILD__ = DYC_BUILD_TAG; } catch (e) { /* 非 window 环境忽略 */ }
 
 /* ==========================================================
@@ -1665,6 +1665,34 @@ var DYC_FLAGS_META = [
     label: '全能搜索',
     desc: '搜索框右侧加按钮，点开就能自己搜商品。',
     note: '只在本页已加载的商品里找，不改平台结果。',
+    default: true,
+    pages: ['wxChannelsPlatform']
+  },
+  {
+    /* 在售商品行复制（2026-12-11 用户定稿，评审稿
+     * docs/design/视频号在售商品-复制货号与商品ID-评审稿.html）。
+     * 母版是橱窗 wxWindowCopyCode：商品ID 在左、货号在右；
+     * 商品ID 零点击读页面已渲染的值，货号按商品名末尾款号算。 */
+    key: 'wxOnsaleRowCopy',
+    group: 'wxChannels',
+    label: '复制货号与商品ID',
+    desc: '在售商品行添加「货号」「商品ID」按钮。',
+    note: '货号按商品名末尾款号取；取不到显示「无货号」。',
+    default: true,
+    pages: ['wxChannelsPlatform']
+  },
+  {
+    /* 粘贴加车（2026-12-12 用户令开工；评审稿 docs/design/视频号助手-粘贴加车-评审稿.html）。
+     * 一个入口粘贴混合内容（链接 / 商品ID / 货号 / 关键词），逐行判型分流，
+     * 直接调平台接口提交（不模拟点击、不开平台弹窗）。
+     * 限额（用户 12-12 补充定稿）：搜索通道一次最多加 2 个（关键词/货号/ID
+     * 都可能拉错，防泛拉整店）；链接点对点不设此限，最多 30 条；
+     * 款号多命中只报不加；口令与外站链接不支持。 */
+    key: 'wxCartPaste',
+    group: 'wxChannels',
+    label: '粘贴加车',
+    desc: '粘贴款号/商品ID/关键词/链接，自动分流加购物车。',
+    note: '搜索一次≤2个；链接≤30条；款号多命中不加。',
     default: true,
     pages: ['wxChannelsPlatform']
   }

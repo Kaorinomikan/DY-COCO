@@ -499,7 +499,7 @@
     }
     .upd-row {
       display: flex;
-      align-items: center;
+      align-items: baseline;
       justify-content: space-between;
       line-height: 2;
     }
@@ -514,7 +514,7 @@
     /* 版本号右侧的动作区：「回退」与「检查更新/安装更新」并排 */
     .upd-right {
       display: inline-flex;
-      align-items: center;
+      align-items: baseline;
       gap: 10px;
     }
     .upd-action {
@@ -549,11 +549,11 @@
     .upd-repos,
     .upd-links {
       display: inline-flex;
-      align-items: center;
+      align-items: baseline;
     }
     .upd-repos { gap: 6px; }
     .upd-links { gap: 10px; }
-    .upd-repo-label { color: #86909c; }
+    .upd-repo-label { font-size: 11px; color: #86909c; }
     .upd-feedback {
       font-size: 11px;      /* 2026-10-16 弹窗减噪:12 → 11px,与其他链接统一 */
       color: #ff7d00;

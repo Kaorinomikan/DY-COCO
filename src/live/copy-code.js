@@ -255,15 +255,18 @@
     var pageText = nearText || rowText;
     if (!pageText) return '';
 
-    // 标签取值：仅当页面自己确实写了「货号」二字才走（否则唯一的「货号」来自我们）
-    // 先试收窄范围，再退整行 —— 保证「平台货号在容器外」的老场景不会因此读不到
-    if (/货号/.test(nearText + ' ' + rowText) && typeof extractValueAfterLabel === 'function') {
+    // 标签取值：仅当页面自己确实写了共享标签词（货号 / 款号 / …，表在 item-code.js）
+    // 才走（否则唯一的「货号」来自我们自己的按钮文案）。先试收窄范围，再退整行 ——
+    // 保证「平台货号在容器外」的老场景不会因此读不到。
+    var LABELS_SRC = (typeof dycCodeLabels === 'function') ? dycCodeLabels() : '货号';
+    var LABEL_RE = new RegExp('(' + LABELS_SRC.replace(/\\s\*/g, ' ?') + ')');
+    if (LABEL_RE.test(nearText + ' ' + rowText) && typeof extractValueAfterLabel === 'function') {
       var tryScopes = (scope === row) ? [row] : [scope, row];
       for (var i = 0; i < tryScopes.length; i++) {
         try {
           var v = extractValueAfterLabel(tryScopes[i], '货号');
           if (!v) continue;
-          v = String(v).replace(/^货号\s*[:：]?\s*/, '').trim();
+          v = String(v).replace(new RegExp('^' + LABELS_SRC + '\\s*[:：]?\\s*'), '').trim();
           // 必须能在这两份「纯页面文本」之一里找到 —— 挡掉从自家按钮旁边刮来的值
           if (dycIsCodeLike(v) && (nearText.indexOf(v) > -1 || rowText.indexOf(v) > -1)) return v;
         } catch (e) { /* 尽力而为 */ }

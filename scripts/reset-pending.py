@@ -31,12 +31,18 @@
 import argparse
 import io
 import os
+import re
 import sys
 
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 TODO_FILE = os.path.join(REPO, "开发待办.md")
 
 SECTION_HEAD = "## 待推送"
+
+# 条目形态:① `### 标题` ② `- [新能力] …` 这类带分类标记的短横线行
+# (与 scripts/计点.sh 的识别规则保持一致 —— 12-07.4 那批只写了短横线,
+#  旧版这里把它当「无头残留」,于是说明行写成「0 项」)
+ITEM_MARK_RE = re.compile(r"^\[(新能力|既有能力|不计点|文档|流程|基建|脚本)\]")
 
 
 def read_text(path):
@@ -99,6 +105,8 @@ def main():
         s = ln.strip()
         if s.startswith("### "):
             items.append(s[4:])
+        elif s.startswith("- ") and ITEM_MARK_RE.match(s[2:]):
+            items.append(s[2:])                 # 带分类标记的短横线条目(见 ITEM_MARK_RE)
         if s.startswith(">") and "上一批" in s:
             old_note_dropped = True
         elif s and not s.startswith(">"):

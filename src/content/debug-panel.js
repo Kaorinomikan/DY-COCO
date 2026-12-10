@@ -21,8 +21,9 @@
  *      日常操作碍眼。开关打开 ≠ 现在就要看日志。
  *   ② **懒挂载 + 独立常驻** —— 打开后不随消息盒子收起而消失,面板自带「收起」按钮;
  *      点页面空白只收消息盒子,面板不动(用户 2026-10-18 定)。
- *   ③ **不覆盖消息盒子** —— 消息盒子固定在左下角 340px 宽,面板一律排在它右侧
- *      (left:348px),两者并排不叠。
+ *   ③ **不覆盖消息盒子** —— 2026-12-11 用户改口径:面板不再排在盒子右侧,
+ *      改成**压在它上面** —— 左对齐、同宽 340px,底边贴着盒子/消息列的最高点。
+ *      盒子长高(展开历史盒子、消息条往上摞)面板跟着抬高,永不重叠。
  *   ④ 固定 px + Shadow DOM 隔离 —— 注入式控件不随页面缩放变大小,也不被页面 CSS 污染
  *   ⑤ 日志双写 —— 面板上实时可见(人看) + 进 __dycDiag 轨迹缓冲(报告带走,AI 看)。
  *      面板未打开期间产生的日志先进内存缓冲(限 200 条),打开时一次性回填 ——
@@ -144,6 +145,7 @@
    *  省略 / false = **位置一并忘记**(调试模式被关掉),下次打开回默认位置。 */
   function teardown(keepPos) {
     if (drag) finishDrag();          // 拖动中被摘掉:先把 window 上的监听收干净
+    unbindResize();                  // 视口变化的高度上限监听一并收掉
     var host = document.getElementById(HOST_ID);
     if (host && host.parentNode) host.parentNode.removeChild(host);
     shadow = null;
@@ -163,83 +165,123 @@
    * ========================================================== */
 
   // 选择器一律单行写 —— 降级模式(见 buildHost)要靠正则给每条规则加 host 前缀。
+  //
+  // 配色(2026-12-11 用户第三轮定稿「方案 I」):
+  //   ①「真正出现文字的地方必须纯白」—— 面板底、标题栏底、日志区底、降级文本框底
+  //      一律 #ffffff,不许整块染浅色(前几版浅蓝/浅绿/浅紫整块染底被否)。
+  //   ②颜色只放在不当文字载体的地方 —— 顶部一条 2px 紫渐变细线、标题前小方块、
+  //      「已开启」徽标、主按钮、各级描边。
+  //   ③色相刻意避开消息盒子(米白 + 靛蓝头),用紫 #6d4fd6,同屏不混。
+  //   更早被否的两版:深灰底(#22252c)终端配色;白底 + 靛蓝(与消息盒子同色系)。
+  //
+  // 开合动效(2026-12-11 用户第二次改口径「不要下坠」):
+  //   只用**淡入淡出**,不带任何位移 —— 面板不再从下往上浮、也不向底边沉。
+  //   起因:上一版收起时 translateY(16px) 下沉,用户说像一块东西掉下去;
+  //   展开那半段位移也一起删掉,免得出现「先冒出来再落位」的错觉。
+  //   两段都很短(.14s),看起来是「一下就出现了」,不与消息盒子抢时序。
   var CSS = `
 .panel {
   all: initial;
+  position: relative;
   display: flex;
   flex-direction: column;
   box-sizing: border-box;
   width: 100%;
   max-height: 520px;
-  max-height: min(520px, calc(100vh - 50px));
+  max-height: var(--dyb-panel-max, min(520px, calc(100vh - 50px)));
   overflow-y: auto;
-  background: #22252c;
-  color: #e7e9ee;
+  background: #ffffff;
+  color: #1f2329;
   font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Microsoft YaHei", sans-serif;
   font-size: 12px;
   line-height: 1.7;
-  padding: 0 16px 16px;
-  border: 1px solid #3b3e47;
-  border-radius: 12px;
-  box-shadow: 0 12px 34px rgba(0,0,0,.15), 0 2px 8px rgba(0,0,0,.1);
+  padding: 0 14px 14px;
+  border: 1px solid #e5e0f2;
+  border-radius: 14px;
+  box-shadow: 0 18px 38px rgba(52,35,96,.16), 0 2px 8px rgba(52,35,96,.06);
+  animation: dyb-panel-in .14s ease;
+}
+/* 顶部紫渐变细线:绝对定位,压在标题栏白底之上,不占文字空间 */
+.panel::before {
+  content: ''; position: absolute; left: 0; right: 0; top: 0; height: 2px;
+  background: linear-gradient(90deg, #6d4fd6, #b39bee);
+}
+@keyframes dyb-panel-in {
+  from { opacity: 0; }
+  to   { opacity: 1; }
+}
+.panel.is-closing {
+  animation: none;
+  opacity: 0;
+  transition: opacity .14s ease;
 }
 .panel * { box-sizing: border-box; }
 .head {
   flex: none;
   display: flex; align-items: center; justify-content: space-between;
-  gap: 8px; margin: 0 -16px 12px; padding: 12px 16px;
-  border-bottom: 1px solid #343740;
+  gap: 8px; margin: 0 -14px 11px; padding: 12px 14px;
+  background: #ffffff;
+  border-bottom: 1px solid #f1eef9;
+  border-radius: 13px 13px 0 0;
   cursor: move; user-select: none; -webkit-user-select: none; touch-action: none;
 }
-.title { display: flex; align-items: center; gap: 8px; font-size: 14px; font-weight: 500; }
-.title::before { content: ''; flex: none; width: 7px; height: 7px; border-radius: 50%; background: #f5a15c; box-shadow: 0 0 0 4px rgba(245,161,92,.07); }
-.active { font-size: 11px; font-weight: 400; color: #b5bac6; }
-.close {
-  flex: none; padding: 3px 4px; font-size: 12px;
-  cursor: pointer; background: transparent; color: #aeb4c1;
-  border: 1px solid transparent; border-radius: 7px; font-family: inherit;
-  line-height: 18px;
+.title { display: flex; align-items: center; gap: 8px; font-size: 13px; font-weight: 600; letter-spacing: .2px; }
+.title::before { content: ''; flex: none; width: 7px; height: 7px; border-radius: 2px; background: #6d4fd6; }
+.active {
+  font-size: 10px; font-weight: 500; line-height: 16px; padding: 0 7px;
+  color: #6d4fd6; border: 1px solid rgba(109,79,214,.3); border-radius: 999px;
+  margin-left: 2px; white-space: nowrap;
 }
-.close::after { content: '\\2304'; margin-left: 6px; }
-.close:hover { background: #393e49; color: #e7e9ee; }
-.hint { flex: none; color: #a9afbd; margin-bottom: 12px; }
+.close {
+  flex: none; display: flex; align-items: center; gap: 3px;
+  height: 26px; padding: 0 9px 0 10px; font-size: 12px;
+  cursor: pointer; background: transparent; color: #7c8595;
+  border: 1px solid #e7e1f5; border-radius: 8px; font-family: inherit;
+  line-height: 1;
+}
+.close svg { width: 12px; height: 12px; display: block; }
+.close:hover { background: #f5f3fc; color: #1f2329; border-color: #ded6f2; }
+.hint { flex: none; color: #8a93a3; font-size: 11px; margin-bottom: 9px; }
 .log {
-  flex: 1 1 auto; min-height: 60px; max-height: 240px; overflow-y: auto;
-  padding: 12px; background: #191c22; border-radius: 8px;
-  border: 1px solid #31353e; color: #d6d9e1; line-height: 1.85;
+  flex: 1 1 auto; min-height: 60px; max-height: 200px; overflow-y: auto;
+  padding: 9px 12px; background: #ffffff; border-radius: 10px;
+  border: 1px solid #f1eef9; color: #2b3140; line-height: 1.8;
   font-family: Consolas, Monaco, "Microsoft YaHei", monospace;
   overflow-wrap: anywhere; word-break: break-word; scrollbar-width: thin;
-  scrollbar-color: #505662 #191c22;
+  scrollbar-color: #d8d2ec transparent;
 }
 .log-line { display: flex; align-items: baseline; gap: 8px; }
-.log-time { flex: none; color: #949cab; font-variant-numeric: tabular-nums; }
+.log-time { flex: none; color: #9aa3b3; font-variant-numeric: tabular-nums; }
 .log-text { min-width: 0; white-space: pre-wrap; }
-.log .dim { color: #a9afbd; }
-.btns { flex: none; margin-top: 14px; display: flex; flex-wrap: wrap; gap: 8px; }
+.log .dim { color: #9aa3b3; }
+.btns { flex: none; margin-top: 11px; display: flex; flex-wrap: wrap; gap: 8px; }
 .btns button {
-  flex: 1 1 180px; min-width: 0; padding: 8px 10px; font-size: 12px;
-  cursor: pointer; background: #2c3039; color: #d6d9e1;
-  border: 1px solid #424651; border-radius: 7px; font-family: inherit; line-height: 20px;
+  flex: 1 1 128px; min-width: 0; padding: 6px 10px; font-size: 12px;
+  cursor: pointer; background: #f7f5fd; color: #2b3140;
+  border: 1px solid #e7e1f5; border-radius: 8px; font-family: inherit; line-height: 18px;
 }
-.btns button:hover { background: #393e49; border-color: #626875; }
-.btns #dyb-debug-report { color: #ffc99e; background: #45352c; border-color: #72513b; }
-.btns #dyb-debug-report:hover { background: #554031; border-color: #a8744d; }
-.btns #dyb-debug-clear { background: transparent; color: #b4bac7; border-color: #383d47; }
-.btns #dyb-debug-clear:hover { background: #393e49; }
-.panel button:focus-visible { outline: 2px solid #f5a15c; outline-offset: 2px; }
+.btns button:hover { background: #f0edfa; border-color: #ded6f2; }
+.btns #dyb-debug-report { color: #ffffff; background: #6d4fd6; border-color: #6d4fd6; font-weight: 600; }
+.btns #dyb-debug-report:hover { background: #5c41c0; border-color: #5c41c0; }
+.btns #dyb-debug-clear {
+  flex: 0 0 auto; margin-left: auto; line-height: 18px;
+  background: transparent; color: #8a93a3; border-color: transparent;
+}
+.btns #dyb-debug-clear:hover { background: #f5f3fc; color: #1f2329; }
+.panel button:focus-visible { outline: 2px solid #6d4fd6; outline-offset: 2px; }
 .btns button:disabled { opacity: .6; cursor: default; }
 .msg {
   flex: none;
   margin-top: 12px; font-size: 12px; line-height: 1.6;
-  color: #b6c0d1; overflow-wrap: anywhere;
+  color: #5c6678; overflow-wrap: anywhere;
 }
-.msg.ok { color: #8ed6ad; }
-.msg.err { color: #ff9b9b; }
+.msg.ok { color: #12805c; }
+.msg.err { color: #cf3f3f; }
 .msg[hidden] { display: none; }
 .fallback {
   flex: none;
   display: block; width: 100%; margin-top: 10px; min-height: 140px;
-  background: #191c22; color: #e7e9ee; border: 1px solid #424651;
+  background: #ffffff; color: #2b3140; border: 1px solid #e7e1f5;
   border-radius: 8px; padding: 12px; font-family: Consolas, Monaco, monospace; font-size: 12px;
   resize: vertical;
 }
@@ -271,21 +313,23 @@
   function buildHost() {
     var host = document.createElement('div');
     host.id = HOST_ID;
+    // 自家 UI 根上带 data-dyc-skip：调试日志里的文本（常含「商品ID」等词）
+    // 不许被锚点扫描认成平台搜索框（2026-12-11 消息盒子事故）
+    host.setAttribute('data-dyc-skip', '1');
 
-    // 位置(2026-10-18 用户定「不覆盖消息盒子」):
-    //   消息盒子固定在左下角、宽 340px、底 34px。面板左缘让到 348px(340 + 8 间距),
-    //   右对齐同一底边 —— 两者左右并排,谁也不压谁。原实现 left:0 会整块盖住盒子。
-    // 宽度:基准 460px,再用 max-width 跟视口联动 —— 窗口被拉窄时自动收缩,
-    //   不会有一截伸出屏幕外点不到(用 calc 而非在 JS 里量一次,
-    //   是因为用户随时可能改窗口大小,量一次只会得到打开那一刻的值)。
+    // 位置(2026-12-11 用户二次改口径,取代 2026-10-18 的「排在盒子右侧」):
+    //   面板**压在消息盒子上方**,左对齐、同宽 340px(与 .dyb-history 一致),
+    //   底边由 placeAboveBox() 在打开那一刻量一次盒子高度算出来,之后冻结
+    //   (盒子再怎么变都不带动面板,见七之二)。
+    //   这里给的 bottom:34px 只是挂载瞬间的兜底,placeAboveBox() 会立刻覆盖。
     //
     // z-index 刻意比状态条(2147483647)低 1:
     //   消息条从标记背后往右滑出,长的会越到面板这片区域。让消息条压在上面,
     //   它会像 toast 一样飘过面板;若反过来(面板更高),消息条就被面板切掉半截,
     //   看着像渲染坏了。面板本身仍可点,只是让出路权。
     host.style.cssText = [
-      'position:fixed', 'bottom:34px', 'left:348px',
-      'width:460px', 'max-width:calc(100vw - 356px)',
+      'position:fixed', 'bottom:34px', 'left:0',
+      'width:340px', 'max-width:calc(100vw - 16px)',
       'z-index:2147483646'
     ].join(';');
 
@@ -310,7 +354,13 @@
     panel.innerHTML = ''
       + '<div class="head">'
       +   '<span class="title">调试模式<span class="active">已开启</span></span>'
-      +   '<button type="button" class="close" id="dyb-debug-close">收起</button>'
+      // 收起按钮(2026-12-11):图标换成**向下**的矢量折角,与展开/收起动效同向。
+      //   原先这里靠 CSS 的 content 拼字符「⌄」(U+2304)当箭头 —— 它来自 Symbol 区,
+      //   回退字体不同、基线与字号都不受控,渲染出来是一截歪斜的「下滑箭头」。
+      +   '<button type="button" class="close" id="dyb-debug-close" title="收起面板">收起'
+      +     '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8"'
+      +     ' stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 6l4 4 4-4"/></svg>'
+      +   '</button>'
       + '</div>'
       + '<div class="hint">日志实时显示 · 按住标题栏可拖动</div>'
       + '<div class="log" id="dyb-debug-log" role="log" aria-label="调试日志"></div>'
@@ -991,6 +1041,98 @@
   }
 
   /* ==========================================================
+   * 七之二、默认位置:打开那一刻量一次,之后**冻结**(2026-12-11 用户改口)
+   *
+   * 用户口径(第二次修订):
+   *   ① 面板压在消息盒子上方、左对齐、与盒子同宽(340px),不挡盒子;
+   *   ② 出场位置以**打开那一刻**的盒子高度为准;
+   *   ③ 之后消息盒子怎么变(展开/收起/叠消息)都**不许再带动面板** ——
+   *      关掉盒子时面板原地不动,两个面板的状态互相独立。
+   *
+   * 所以这里没有观察器、没有重算:
+   *   上一版挂 ResizeObserver + MutationObserver 让面板跟着盒子涨,副作用是
+   *   盒子一收起(display:none、rect 归零)面板就往下跳一格,用户看到的是
+   *   「一关消息盒子,调试框自己往下掉」。改成一次性定位后这条路彻底断掉。
+   *
+   * 为什么取两者顶点的较高者:
+   *   消息列在流里,消息越多状态条越高;历史盒子是 position:absolute,
+   *   浮在状态条上方、**不撑**状态条的高度 —— 只量其中一个都会算漏。
+   * ========================================================== */
+
+  var PANEL_WIDTH = 340;   // 与 msgbox.css 里 .dyb-history 的 width 对齐(同一产品或一起改)
+  var PANEL_GAP = 10;      // 面板底边与盒子顶端之间留的空隙
+  var DEFAULT_BOTTOM = 34; // 量不到盒子时的兜底底距(= 贴状态条原位)
+
+  /** 消息盒子(状态条 / 历史盒子)最高点的屏幕 y;量不到返回 null */
+  function boxTopEdge() {
+    var bar = document.getElementById('dyb-status-bar');
+    if (!bar) return null;
+    var top = null;
+    var r = bar.getBoundingClientRect();
+    // 状态条高度为 0 说明还没渲染(或整条隐藏),别拿 0 当真值
+    if (r && r.height > 1) top = r.top;
+    var h = bar.querySelector('.dyb-history');
+    if (!h) return top;
+
+    // ★ 历史盒子「已 display:flex 但还没加 is-open」的那一刻尺寸不能用 rect 量：
+    //   msgbox.css 里未展开是 transform: scale(0)（原点 0 100%），rect 宽高全 0、
+    //   top 就贴在底边 —— 会被当成「没有盒子」，面板落到底下去，随后被展开的
+    //   盒子整块盖住（状态条 z-index 比面板高 1）。
+    //   而面板必须在这一刻定位置（与盒子同帧出场，不能等 220ms 的弹出动画）。
+    //   解法：改用**布局尺寸** offsetHeight / offsetTop —— 它们不受 transform 影响，
+    //   未展开时拿到的就是最终高度，位置也已经是放大到 1 时的顶点。
+    var hh = h.offsetHeight;
+    if (r && hh > 1) {
+      var layoutTop = r.top + h.offsetTop;
+      if (top === null || layoutTop < top) top = layoutTop;
+      return top;
+    }
+    // 兜底：布局尺寸拿不到（元素未挂布局）时才退回 rect
+    var hr = h.getBoundingClientRect();
+    if (hr.height > 1 && (top === null || hr.top < top)) top = hr.top;
+    return top;
+  }
+
+  /** 高度上限只跟**视口剩余空间**走(盒子撑到半屏时面板自己收窄、内部滚动,绝不顶出屏幕) */
+  function limitPanelHeight(bottom) {
+    if (!hostEl) return;
+    var b = (typeof bottom === 'number' && isFinite(bottom) && bottom >= 0) ? bottom : DEFAULT_BOTTOM;
+    var room = window.innerHeight - b - 12;
+    try { hostEl.style.setProperty('--dyb-panel-max', Math.max(200, room) + 'px'); } catch (e) {}
+  }
+
+  /** 定一次位置:悬在盒子上方。拖过(pos 非空)就尊重用户手动摆的位置。
+   *  只在 openPanel 里调 —— 这是「冻结」的唯一写入点。 */
+  function placeAboveBox() {
+    if (!hostEl || pos) return;
+    var top = boxTopEdge();
+    var bottom = top === null ? DEFAULT_BOTTOM : Math.round(window.innerHeight - top + PANEL_GAP);
+    if (!(bottom > 0)) bottom = DEFAULT_BOTTOM;
+
+    hostEl.style.left = '0px';
+    hostEl.style.top = 'auto';
+    hostEl.style.bottom = bottom + 'px';
+    limitPanelHeight(bottom);
+  }
+
+  /** 窗口尺寸变了才动,且**只改高度上限、不重新定位** ——
+   *  重新定位就要重量盒子,那又把面板和盒子绑回去了。 */
+  function onWinResize() {
+    if (!hostEl || pos) return;
+    var b = parseFloat(hostEl.style.bottom);
+    limitPanelHeight(isFinite(b) ? b : DEFAULT_BOTTOM);
+  }
+
+  function bindResize() {
+    window.removeEventListener('resize', onWinResize);
+    window.addEventListener('resize', onWinResize);
+  }
+
+  function unbindResize() {
+    window.removeEventListener('resize', onWinResize);
+  }
+
+  /* ==========================================================
    * 八、挂载(懒挂载,2026-10-18 改)
    *
    * 打开面板的唯一入口是**点左下角标记**。开关拨开不再自动挂:
@@ -1033,6 +1175,7 @@
     if (!bar) {
       bar = document.createElement('div');
       bar.id = 'dyb-status-bar';
+      bar.setAttribute('data-dyc-skip', '1');
       bar.className = 'dyb-status-bar--debug';
       var fresh = document.createElement('div');
       fresh.className = 'dyb-badge dyb-badge--debug';
@@ -1096,9 +1239,12 @@
     // 窗口尺寸那套校正派不上用场。这里再夹一次,是因为「收起」期间
     // 用户可能把窗口拉小了,沿用旧坐标会整块跑到视口外。
     if (pos) {
-      pos = clampPos(pos.left, pos.top, hostEl.offsetWidth || 460,
+      pos = clampPos(pos.left, pos.top, hostEl.offsetWidth || PANEL_WIDTH,
         window.innerWidth, window.innerHeight);
       applyPos(hostEl, pos);
+    } else {
+      // 没拖过 ⇒ 默认悬在消息盒子上方,高度以**此刻**的盒子为准,量完就冻结
+      placeAboveBox();
     }
 
     // 面板内点击不外溢(2026-10-18):dialog.js 在 document 上挂「点盒子外面
@@ -1109,6 +1255,7 @@
 
     bindButtons();
     bindDrag();
+    bindResize();
     flushLogBuf();
     debugLog('调试面板已打开');
     return true;
@@ -1116,13 +1263,28 @@
 
   /** 收起面板(点面板自带的「收起」按钮)。调试态不变,后续日志重新进缓冲。
    *  teardown(true) = **保留拖动位置** —— 收起不等于关调试模式,再点标记回来
-   *  应该还在原处;只有关调试模式才算「归位」(那条路径走 teardown() 无参)。 */
+   *  应该还在原处;只有关调试模式才算「归位」(那条路径走 teardown() 无参)。
+   *
+   *  2026-12-11 二次修订:只播 .14s 的**淡出**再摘节点 —— 不带任何位移。
+   *  上一版是往下沉(translateY)收进盒子,用户明确「不要下坠」。
+   *  重复点也安全:节点已摘就静默返回。
+   */
+  var CLOSE_ANIM_MS = 140;
+
   function closePanel() {
-    if (!document.getElementById(HOST_ID)) return;
-    teardown(true);
-    // 面板已看过的日志不必在下次打开时重复倒一遍;
-    // 已进诊断内核的部分不受影响(报告照旧带着)。
-    logBuf = [];
+    var host = document.getElementById(HOST_ID);
+    if (!host) return;
+    var root = shadow || host;
+    var panel = root.querySelector('.panel');
+    if (!panel || panel.classList.contains('is-closing')) { teardown(true); logBuf = []; return; }
+
+    panel.classList.add('is-closing');
+    setTimeout(function () {
+      teardown(true);
+      // 面板已看过的日志不必在下次打开时重复倒一遍;
+      // 已进诊断内核的部分不受影响(报告照旧带着)。
+      logBuf = [];
+    }, CLOSE_ANIM_MS);
   }
 
   function panelOpen() {
@@ -1158,7 +1320,17 @@
     if (now - lastBadgeClick < 250) return;
     lastBadgeClick = now;
 
-    if (!panelOpen()) openPanel();
+    // 2026-12-11 用户定「两个框同时弹出」:
+    //   本处理在捕获阶段,早于 dialog.js 展开历史盒子 —— 若此刻就挂面板,
+    //   量到的是**还没展开**的盒子顶点,面板先落在低处,等下一次重算才抬到
+    //   盒子头上,看起来就是「盒子先弹、调试框慢悠悠跟上」。
+    //   丢到下一帧:那一帧 dialog.js 已把盒子 display:flex(尺寸可量),
+    //   面板与盒子在同一帧一起画出来,不再有先后。
+    if (!panelOpen()) {
+      window.requestAnimationFrame(function () {
+        if (!panelOpen()) openPanel();
+      });
+    }
   }
 
   try {

@@ -98,6 +98,10 @@ async function exercise(url) {
     assert.ok(badge.classList.contains('dyb-badge--debug'), url + ' 打开调试即时变色');
     assert.ok(!w.dybDebugPanel.isOpen(), '开关开启不自动展开');
     badge.click();
+    // 2026-12-11 用户定「消息盒子和调试面板同时弹出」：面板延到下一帧才挂 ——
+    // 那一帧 dialog.js 已把历史盒子 display:flex，能量到展开后的真实高度，
+    // 两个框同一帧画出来。所以这里必须等一帧再断言，且只需一帧。
+    await new Promise(resolve => w.requestAnimationFrame(resolve));
     assert.ok(w.dybDebugPanel.isOpen(), url + ' 点击可打开调试面板');
     const panel = w.document.querySelector('#dyb-debug-panel');
     const sample = (panel.shadowRoot || panel).querySelector('#dyb-debug-netarm');
