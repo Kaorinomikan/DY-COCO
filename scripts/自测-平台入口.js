@@ -33,7 +33,7 @@ const REQUIRED = [
   ['live', 'https://buyin.jinritemai.com/dashboard/live/control'],
   ['shop', 'https://fxg.jinritemai.com/ffa/g/list'],
   ['wxTalent', 'https://store.weixin.qq.com/talent/home?from=platform'],
-  ['wxTalent', 'https://channels.weixin.qq.com/platform'],
+  ['wxChannels', 'https://channels.weixin.qq.com/platform'],
   ['xhsLive', 'https://pgy.xiaohongshu.com/commerce/redlive/live_center_control'],
   ['xhsShop', 'https://ark.xiaohongshu.com/app-system/home']
 ];
@@ -212,12 +212,15 @@ async function test(name, fn) {
     f.close();
   });
 
-  await test('微信段：带货助手两枚（主页 + 视频号中控台）并排，微信小店卡没有', async () => {
+  await test('微信段：视频号助手一枚（中控台）、带货助手一枚（主页），两卡各归各的', async () => {
     const f = fixture('https://store.weixin.qq.com/shop');
     await flush();
-    const links = f.linksIn('wxTalent');
-    assert.equal(links.length, 2, '「带货助手」卡应有 2 枚按钮');
-    assert.deepEqual(links.map((a) => a.getAttribute('href')), [REQUIRED[2][1], REQUIRED[3][1]]);
+    const ch = f.linksIn('wxChannels');
+    assert.equal(ch.length, 1, '「视频号助手」卡应有 1 枚按钮');
+    assert.deepEqual(ch.map((a) => a.getAttribute('href')), [REQUIRED[3][1]]);
+    const talent = f.linksIn('wxTalent');
+    assert.equal(talent.length, 1, '「带货助手」卡应有 1 枚按钮');
+    assert.deepEqual(talent.map((a) => a.getAttribute('href')), [REQUIRED[2][1]]);
     assert.equal(f.linksIn('wx').length, 0, '「微信小店」卡这次没有对应页面，不该有按钮');
     assert.deepEqual(f.errors, []);
     f.close();

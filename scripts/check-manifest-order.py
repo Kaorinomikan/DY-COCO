@@ -79,6 +79,9 @@ SHARED_TOOLS = {
     'src/content/compass-live-flag.js',
     'src/content/compass-screen-flag.js',
     'src/content/compass-product-flag.js',
+    # 素材页脚本包的在场标记(2026-12-08):同上 —— 紧跟 flags.js、早于其余脚本。
+    # 它缺席时素材页只能靠商品列表模块串页干活(整页上下跳),见 live-agent RE_CREATIVE。
+    'src/content/creative-flag.js',
     # 拖拽闸门(2026-11-05 补录):feed 拖拽期让路的公共判据,必须早于所有使用方
     # (name-wrap / copy-code),否则拖拽时观察者被每帧唤醒、补涂跟着每帧跑。
     'src/content/drag-gate.js',

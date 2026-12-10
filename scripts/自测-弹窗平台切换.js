@@ -100,7 +100,9 @@ check('认领的都是真实存在的分组（防拼写错误）', () => {
 check('抖音和微信各自保留专属分组，均可访问通用组', () => {
   assert.equal(Array.from(groupsOf('dy')).sort().join(','), 'live,other,shared,shop');
   // 2026-12-01：带货助手（达人侧）从「微信小店」拆出独立卡片，顺序即卡片上下顺序。
-  assert.equal(Array.from(groupsOf('wx')).join(','), 'wx,wxTalent,shared');
+  // 2026-12-10：视频号助手（channels.weixin.qq.com）再从带货助手拆出，
+  // 用户令「放在微信小店的下方」⇒ 顺序 微信小店 → 视频号助手 → 带货助手。
+  assert.equal(Array.from(groupsOf('wx')).join(','), 'wx,wxChannels,wxTalent,shared');
 });
 check('同一平台内分组配色不重复（两张卡不能看起来像一类）', () => {
   // 2026-12-01：带货助手首版用 teal，与「微信小店」的 green 墨色几乎同色

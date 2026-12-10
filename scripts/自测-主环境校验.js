@@ -67,6 +67,18 @@ async function test(name, fn) {
 
 const probe = loadMainScript('content/stock-net-probe-main.js');
 const tick = () => new Promise((r) => setTimeout(r, 0));
+/* 回执走 window.postMessage，派发时机由 JS 事件循环决定：只 await 一拍偶尔
+ * 会抢在消息落地之前断言（2026-12-10 实测同一份代码时红时绿，主干上也会红）。
+ * 这里改成「最多等 1 秒，拿到就返回」，断言本身一个字没放宽。 */
+const waitFor = async (fn, ms = 1000) => {
+  const until = Date.now() + ms;
+  for (;;) {
+    const v = fn();
+    if (v) return v;
+    if (Date.now() > until) return null;
+    await tick();
+  }
+};
 
 (async () => {
 
@@ -119,7 +131,8 @@ await test('本窗口发、但目标是站外域名 → 拒绝并回一条明确
   sendTo(probe.win, Object.assign({}, CMD, { id: 9, url: 'https://evil.example.com/steal' }), probe.win);
   assert.equal(probe.hits.xhr, before, '不该向站外发请求');
   await tick();   // 回执走 window.postMessage，异步派发
-  const reply = probe.hits.replies.slice(beforeReplies).find((r) => r.type === 'sendResult' && r.id === 9);
+  const reply = await waitFor(() =>
+    probe.hits.replies.slice(beforeReplies).find((r) => r.type === 'sendResult' && r.id === 9));
   assert.ok(reply, '应回一条 sendResult，别让调用方干等超时');
   assert.equal(reply.status, 0);
   assert.match(reply.text, /允许范围/);

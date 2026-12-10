@@ -168,7 +168,8 @@ const FN_NAMES = [
   'lockHeight', 'relock',
   'restoreColumns', 'cellOf', 'noteFact', 'releaseOneWidth', 'releaseWidthCaps',
   'restoreCaps', 'widenNameColumn', 'onHoverIn', 'onHoverOut', 'bindHover', 'unbindHover',
-  'rowAlive', 'collectRows', 'scan'
+  'rowAlive', 'collectRows', 'scan',
+  'hrefNow', 'inScope', 'leaveScope'
 ];
 const VAR_NAMES = [
   'MARK', 'SCAN_DEBOUNCE', 'SCAN_MAX_WAIT', 'BOOT_DELAYS', 'NODE_BUDGET',
@@ -177,12 +178,26 @@ const VAR_NAMES = [
   'OPEN_ATTR', 'CAP_ATTR', 'MULTI_ATTR', 'H_ATTR', 'STYLE_ID', 'CSS',
   'on', 'observer', 'bootTimers', 'debounceTimer', 'queuedAt', 'rowCache',
   'appliedAt', 'widenedTables', 'cappedEls', 'touchedNames', 'resizeBound',
-  'lastCount', 'lastNoteAt',
+  'lastCount', 'lastNoteAt', 'offScope', 'PAGE_RE',
   'hoverTarget', 'hoverTimer', 'hoverBound', 'HOVER_SETTLE'
 ];
 
 /** findProductRows 是 anchor.js 的全局函数，由用例按需替换 */
 let productRowsImpl = () => [];
+
+/* 假地址栏（2026-12-08：作用页判据要读 location.href）。
+ * 默认停在商品列表页，所以既有用例不受影响；用例改 hrefValue 即可模拟串页。
+ * ⚠️ 必须是**同一个对象**：buildModule 把 location 当参数传进模块，
+ *    重新赋值 loc 不会影响已经建好的模块（第一版就栽在这上面）。 */
+const LIST_HREF = 'https://fxg.jinritemai.com/ffa/g/list?page=1';
+let hrefValue = LIST_HREF;
+let hrefThrows = false;
+const loc = {
+  get href() {
+    if (hrefThrows) throw new Error('location denied');
+    return hrefValue;
+  }
+};
 
 function buildModule(opts) {
   const src = fs.readFileSync(SRC_PATH, 'utf8');
@@ -199,8 +214,8 @@ function buildModule(opts) {
   const body = parts.join('\n') + '\n' + prelude + '\nreturn {' +
     FN_NAMES.concat(VAR_NAMES).concat(['__setRows', '__setHover']).join(',') + '};';
   // eslint-disable-next-line no-new-func
-  const fn = new Function('window', 'document', 'findProductRows', body);
-  const m = fn(win, doc, () => productRowsImpl());
+  const fn = new Function('window', 'document', 'findProductRows', 'location', body);
+  const m = fn(win, doc, () => productRowsImpl(), loc);
   if (opts && opts.rows) m.__setRows(opts.rows);
   return m;
 }
@@ -820,6 +835,98 @@ group('S. 块高锁');
   m2.restoreOne(el);
   ok('S8 关开关摘块高锁（页面回到平台原样）', el.getAttribute('data-dyc-nameh') === null);
   line('S1~S8 块高锁', true);
+}
+
+/* ---------- T. 作用页判据：串到别的页面立刻停手（2026-12-08 素材页抖动） ---------- */
+group('T. 作用页判据（素材管理页上下跳动的根因）');
+{
+  const MATERIAL_HREF = 'https://fxg.jinritemai.com/ffa/creative/material-manage-menu?material_category=1';
+
+  hrefValue = LIST_HREF;
+  const m = buildModule();
+  ok('T1 商品列表页 ⇒ 在作用页', m.inScope() === true);
+  hrefValue = 'https://fxg.jinritemai.com/ffa/g/channel-goods-manage/list?page=1';
+  ok('T2 渠道品列表页 ⇒ 也在作用页', m.inScope() === true);
+  hrefValue = MATERIAL_HREF;
+  ok('T3 ★ 素材管理页 ⇒ 不在作用页（这才是抖动的现场）', m.inScope() === false);
+  hrefValue = 'https://fxg.jinritemai.com/ffa/g/create?productId=1';
+  ok('T4 商品编辑页 ⇒ 不在作用页', m.inScope() === false);
+
+  /** 摆一行：截断的名称 + 有 200px 空位的表格（没有判据时这一行一定会被动） */
+  function scene() {
+    const nameEl = new FakeEl({ text: '加厚保暖羊毛围巾女秋冬款', cs: { whiteSpace: 'nowrap' }, sw: 420, cw: 288, sh: 40, ch: 20 });
+    const td = new FakeEl({ tag: 'td', rect: rectOf(100, 100, 288, 60) });
+    td.cellIndex = 1;
+    const th0 = new FakeEl({ tag: 'th' });
+    const th1 = new FakeEl({ tag: 'th' });
+    const table = new FakeEl({ tag: 'table', rect: rectOf(0, 80, 1000, 400) });
+    table.tHead = { rows: [{ cells: [th0, th1] }] };
+    table._sel = { 'colgroup > col': [new FakeEl({ tag: 'col' }), new FakeEl({ tag: 'col' })] };
+    table.parentElement = new FakeEl({ rect: rectOf(0, 80, 1200, 400) });   // 空位 200px，够加宽
+    td.parentElement = table;
+    td.children = [nameEl];
+    nameEl.parentElement = td;
+    const row = new FakeEl({ children: [td] });
+    row.parentElement = table;
+    row._sel = { 'span, a, div, p, h3, h4, strong, em': [nameEl] };
+    row.__dycNameEl = nameEl;
+    return { row, nameEl, td, table };
+  }
+
+  /* 素材页上：一个 layout 都不许写（诊断里那串「本轮解开 9/10」就是这里漏出去的） */
+  hrefValue = MATERIAL_HREF;
+  productRowsImpl = () => [];
+  const s1 = scene();
+  const mm = buildModule({ on: true, rows: [s1.row] });
+  ok('T5 ★ 素材页上 scan 一个都不处理', mm.scan() === 0, '得到 ' + mm.scan());
+  ok('T6 ★ 素材页上一个属性都不打',
+    s1.nameEl.getAttribute('data-dyc-nameopen') === null && s1.nameEl.getAttribute('data-dyc-namemulti') === null);
+  ok('T7 ★ 素材页上列宽一个字都不动（表级重排就是上下跳的来源）',
+    s1.td.style.getPropertyValue('width') === '' && s1.table.__dycWideState === undefined &&
+    s1.nameEl.style.getPropertyValue('white-space') === '');
+
+  /* SPA 切页：列表页解开的东西必须在切走那一轮就还原（不等下一轮） */
+  const noted = [];
+  win.__dycDiag = { note: (a, b) => { noted.push(String(b)); } };
+
+  hrefValue = LIST_HREF;
+  productRowsImpl = () => [{ row: s1.row }];
+  const m2 = buildModule({ on: true, rows: [s1.row] });
+  ok('T8 列表页上正常处理', m2.scan() === 1 && s1.nameEl.getAttribute('data-dyc-nameopen') === '1');
+  ok('T9 列宽也加过（200px 空位）', s1.table.__dycWideState === 'done', String(s1.table.__dycWideState));
+
+  hrefValue = MATERIAL_HREF;
+  ok('T10 ★ SPA 切到素材页 ⇒ 同一轮就还原并停手', m2.scan() === 0 &&
+    s1.nameEl.getAttribute('data-dyc-nameopen') === null &&
+    s1.td.style.getPropertyValue('width') === '');
+  ok('T11 ★ 行缓存清空（不再拿旧节点干活）', m2.rowCache.length === 0);
+  m2.scan();
+  ok('T12 ★ 离开只留一条诊断（不刷屏）',
+    noted.filter((t) => /已离开商品列表页/.test(t)).length === 1,
+    JSON.stringify(noted));
+
+  hrefValue = LIST_HREF;
+  ok('T13 ★ 切回商品列表页 ⇒ 重新接手', m2.scan() === 1 && s1.nameEl.getAttribute('data-dyc-nameopen') === '1');
+  delete win.__dycDiag;
+
+  /* 读不到地址（老内核 / 沙箱）不许擅自停手 —— 与旧行为一致 */
+  hrefThrows = true;
+  const m3 = buildModule();
+  ok('T14 ★ href 抛错 ⇒ 按作用页处理，hrefNow 给空串', m3.inScope() === true && m3.hrefNow() === '');
+  hrefThrows = false; hrefValue = '';
+  ok('T15 href 为空 ⇒ 也按作用页处理', m3.inScope() === true);
+
+  /* 源码红线：判据必须在扫描最前面，且写死成这两个路径 */
+  const src = fs.readFileSync(SRC_PATH, 'utf8');
+  const scanBody = (src.match(/function scan\(\)\s*\{[\s\S]*?\n  \}/) || [''])[0];
+  ok('T16 ★ scan 第一件事就是判作用页', /if \(!inScope\(\)\) \{/.test(scanBody));
+  ok('T17 ★ 作用页正则只认两个列表页',
+    /channel-goods-manage/.test(src) && /var PAGE_RE\s*=\s*\/\^https/.test(src));
+  ok('T18 ★ 离开作用页先还原再返回', /leaveScope\(\);[\s\S]{0,120}return 0;/.test(scanBody));
+  line('T1~T18 作用页判据', true);
+
+  hrefValue = LIST_HREF;
+  productRowsImpl = () => [];
 }
 
 /* ============================================================

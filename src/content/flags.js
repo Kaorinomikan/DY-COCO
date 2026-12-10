@@ -325,6 +325,11 @@ var DYC_FLAG_GROUPS = [
   { id: 'live', title: '中控台', theme: 'blue' },
   { id: 'shop', title: '抖店', theme: 'amber' },
   { id: 'wx', title: '微信小店', theme: 'green' },
+  // 视频号助手（2026-12-10 用户令）：`channels.weixin.qq.com/platform/*`
+  // 是**另一套后台**（直播中控台、橱窗…），跟微信小店、达人侧带货助手都不是一回事。
+  // 用户原话：「放在微信小店的下方的一个新分类」。⇒ 微信平台卡片顺序：
+  // 微信小店 → 视频号助手 → 带货助手 → 通用。
+  { id: 'wxChannels', title: '视频号助手', theme: 'cyan' },
   // 带货助手（2026-12-01 用户令）：`store.weixin.qq.com/talent/*` 与
   // `channels.weixin.qq.com/platform` 是**达人侧**另一套后台，
   // 「跟微信小店不是一个概念」，不能混在同一张卡里（用户原话）。
@@ -372,12 +377,12 @@ var DYC_PLATFORM_ENTRIES = [
     url: 'https://fxg.jinritemai.com/ffa/g/list'
   },
   {
-    group: 'wxTalent', label: '打开带货助手主页',
-    url: 'https://store.weixin.qq.com/talent/home?from=platform'
+    group: 'wxChannels', label: '打开视频号中控台',
+    url: 'https://channels.weixin.qq.com/platform'
   },
   {
-    group: 'wxTalent', label: '打开视频号中控台',
-    url: 'https://channels.weixin.qq.com/platform'
+    group: 'wxTalent', label: '打开带货助手主页',
+    url: 'https://store.weixin.qq.com/talent/home?from=platform'
   },
   {
     group: 'xhsLive', label: '打开蒲公英中控台',
@@ -431,8 +436,8 @@ var DYC_PLATFORMS = [
     id: 'wx',
     label: '微信',
     mark: '微', color: '#18a967', status: '已支持',
-    // 顺序 = 弹窗里卡片的上下顺序：商家后台在前，达人侧带货助手在后。
-    groups: ['wx', 'wxTalent', 'shared'],
+    // 顺序 = 弹窗里卡片的上下顺序：微信小店 → 视频号助手 → 达人侧带货助手（2026-12-10 用户令）。
+    groups: ['wx', 'wxChannels', 'wxTalent', 'shared'],
     urlRe: DYC_PAGE_PATTERNS.wxAll
   },
   {
@@ -1513,6 +1518,25 @@ var DYC_FLAGS_META = [
     note: '末尾紧贴 @名字 时补一个空格，避免粘连。',
     default: true,
     pages: ['xhsCtrl']
+  },
+  {
+    /* 视频号助手中控台 · 中控台布局设置（2026-12-10 用户定稿）。
+     *
+     * 用户原话：「小黄车的布局太小了，我想做这个页面包括侧边栏在内，有一个
+     *   布局开关……菜单栏只显示这个功能开不开，在页面当中右上角有一个这个
+     *   功能，可以选择开什么布局。」功能名由用户定为「中控台布局设置」。
+     *
+     * 弹窗里只管开/关（用户明确：菜单栏只显示开不开）；三档预设
+     * （原生 / 抖音直播布局 / 极简）在**页面右上角的胶囊**里选，
+     * 选中值单独存 dybWxLayout，不占弹窗版面。
+     * 作用页只有 liveBuild：别的视频号页没有这套「侧栏 + 三列」结构。 */
+    key: 'wxLiveLayout',
+    group: 'wxChannels',
+    label: '中控台布局设置',
+    desc: '在页面右上角切换视频号中控台布局。',
+    note: '三档：原生、抖音、极简。',
+    default: true,
+    pages: ['wxChannelsPlatform']
   }
 ];/* ==========================================================
  * 四、从元数据派生的常量(保持向后兼容)

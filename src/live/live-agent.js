@@ -20,7 +20,7 @@
  *   探子此前只认中控台；橱窗没有补注入通道 ⇒ 引入分区制。
  *
  * 【根因四（2026-11-08 用户要求：任何页面切进任何受支持页都要生效）】
- *   分区制推广到**全部路径型注入组**：商品列表、商品编辑、活动广场、
+ *   分区制推广到**全部路径型注入组**：商品列表、商品编辑、素材页、活动广场、
  *   罗盘三组。全域组（如微信小店 store.weixin.qq.com/*）首次加载即全量
  *   注入、SPA 切页脚本一直在场，不需要门铃 —— 这是本探子只覆盖抖店/
  *   百应/罗盘三域的原因。
@@ -55,6 +55,9 @@
   var RE_GOODS_LIST = /^https:\/\/fxg\.jinritemai\.com\/ffa\/g\/(?:channel-goods-manage\/)?list/;
   var RE_GOODS_CREATE = /^https:\/\/(?:[a-z0-9-]+\.)*jinritemai\.com\/ffa\/g\/create/;
   var RE_MERCHANT = /^https:\/\/fxg\.jinritemai\.com\/ffa\/merchant\//;
+  /* 素材页（2026-12-08 补）：从商品管理点左侧菜单进来是 SPA 换页，原生注入不在场。
+     没有这一区，素材页就是由商品列表的 shop-list-name 串页替它干活 ⇒ 整页上下跳。 */
+  var RE_CREATIVE = /^https:\/\/(?:[a-z0-9-]+\.)*jinritemai\.com\/ffa\/creative\//;
   var RE_COMPASS_LIVE = /^https:\/\/compass\.jinritemai\.com\/(?:shop\/live-detail|talent\/live-statement)/;
   var RE_COMPASS_SCREEN = /^https:\/\/compass\.jinritemai\.com\/screen\/live\//;
   var RE_COMPASS_PRODUCT = /^https:\/\/compass\.jinritemai\.com\/shop\/(?:commodity\/product-list|merchandise-traffic)/;
@@ -216,6 +219,14 @@
       markerKey: '__DYC_GOODS_CREATE_LOADED__',
       triesKey: '__DYC_GOODS_CREATE_INJECT_TRIES__',
       errKey: '__DYC_GOODS_CREATE_INJECT_ERROR__'
+    }),
+    makeZone({
+      label: '素材页',
+      group: 'creative',
+      re: RE_CREATIVE,
+      markerKey: '__DYC_CREATIVE_LOADED__',
+      triesKey: '__DYC_CREATIVE_INJECT_TRIES__',
+      errKey: '__DYC_CREATIVE_INJECT_ERROR__'
     }),
     makeZone({
       label: '活动广场',

@@ -221,6 +221,14 @@
       --group-line: #beded7;
       --group-fill: #f3faf8;
     }
+    /* 视频号助手（2026-12-10）：与「微信小店」的 green、「带货助手」的 magenta
+     * 同属微信平台，颜色必须互不撞身份。青色偏冷、明度更低，与 teal(#146b61)
+     * 拉开色相，也不与 blue(#2458a6) 混。 */
+    .group[data-theme="cyan"] {
+      --group-ink: #0d6d7f;
+      --group-line: #bfdde4;
+      --group-fill: #f2fafc;
+    }
     .group[data-theme] {
       border-color: var(--group-line);
       background: var(--group-fill);

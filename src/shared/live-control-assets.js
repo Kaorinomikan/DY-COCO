@@ -163,6 +163,32 @@ var DYC_INJECT_GROUPS = {
     ]
   },
 
+  /* ---- 抖店素材页（素材管理 / 创意）----
+   * 2026-12-08 补登记：这一组的脚本原本只在**导航期**注入，而抖店后台从
+   * 商品管理点左侧菜单进素材管理是 SPA 换页（文档不重载），于是素材页自己
+   * 的模块（return-goods-name 的素材页分支）根本不在场，一直是商品列表的
+   * shop-list-name 串页替它干活 —— 整页上下跳就是这么来的。 */
+  creative: {
+    label: '素材页',
+    marker: '__DYC_CREATIVE_LOADED__',
+    js: [
+      'src/content/flags.js',
+      'src/content/creative-flag.js',
+      'src/content/diag.js',
+      'src/content/anchor.js',
+      'src/content/dialog.js',
+      'src/content/item-code.js',
+      'src/content/return-goods-name.js',
+      'src/live/hide-elements.js',
+      'src/content/stock-net-probe.js',
+      'src/content/debug-panel.js'
+    ],
+    css: [
+      'src/content/style.css',
+      'src/content/msgbox.css'
+    ]
+  },
+
   /* ---- 罗盘直播详情 / 达人对账 ---- */
   compassLive: {
     label: '罗盘直播详情',

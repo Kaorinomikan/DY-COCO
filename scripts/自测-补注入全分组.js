@@ -46,7 +46,7 @@ let registry;
   registry = ctx.DYC_INJECT_GROUPS;
   assert.ok(registry && typeof registry === 'object', '注册表 DYC_INJECT_GROUPS 缺失');
   const keys = Object.keys(registry);
-  assert.equal(keys.length, 8, '注册表分组数应为 8，实际 ' + keys.length +
+  assert.equal(keys.length, 9, '注册表分组数应为 9，实际 ' + keys.length +
     '（新增路径型注入组时必须同步登记注册表 + 门铃分区 + 标记文件）');
 
   // 标记文件索引：文件名 → 它置的标记键
@@ -62,7 +62,7 @@ let registry;
       if (!flagOfEntry.has(i)) flagOfEntry.set(i, f);
     });
   });
-  assert.ok(markerOfFile.size >= 8, 'manifest 里的标记文件应不少于 8 个，实际 ' + markerOfFile.size);
+  assert.ok(markerOfFile.size >= 9, 'manifest 里的标记文件应不少于 9 个，实际 ' + markerOfFile.size);
 
   keys.forEach((key) => {
     const g = registry[key];
@@ -84,7 +84,7 @@ let registry;
     assert.equal(entry.js[0], 'src/content/flags.js', '分组 ' + key + '：flags.js 必须第 0 位');
     assert.equal(entry.js[1], file, '分组 ' + key + '：标记必须紧跟开关层（第 1 位）');
   });
-  ok('8 个分组的 js/css 全部与 manifest 逐项同序一致，标记都紧跟开关层');
+  ok('9 个分组的 js/css 全部与 manifest 逐项同序一致，标记都紧跟开关层');
 
   // 反向守卫：manifest 里每个 *-flag.js 都必须归属某个注册表分组
   // （防止「加了标记文件忘了进注册表」——那种组永远没人补注入）
@@ -124,6 +124,15 @@ console.log('B. 新分区判定正则');
       no: ['https://fxg.jinritemai.com/ffa/merchantEvil',
         'https://fxg.jinritemai.com/ffa/g/list']
     }],
+    /* 2026-12-08 补：素材页。从商品管理点左侧菜单进来是 SPA 换页，
+       原生注入不在场 —— 这一区没登记，素材页就只能靠列表模块串页干活（整页跳）。 */
+    ['RE_CREATIVE', {
+      yes: ['https://fxg.jinritemai.com/ffa/creative/material-manage-menu?material_category=1',
+        'https://fxg.jinritemai.com/ffa/creative/'],
+      no: ['https://fxg.jinritemai.com/ffa/g/list',
+        'https://fxg.jinritemai.com/ffa/main',
+        'https://fxg.jinritemai.com/ffa/creativeX']
+    }],
     ['RE_COMPASS_LIVE', {
       yes: ['https://compass.jinritemai.com/shop/live-detail?x=1',
         'https://compass.jinritemai.com/talent/live-statement'],
@@ -146,7 +155,7 @@ console.log('B. 新分区判定正则');
     yes.forEach((u) => assert.ok(re.test(u), name + ' 该命中却没命中：' + u));
     no.forEach((u) => assert.ok(!re.test(u), name + ' 不该命中却命中了：' + u));
   });
-  ok('六个新分区正则正反样例全对（口径 = manifest matches）');
+  ok('各分区正则正反样例全对（口径 = manifest matches）');
 }
 
 /* ---------------- C. 门铃行为（新分区） ---------------- */
@@ -191,13 +200,13 @@ console.log('C. 门铃行为');
     };
   }
 
-  // ① 别页（fxg 主页）：8 个分区全部静默
+  // ① 别页（fxg 主页）：9 个分区全部静默
   {
     const s = boot(FXG_HOME);
     s.tick();
     s.timeouts.forEach((fn) => fn());
     assert.deepEqual(s.asks, [], 'fxg 主页不许发任何补注入请求');
-    ok('fxg 主页完全静默（8 分区互不误触发）');
+    ok('fxg 主页完全静默（9 分区互不误触发）');
   }
 
   // ② 主页切进商品列表：按分组请求一次；失败后退避重试
@@ -240,6 +249,24 @@ console.log('C. 门铃行为');
     assert.deepEqual(s.asks, [], '标记在场时不许再请求');
     ok('同组来回切换彻底静音');
   }
+
+  /* ⑤ 商品列表 → 素材页（2026-12-08 的现场）：列表组标记在场也要按 creative 补
+     —— 素材页自己的模块不在场，一直是列表模块串页替它干活，整页上下跳。 */
+  {
+    const MATERIAL = 'https://fxg.jinritemai.com/ffa/creative/material-manage-menu';
+    const s = boot(LIST);
+    s.win.__DYC_GOODS_LIST_LOADED__ = true;
+    s.ctx.location.href = MATERIAL;
+    s.tick();
+    assert.deepEqual(s.asks, [{ type: 'dyc:injectGroup', group: 'creative', at: s.asks[0].at }],
+      '从商品列表切进素材页必须按 creative 分组补注入');
+    s.win.__DYC_CREATIVE_LOADED__ = true;     // 补上了 ⇒ 静音
+    s.tick();
+    s.advance(60000);
+    s.tick();
+    assert.equal(s.asks.length, 1, '标记出现后不许再请求');
+    ok('商品列表 → 素材页按 creative 补注入，装上后静音');
+  }
 }
 
 /* ---------------- D. 诊断注册表 ---------------- */
@@ -259,7 +286,7 @@ console.log('D. __DYC_SPA_ZONES__ 与注册表对应');
   });
   vm.runInContext(read('src/live/live-agent.js'), ctx);
   const zones = win.__DYC_SPA_ZONES__;
-  assert.ok(Array.isArray(zones) && zones.length === 8, '诊断注册表应为 8 个分区');
+  assert.ok(Array.isArray(zones) && zones.length === 9, '诊断注册表应为 9 个分区');
   /* zones 是 vm 隔离域里的数组,必须用宿主 Array.from 拷出来 ——
      跨域数组带着隔离域的 Array.prototype,deepStrictEqual 连原型一起比会误红 */
   const zKeys = Array.from(zones, (z) => z.group).sort();
@@ -271,7 +298,7 @@ console.log('D. __DYC_SPA_ZONES__ 与注册表对应');
     assert.ok(z.triesKey && z.errKey && z.re && typeof z.re.test === 'function',
       z.group + ' 诊断字段不全');
   });
-  ok('门铃 8 分区与注册表键/标记一一对应');
+  ok('门铃 9 分区与注册表键/标记一一对应');
 }
 
 /* ---------------- E. 后台与诊断接线 ---------------- */
