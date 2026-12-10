@@ -229,6 +229,14 @@
       --group-line: #bfdde4;
       --group-fill: #f2fafc;
     }
+    /* 千川（2026-12-10）：与「抖店」同属抖音平台，但必须与 amber 分得开 ——
+       橄榄绿与琥珀(25°)色相差 50° 以上，也不与 green(#146c43) 混。
+       原定 teal/cyan 都被微信侧占用，故取 olive。 */
+    .group[data-theme="olive"] {
+      --group-ink: #5c6a1e;
+      --group-line: #dde5c4;
+      --group-fill: #f8faef;
+    }
     .group[data-theme] {
       border-color: var(--group-line);
       background: var(--group-fill);

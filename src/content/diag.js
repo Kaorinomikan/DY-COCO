@@ -531,6 +531,20 @@
     }, null);
   }
 
+  /* 视频号「在售商品」三件套自查(2026-12-10):深查到底看到什么、哪一步炸了。
+   * 用户只报「钮没出来 / 控件挂右上角」时,这两份自查就是唯一能一次说清原因的东西。 */
+  function collectWxDiag() {
+    return safe(function () {
+      var scrollFn = window.dycWxScrollDiag;
+      var locateFn = window.dycWxLocateDiag;
+      if (typeof scrollFn !== 'function' && typeof locateFn !== 'function') return null;
+      return {
+        scroll: typeof scrollFn === 'function' ? scrollFn() : null,
+        locate: typeof locateFn === 'function' ? locateFn() : null
+      };
+    }, null);
+  }
+
   /* 补注入分区一览(2026-11-08 泛化后):live-agent 在页面上登记
    * __DYC_SPA_ZONES__,这里逐分区输出「在不在/装没装/试几次/报什么错」。
    * 探子没跑起来(全域条目被改/极老内核)时为空数组 —— 这本身就是诊断结论。 */
@@ -566,6 +580,7 @@
         autoLoop: collectAutoLoop(),
         luckyBag: collectLuckyBag(),
         scrollChain: collectScrollChain(),
+        wxDiag: collectWxDiag(),
         /* 中控台作用域与补注入凭据（2026-11-05）。用户报「侧栏切进中控台
          * 功能全不出现」时，这份报告要能直接回答三件事：探子装没装、脚本包
          * 装没装、补注入报了什么错。只有布尔与一句原因，不含页面内容。 */
@@ -918,6 +933,9 @@
     liveCtrl: '直播中控台',
     shopWindow: '橱窗商品管理页',
     shopAll: '抖店其他页',
+    // 千川投放后台（2026-12-10 新增，任务「千川货号」）。必须排在 shopAll 之后
+    // 也不影响：pageKind() 取的是 flags.js 的声明顺序，这里只是键→中文名。
+    qc: '千川投放管理页',
     compassLive: '罗盘直播明细页',
     compassTable: '罗盘商品表页',
     // 2026-11-17：这两页的键原先没登记，报告里直接显示英文键名（returnPolicy），
@@ -1388,6 +1406,31 @@
           ' · scrollTop ' + c.st + ' / ' + c.sh + '/' + c.ch + ' · ' + (c.ov || '?') +
           (c.rect ? ' · ' + c.rect.join(',') : ''));
       });
+      L.push('');
+    }
+
+    /* ---- 六·六、视频号在售商品三件套自查 ---- */
+    var wxd = snap.wxDiag;
+    if (wxd) {
+      L.push('## 六·六、视频号在售商品自查(滚动按钮 / 序号定位)');
+      var ws = wxd.scroll;
+      if (ws) {
+        L.push('- 滚动按钮:深查树 ' + ws.roots + ' 棵 · 行 ' + ws.rows + ' 个 · 可滚容器 ' +
+          ws.scrollables + ' 个 · 链 ' + (ws.chain || []).join(',') + (ws.fb ? '(兜底链)' : '') +
+          ' · 钮 ' + ws.host + ' · 心跳 ' + (ws.tick ? '在' : '**没跑**') +
+          ' · windowY ' + ws.winTop);
+        if (ws.err) L.push('  - ⚠ 上一轮扫描报错:' + clamp(ws.err, 160));
+        if (ws.err2) L.push('  - ⚠ 自查本身报错:' + clamp(ws.err2, 160));
+      }
+      var wl = wxd.locate;
+      if (wl) {
+        L.push('- 序号定位:挂载 ' + (wl.mounted ? '在' : '**没有**') +
+          ' · 兜底位 ' + (wl.fixed ? '是' : '否') +
+          ' · 搜索框 ' + (wl.anchor ? ('认到(' + wl.anchor + ')') : '**没认到**') +
+          ' · 行 ' + (wl.rows == null ? '?' : wl.rows) +
+          ' · 重试拍 ' + (wl.tries || 0) + ' · 心跳 ' + (wl.beat ? '在' : '**没跑**') +
+          (wl.rect ? ' · rect ' + wl.rect.join(',') : ''));
+      }
       L.push('');
     }
 

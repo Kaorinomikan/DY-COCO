@@ -27,16 +27,22 @@ const read = (p) => fs.readFileSync(path.join(ROOT, p), 'utf8');
 const manifest = JSON.parse(read('manifest.json'));
 const flush = async () => { for (let i = 0; i < 25; i++) await Promise.resolve(); };
 
-/* 用户 2026-12-01 给的六条地址，原样钉在这里 —— 改链接必须同步改本表，
-   免得「表里改了、用户那边打不开」。第一列是它该挂的分组。 */
+/* 用户给的入口地址，原样钉在这里 —— 改链接必须同步改本表，
+   免得「表里改了、用户那边打不开」。第一列是它该挂的分组。
+   2026-12-01 首次登记六条；2026-12-10 追加千川投放管理（用户令「新分类【千川】」）。 */
 const REQUIRED = [
   ['live', 'https://buyin.jinritemai.com/dashboard/live/control'],
   ['shop', 'https://fxg.jinritemai.com/ffa/g/list'],
+  ['qc', 'https://qianchuan.jinritemai.com/uni-prom'],
   ['wxTalent', 'https://store.weixin.qq.com/talent/home?from=platform'],
   ['wxChannels', 'https://channels.weixin.qq.com/platform'],
   ['xhsLive', 'https://pgy.xiaohongshu.com/commerce/redlive/live_center_control'],
   ['xhsShop', 'https://ark.xiaohongshu.com/app-system/home']
 ];
+
+/* 按分组取地址：登记表增删会挪下标，断言一律走这张表，不再写 URL_OF.wxChannels。
+   2026-12-10 插了千川（qc）之后，写死下标的断言集体错位，就是这个坑。 */
+const URL_OF = Object.fromEntries(REQUIRED.map(([gid, url]) => [gid, url]));
 
 function fixture(url) {
   const errors = [];
@@ -113,13 +119,13 @@ async function test(name, fn) {
   const PLATS = Array.from(probe.w.DYC_PLATFORMS || []);
   probe.close();
 
-  await test('用户给的六条链接一条不少，地址原样，各挂各的卡', () => {
+  await test('用户给的链接一条不少，地址原样，各挂各的卡', () => {
     for (const [gid, url] of REQUIRED) {
       const hit = ENTRIES.find((e) => e.url === url);
       assert.ok(hit, '表里缺这条地址：' + url);
       assert.equal(hit.group, gid, url + ' 应挂在「' + gid + '」卡上');
     }
-    assert.equal(ENTRIES.length, REQUIRED.length, '链接条数与用户给的六条不一致');
+    assert.equal(ENTRIES.length, REQUIRED.length, '链接条数与登记表不一致');
   });
 
   await test('每条链接挂的都是真实分组，且被某个平台认领（否则按钮永远看不到）', () => {
@@ -154,10 +160,10 @@ async function test(name, fn) {
     await flush();
     const live = f.linksIn('live');
     assert.equal(live.length, 1, '「中控台」卡应有 1 枚按钮');
-    assert.equal(live[0].getAttribute('href'), REQUIRED[0][1]);
+    assert.equal(live[0].getAttribute('href'), URL_OF.live);
     const shop = f.linksIn('shop');
     assert.equal(shop.length, 1, '「抖店」卡应有 1 枚按钮');
-    assert.equal(shop[0].getAttribute('href'), REQUIRED[1][1]);
+    assert.equal(shop[0].getAttribute('href'), URL_OF.shop);
     assert.equal(f.linksIn('other').length, 0, '「其他」卡不该有按钮');
     assert.deepEqual(f.errors, []);
     f.close();
@@ -217,10 +223,10 @@ async function test(name, fn) {
     await flush();
     const ch = f.linksIn('wxChannels');
     assert.equal(ch.length, 1, '「视频号助手」卡应有 1 枚按钮');
-    assert.deepEqual(ch.map((a) => a.getAttribute('href')), [REQUIRED[3][1]]);
+    assert.deepEqual(ch.map((a) => a.getAttribute('href')), [URL_OF.wxChannels]);
     const talent = f.linksIn('wxTalent');
     assert.equal(talent.length, 1, '「带货助手」卡应有 1 枚按钮');
-    assert.deepEqual(talent.map((a) => a.getAttribute('href')), [REQUIRED[2][1]]);
+    assert.deepEqual(talent.map((a) => a.getAttribute('href')), [URL_OF.wxTalent]);
     assert.equal(f.linksIn('wx').length, 0, '「微信小店」卡这次没有对应页面，不该有按钮');
     assert.deepEqual(f.errors, []);
     f.close();
@@ -229,8 +235,8 @@ async function test(name, fn) {
   await test('小红书段：蒲公英中控台一枚、千帆一枚', async () => {
     const f = fixture('https://pgy.xiaohongshu.com/commerce/redlive');
     await flush();
-    assert.deepEqual(f.linksIn('xhsLive').map((a) => a.getAttribute('href')), [REQUIRED[4][1]]);
-    assert.deepEqual(f.linksIn('xhsShop').map((a) => a.getAttribute('href')), [REQUIRED[5][1]]);
+    assert.deepEqual(f.linksIn('xhsLive').map((a) => a.getAttribute('href')), [URL_OF.xhsLive]);
+    assert.deepEqual(f.linksIn('xhsShop').map((a) => a.getAttribute('href')), [URL_OF.xhsShop]);
     assert.deepEqual(f.errors, []);
     f.close();
   });
@@ -260,7 +266,7 @@ async function test(name, fn) {
     const f = fixture('https://buyin.jinritemai.com/dashboard/live/control');
     await flush();
     f.linksIn('live')[0].click();
-    assert.deepEqual(f.created, [REQUIRED[0][1]], '应向 chrome.tabs.create 传这条地址');
+    assert.deepEqual(f.created, [URL_OF.live], '应向 chrome.tabs.create 传这条地址');
     assert.equal(f.didClose(), true, '打开后应关掉弹窗');
     assert.deepEqual(f.errors, []);
     f.close();

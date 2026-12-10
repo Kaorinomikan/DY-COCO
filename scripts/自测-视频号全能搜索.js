@@ -1,0 +1,801 @@
+/**
+ * 视频号「直播商品 · 在售」· 全能搜索（2026-12-10 建）
+ * ============================================================
+ * 被测文件：src/content/wx-omni-search.js、src/content/flags.js、manifest.json
+ *
+ * 断言只盯用户定的那几条硬口径：
+ *   · 按钮插在平台搜索框**右侧同一行**，点开是**自己的搜索条**；
+ *   · 搜索**不借平台搜索**：不点、不派发事件、不改结果集、不隐藏任何行；
+ *   · 命中行**全部**涂关键词 + 当前项滚到位闪；◀ ▶ 循环；
+ *   · 匹配范围 = 商品名 / 商品ID / 价格；款号可只输片段；多关键词 AND；
+ *     价格按完整数字段比对（搜 0 不许把含 0 的价格全捞出来）；
+ *   · 一行都没读到要说「没读到商品列表」，不许冒充「0 个」；
+ *   · 行在 wujie 的 open shadowRoot 里也必须能找到。
+ *
+ * 做法：jsdom + 受控几何 + 自建 CSS.highlights / Highlight 替身。
+ *
+ * 用法：node scripts/自测-视频号全能搜索.js   （退出码 0 = 全绿）
+ * ============================================================
+ */
+'use strict';
+
+const fs = require('fs');
+const path = require('path');
+const assert = require('assert/strict');
+const { JSDOM } = require('jsdom');
+
+const ROOT = path.join(__dirname, '..');
+const read = (p) => fs.readFileSync(path.join(ROOT, p), 'utf8');
+const SRC = read('src/content/wx-omni-search.js');
+const FLAGS = read('src/content/flags.js');
+const MANIFEST = read('manifest.json');
+
+const PAGE_URL = 'https://channels.weixin.qq.com/platform/live/commodity/onsale/index';
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+const BTN = '#dyc-wx-omni-btn';
+const BAR = '#dyc-wx-omni-bar';
+const INP = '#dyc-wx-omni-input';
+const FAB = '#dyc-wx-omni-fab';
+const PILL = '#dyc-wx-omni-pill';
+const PILL_INP = '#dyc-wx-omni-pill-input';
+const BADGE = '#dyc-wx-omni-badge';
+const COUNT = '#dyc-wx-omni-count';
+const GLOW = '#dyc-wx-omni-glow';
+const HL_NAME = 'dyc-wx-omni-kw';
+
+let pass = 0;
+async function check(name, fn) {
+  try { await fn(); pass++; console.log('  ✓ ' + name); }
+  catch (e) { console.log('  ✗ ' + name + '\n     ' + (e && e.message)); throw e; }
+}
+
+function geo(el, o) {
+  ['clientHeight', 'scrollHeight', 'clientWidth', 'scrollWidth'].forEach((k) => {
+    Object.defineProperty(el, k, { value: o[k] || 0, configurable: true });
+  });
+  if (o.scrollTop !== undefined) el.scrollTop = o.scrollTop;
+  return el;
+}
+
+function rect(top, height, width, left) {
+  const w = width || 800;
+  const x = left || 0;
+  return {
+    top, bottom: top + height, height, left: x, right: x + w, width: w,
+    x, y: top, toJSON() { return this; }
+  };
+}
+
+function fakeHighlights() {
+  const store = new Map();
+  return {
+    store,
+    set(k, v) { store.set(k, v); },
+    get(k) { return store.get(k); },
+    delete(k) { store.delete(k); }
+  };
+}
+
+function makeDom(html, opts) {
+  const o = opts || {};
+  const dom = new JSDOM(html, {
+    url: PAGE_URL, pretendToBeVisual: true, runScripts: 'outside-only'
+  });
+  const win = dom.window;
+  const doc = win.document;
+
+  win.__watchers = [];
+  win.__flags = { wxOmniSearch: true };
+  win.__msgs = [];
+  win.setStatus = (message, type, opts2) => {
+    win.__msgs.push(Object.assign({ message, type }, opts2 || {}));
+  };
+  win.dycReadFlags = () => Promise.resolve(win.__flags);
+  win.dycWatchFlags = (cb) => { win.__watchers.push(cb); };
+
+  if (o.highlight !== false) {
+    win.CSS = win.CSS || {};
+    Object.defineProperty(win.CSS, 'highlights', {
+      value: fakeHighlights(), configurable: true
+    });
+    win.Highlight = class Highlight {
+      constructor() { this.ranges = []; }
+      add(r) { this.ranges.push(r); }
+      get size() { return this.ranges.length; }
+    };
+  }
+
+  const list = doc.getElementById('list');
+  if (list) list.style.overflowY = 'auto';
+
+  /* 受控几何：搜索框与按钮同一行，行按 137px 排 */
+  win.Element.prototype.getBoundingClientRect = function () {
+    const id = this.id || '';
+    if (id === 'list') return rect(94, 600, 1112);
+    if (id === 'q') return rect(14, 30, 260, 16);
+    if (this.classList && this.classList.contains('iwrap')) return rect(14, 30, 264, 12);
+    if (id === 'dyc-wx-omni-btn') return rect(14, 30, 96, 292);
+    if (id === 'dyc-wx-omni-bar') return rect(14, 30, 288, 284);
+    if (id === 'dyc-wx-omni-fab' || id === 'dyc-wx-omni-pill') {
+      /* 浮岛位置由 JS 写 left/top（中心点），桩按它算真实盒子；
+       * 没写过就退回旧默认，别让别的用例踩空 */
+      const l = parseFloat(this.style.left);
+      const t = parseFloat(this.style.top);
+      if (!isNaN(l) && !isNaN(t)) {
+        const open = this.classList && this.classList.contains('dyc-wx-omni-open');
+        const w = (id === 'dyc-wx-omni-pill' && open) ? 520 : 52.8;
+        const h = (id === 'dyc-wx-omni-pill' && open) ? 46 : 52.8;
+        return rect(t - h / 2, h, w, l - w / 2);
+      }
+      return id === 'dyc-wx-omni-fab' ? rect(842, 52.8, 52.8, 694) : rect(846, 46, 400, 520);
+    }
+    if (id === 'dyb-wx-scroll') return rect(600, 114, 53, 900);
+    if (this.classList && this.classList.contains('dyc-wx-sb')) {
+      /* 两枚滚动钮：data-dir="up" / "down"（down = 下滑到底） */
+      return this.getAttribute('data-dir') === 'down'
+        ? rect(664, 45, 45, 904) : rect(604, 45, 45, 904);
+    }
+    if (id === 'dyc-wx-omni-glow') return rect(0, 0);
+    /* 平台二次弹窗（模态）：给个体面的盒子，好让「让位」判据认得出它 */
+    if (this.classList && /(modal|drawer|dialog)/i.test(this.className || '')) {
+      return rect(80, 240, 520, 420);
+    }
+    if (this.classList && this.classList.contains('table-row-wrap')) {
+      const i = parseInt(this.getAttribute('data-i') || '0', 10);
+      const st = list ? list.scrollTop : 0;
+      return rect(94 + i * 137 - st, 137, 1112);
+    }
+    return rect(0, 0);
+  };
+
+  return { dom, win, doc, list };
+}
+
+function row(i, title, price, id) {
+  return '<div class="table-row-wrap" data-i="' + i + '">'
+    + '<div class="index-count-wrap"><span class="text-area">' + (i + 1) + '</span></div>'
+    + '<div class="commodity-abstract">'
+    + '<div class="textoverflow-popover-wrap">' + title + '</div>'
+    + '<div class="commodity-interact-line">商品ID ' + (id || ('3712' + (1000 + i))) + '</div>'
+    + '</div>'
+    + '<div class="cell-item cell-prop-price"><span>' + (price || '¥399.00') + '</span></div>'
+    + '</div>';
+}
+
+function pageHtml(rows) {
+  return '<!doctype html><body>'
+    + '<div class="toolbar"><input id="q" placeholder="搜索商品名称 / ID">'
+    + '<button id="go">搜索</button></div>'
+    + '<div id="list">' + rows + '</div>'
+    /* 页面右侧那对滚动钮（wx-scroll 脚本挂的）：down = 「下滑到底」 */
+    + '<div id="dyb-wx-scroll"><button class="dyc-wx-sb" data-dir="up"></button>'
+    + '<button class="dyc-wx-sb" data-dir="down"></button></div>'
+    + '</body>';
+}
+
+async function boot(html, opts) {
+  const ctx = makeDom(html, opts);
+  const list = ctx.list;
+  const n = list ? list.querySelectorAll('.table-row-wrap').length : 0;
+  if (list) {
+    geo(list, {
+      clientHeight: 600, scrollHeight: n * 137,
+      clientWidth: 1112, scrollWidth: 1112, scrollTop: 0
+    });
+  }
+  ctx.win.eval(SRC);
+  await sleep(420);
+  return ctx;
+}
+
+function openPill(win, doc) {
+  doc.querySelector(FAB).dispatchEvent(new win.MouseEvent('click', { bubbles: true }));
+}
+
+function search(win, doc, word) {
+  const inp = doc.querySelector(INP);
+  inp.value = word;
+  inp.dispatchEvent(new win.Event('input', { bubbles: true }));
+  inp.dispatchEvent(new win.KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+}
+
+function hlSize(win) {
+  const hl = win.CSS && win.CSS.highlights && win.CSS.highlights.get(HL_NAME);
+  return hl ? hl.size : 0;
+}
+
+/* ============================================================
+ * A. 落点与搜索条
+ * ============================================================ */
+async function testPlacement() {
+  console.log('\nA. 落点与搜索条');
+
+  await check('常驻条内嵌进平台工具栏：紧贴搜索框右侧那一格，且不做 fixed', async () => {
+    const { win, doc } = await boot(pageHtml(row(0, 'AW 云朵绒羽绒服 短款')));
+    const bar = doc.querySelector(BAR);
+    const q = doc.getElementById('q');
+    assert.ok(bar, '页面里应有常驻搜索条');
+    assert.equal(bar.parentElement, q.parentElement, '条要跟搜索框同一个容器（内嵌，不是挂在 body 上）');
+    assert.equal(bar.previousElementSibling, q, '条要紧跟在搜索框后面');
+    assert.equal(bar.style.position, '', '条本身不许写死 position（样式表里是 static）');
+    assert.equal(bar.style.left, '', '内嵌后不再写 left（旧版此处是搜索框右缘 +8）');
+    assert.equal(bar.style.top, '', '内嵌后不再写 top');
+    const barRule = doc.querySelector('style#dyc-wx-omni-bar-style').textContent
+      .split('#dyc-wx-omni-bar{')[1].split('}')[0];
+    assert.ok(!/position:\s*fixed/.test(barRule),
+      '条自己的规则里不许有 fixed —— 那就是滚动残影的来源，实际：' + barRule);
+    assert.ok(/margin:\s*0 auto 0 0/.test(barRule),
+      '右外边距必须是 auto：那一行是 space-between，否则条被摊到中间留大白，实际：' + barRule);
+    win.close();
+  });
+
+  await check('滚动不重排搜索条：条没有跟随计时器（内嵌由浏览器排版接管）', async () => {
+    const { win, doc, list } = await boot(pageHtml(
+      row(0, 'AW 羽绒服') + row(1, 'PM 牛仔裤') + row(2, 'AW 风衣')));
+    const bar = doc.querySelector(BAR);
+    const before = bar.getAttribute('style') || '';
+    list.scrollTop = 300;
+    list.dispatchEvent(new win.Event('scroll', { bubbles: true }));
+    await sleep(600);                       // 跨过旧版 250ms 跟随节拍
+    assert.equal(bar.getAttribute('style') || before, before, '滚动后不许再往条上写几何样式');
+    win.close();
+  });
+
+  await check('常驻条内【输入框】【清空】【全能搜索】水平并排、没有收起键', async () => {
+    const { win, doc } = await boot(pageHtml(row(0, 'AW 云朵绒羽绒服')));
+    const bar = doc.querySelector(BAR);
+    const kids = Array.prototype.map.call(bar.children, (el) => el.id);
+    assert.deepEqual(kids, ['dyc-wx-omni-input', 'dyc-wx-omni-clear', 'dyc-wx-omni-btn'],
+      '顺序应为 输入框 → 清空 → 全能搜索');
+    assert.equal(bar.querySelector('#dyc-wx-omni-close'), null, '常驻条不许有 ×（不可收拢）');
+    assert.ok(/inline-flex/.test(doc.querySelector('style#dyc-wx-omni-bar-style').textContent),
+      '条本身应是水平 inline-flex（内嵌成工具栏的一格）');
+    win.close();
+  });
+
+  await check('点【全能搜索】连点两下也只搜一次（400ms 去抖）', async () => {
+    const { win, doc } = await boot(pageHtml(row(0, 'AW 羽绒服 NE1C0021W')));
+    const inp = doc.querySelector(INP);
+    inp.value = '羽绒服';
+    inp.dispatchEvent(new win.Event('input', { bubbles: true }));
+    await sleep(320);                       // 等边打边算那一拍过去
+
+    const before = win.__msgs.length;
+    const click = () => doc.querySelector(BTN)
+      .dispatchEvent(new win.MouseEvent('click', { bubbles: true }));
+    click();
+    click();
+    await sleep(60);
+    assert.equal(win.__msgs.length - before, 1, '连点两次只许出 1 条结果消息');
+    assert.ok(doc.querySelector(BAR).isConnected, '条本身永远不收');
+    win.close();
+  });
+
+  await check('搜索框外面套着输入框外壳也一样内嵌在外壳右侧（与结构无关）', async () => {
+    const html = '<!doctype html><body><div class="toolbar">'
+      + '<div class="iwrap"><input id="q" placeholder="搜索商品名称 / ID"></div>'
+      + '<button id="go">搜索</button></div>'
+      + '<div id="list">' + row(0, 'AW 云朵绒羽绒服') + '</div></body>';
+    const { win, doc } = await boot(html);
+    const bar = doc.querySelector(BAR);
+    const wrap = doc.querySelector('.iwrap');
+    assert.ok(bar, '常驻条仍要挂上');
+    assert.equal(wrap.querySelector(BAR), null, '输入框外壳里不许塞我们的条');
+    assert.equal(bar.parentElement, wrap.parentElement, '条要与外壳同容器');
+    assert.equal(bar.previousElementSibling, wrap, '条要跟在外壳后面（不在框里）');
+    win.close();
+  });
+
+  await check('浮岛：圆钮常驻 → 点开成胶囊 → × 收回成圆（词留下）', async () => {
+    const { win, doc } = await boot(pageHtml(row(0, 'AW 羽绒服 NE1C0021W')));
+    const fab = doc.querySelector(FAB);
+    const pill = doc.querySelector(PILL);
+    assert.ok(fab, '浮岛圆钮应在页面里');
+    assert.ok(pill, '胶囊应预先建好（默认透明不可点）');
+    assert.ok(!pill.classList.contains('dyc-wx-omni-open'), '默认是收起的');
+
+    openPill(win, doc);
+    assert.ok(doc.querySelector(PILL).classList.contains('dyc-wx-omni-open'), '点圆钮应展开');
+    assert.equal(doc.querySelector(FAB).style.display, 'none', '展开时圆钮让位');
+
+    const pin = doc.querySelector(PILL_INP);
+    pin.value = '牛仔裤';
+    pin.dispatchEvent(new win.Event('input', { bubbles: true }));
+    await sleep(320);
+
+    doc.querySelector('#dyc-wx-omni-close').dispatchEvent(new win.MouseEvent('click', { bubbles: true }));
+    assert.ok(!doc.querySelector(PILL).classList.contains('dyc-wx-omni-open'), '× 应收回成圆');
+    assert.equal(doc.querySelector(FAB).style.display, 'flex', '圆钮应回来');
+    assert.equal(doc.querySelector(PILL_INP).value, '牛仔裤', '× 只收起，词留着');
+    win.close();
+  });
+
+  await check('两框实时同步：任一边打字另一边立刻同字', async () => {
+    const { win, doc } = await boot(pageHtml(row(0, 'AW 羽绒服 NE1C0021W')));
+    openPill(win, doc);
+
+    const a = doc.querySelector(INP);
+    const b = doc.querySelector(PILL_INP);
+
+    a.value = 'NE1C0021';
+    a.dispatchEvent(new win.Event('input', { bubbles: true }));
+    assert.equal(b.value, 'NE1C0021', '常驻条打什么，浮岛应有同样文字');
+
+    b.value = '羽绒 399';
+    b.dispatchEvent(new win.Event('input', { bubbles: true }));
+    assert.equal(a.value, '羽绒 399', '浮岛打什么，常驻条应有同样文字');
+    win.close();
+  });
+
+  await check('边打字边算：220ms 后静默出涂色与计数，不滚动也不报消息', async () => {
+    const { win, doc, list } = await boot(pageHtml(
+      row(0, 'AW 羽绒服 短款') + row(1, 'PM 牛仔裤') + row(2, 'AW 羽绒服 长款')));
+    const inp = doc.querySelector(INP);
+    const before = win.__msgs.length;
+    list.scrollTop = 274;                    // 制造一个「会被滚动」的起点
+
+    inp.value = '羽绒服';
+    inp.dispatchEvent(new win.Event('input', { bubbles: true }));
+    await sleep(320);
+
+    assert.equal(doc.querySelector(COUNT).textContent, '1/2', '计数应已更新');
+    assert.ok(hlSize(win) >= 2, '两行都该涂上');
+    assert.equal(win.__msgs.length, before, '静默重算不许刷消息');
+    assert.equal(list.scrollTop, 274, '静默重算不许滚动列表');
+    assert.equal(doc.querySelector(BADGE).textContent, '2', '圆钮徽标应显示命中数');
+    win.close();
+  });
+
+  await check('按钮点击不夺焦点、不带出选中文本（双击去抖）', async () => {
+    const { win, doc } = await boot(pageHtml(row(0, 'AW 羽绒服')));
+    const btn = doc.querySelector(BTN);
+    const down = new win.MouseEvent('mousedown', { bubbles: true, cancelable: true });
+    btn.dispatchEvent(down);
+    assert.equal(down.defaultPrevented, true, 'mousedown 应被拦默认（不选字 / 不夺焦点）');
+    win.close();
+  });
+
+  await check('常驻框与原生搜索框同款（40 高 / 8 圆角 / 浅灰边），另加浅蓝描边', async () => {
+    const { win, doc } = await boot(pageHtml(row(0, 'AW 云朵绒羽绒服')));
+    const css = doc.querySelector('style#dyc-wx-omni-bar-style').textContent;
+    const inputRule = css.split('#dyc-wx-omni-input{')[1].split('}')[0];
+    assert.ok(/height:\s*40px/.test(inputRule), '高度应与原生框齐平（40px）');
+    assert.ok(/border-radius:\s*8px/.test(inputRule), '圆角应与周边一致（8px）');
+    assert.ok(/border:\s*1px solid #e5e6eb/.test(inputRule), '边框应与周边同色');
+    assert.ok(/13\.5px/.test(inputRule), '字号应与周边一致');
+    assert.ok(/box-shadow:\s*0 0 0 2px rgba\(47,107,255/.test(inputRule),
+      '自建框必须有浅蓝描边，实际：' + inputRule);
+    win.close();
+  });
+
+  await check('清空键只在有词时出现，点它两框一起清、结果复位', async () => {
+    const { win, doc } = await boot(pageHtml(
+      row(0, 'AW 羽绒服 短款') + row(1, 'PM 牛仔裤')));
+    openPill(win, doc);
+    const barClr = doc.querySelector('#dyc-wx-omni-clear');
+    const pillClr = doc.querySelector('#dyc-wx-omni-pill-clear');
+    assert.ok(barClr && pillClr, '两框都该有清空键');
+    assert.equal(barClr.style.display, 'none', '空框时清空键应藏着');
+    assert.equal(pillClr.style.display, 'none', '空框时清空键应藏着');
+
+    search(win, doc, '羽绒服');
+    await sleep(420);
+    assert.equal(doc.querySelector('#dyc-wx-omni-clear').style.display, 'inline-flex',
+      '有词后清空键应露出');
+    assert.ok(hlSize(win) > 0, '先确认有涂色');
+
+    doc.querySelector('#dyc-wx-omni-pill-clear')
+      .dispatchEvent(new win.MouseEvent('click', { bubbles: true }));
+    await sleep(40);
+    assert.equal(doc.querySelector(INP).value, '', '常驻条应被清空');
+    assert.equal(doc.querySelector(PILL_INP).value, '', '浮岛也应被清空');
+    assert.equal(hlSize(win), 0, '涂色应清掉');
+    assert.equal(doc.querySelector(COUNT).textContent, '—', '计数应复位');
+    assert.equal(doc.querySelector('#dyc-wx-omni-clear').style.display, 'none',
+      '清空后清空键应重新藏起来');
+    assert.ok(doc.querySelector(PILL).classList.contains('dyc-wx-omni-open'),
+      '清空不等于收拢，胶囊还开着');
+    win.close();
+  });
+
+  await check('界外点击：空词立即收纳，有词不立刻收（抖店 15 秒宽限）', async () => {
+    const { win, doc } = await boot(pageHtml(row(0, 'AW 羽绒服 NE1C0021W')));
+    openPill(win, doc);
+    assert.ok(doc.querySelector(PILL).classList.contains('dyc-wx-omni-open'), '先确认展开');
+
+    /* 空词：点胶囊外面 = 立即收成圆 */
+    doc.body.dispatchEvent(new win.MouseEvent('click', { bubbles: true }));
+    assert.ok(!doc.querySelector(PILL).classList.contains('dyc-wx-omni-open'),
+      '空词点外面应立即收起');
+
+    /* 有词：点外面只启动 15 秒计时，不立刻收 */
+    openPill(win, doc);
+    const inp = doc.querySelector(INP);
+    inp.value = '羽绒服';
+    inp.dispatchEvent(new win.Event('input', { bubbles: true }));
+    await sleep(320);
+
+    doc.body.dispatchEvent(new win.MouseEvent('click', { bubbles: true }));
+    await sleep(60);
+    assert.ok(doc.querySelector(PILL).classList.contains('dyc-wx-omni-open'),
+      '有词时点外面不许立刻收（15 秒无操作才收）');
+
+    /* 胶囊内的点击算「有操作」，同样不收 */
+    doc.querySelector(PILL_INP).dispatchEvent(new win.MouseEvent('click', { bubbles: true }));
+    await sleep(60);
+    assert.ok(doc.querySelector(PILL).classList.contains('dyc-wx-omni-open'), '胶囊内点击不收');
+    win.close();
+  });
+
+  await check('平台弹二次窗时浮岛让位，关掉自己回来（不遮挡）', async () => {
+    const { win, doc } = await boot(pageHtml(row(0, 'AW 羽绒服')));
+    const fab = () => doc.querySelector(FAB);
+    assert.ok(fab(), '先有浮岛');
+    assert.ok(!fab().classList.contains('dyc-wx-omni-muted'), '一开始不该隐藏');
+
+    const modal = doc.createElement('div');
+    modal.className = 'arco-modal';
+    doc.body.appendChild(modal);
+    await sleep(320);                       // MutationObserver 防抖 150ms
+    assert.ok(fab().classList.contains('dyc-wx-omni-muted'), '有二次弹窗时浮岛应让位');
+
+    /* 弹窗开着时点圆钮也不许弹出来压在人家身上 */
+    const before = doc.querySelector(PILL).classList.contains('dyc-wx-omni-open');
+    fab().dispatchEvent(new win.MouseEvent('click', { bubbles: true }));
+    assert.equal(doc.querySelector(PILL).classList.contains('dyc-wx-omni-open'), before,
+      '被让位期间圆钮点不出胶囊');
+
+    modal.parentNode.removeChild(modal);
+    await sleep(320);
+    assert.ok(!fab().classList.contains('dyc-wx-omni-muted'), '弹窗关掉后浮岛应自动回来');
+    win.close();
+  });
+
+  await check('被 space-between 撑到中间时，把下一个兄弟顶出去、条回到紧贴位', async () => {
+    const { win, doc } = await boot(pageHtml(row(0, 'AW 羽绒服')));
+    const bar = doc.querySelector(BAR);
+    const go = doc.getElementById('go');
+    const realRect = win.Element.prototype.getBoundingClientRect;
+
+    /* 模拟平台把这行撑开：条的左缘跑到 600（离搜索框右缘 276 一大段） */
+    win.Element.prototype.getBoundingClientRect = function () {
+      if (this.id === 'dyc-wx-omni-bar') return rect(14, 30, 288, 600);
+      return realRect.call(this);
+    };
+    await sleep(900);                        // 等一拍心跳跑一次落点校验
+
+    assert.equal(go.style.marginLeft, 'auto', '剩余空间应改挂在下一个兄弟左边');
+    assert.ok(/^0(px)?$/.test(bar.style.marginRight), '条自己的 auto 右外边距要让位，实际：'
+      + bar.style.marginRight);
+    win.close();
+  });
+
+  await check('胶囊展开后的布局照抖店：[‹][›] 计数 [输入框 含清空] [全能搜索] ×', async () => {
+    const { win, doc } = await boot(pageHtml(row(0, 'AW 羽绒服')));
+    openPill(win, doc);
+    const pill = doc.querySelector(PILL);
+    const inner = pill.firstElementChild;
+    const kids = Array.prototype.map.call(inner.children, (el) => el.id || el.className);
+    assert.deepEqual(kids, ['dyc-wx-omni-prev', 'dyc-wx-omni-next', 'dyc-wx-omni-count',
+      'dyc-wx-omni-inputwrap', 'dyc-wx-omni-pill-go', 'dyc-wx-omni-close'],
+    '顺序应为 ‹ → › → 计数 → 输入框(含清空) → 全能搜索 → ×，实际 ' + kids.join('|'));
+
+    const wrap = inner.querySelector('.dyc-wx-omni-inputwrap');
+    assert.ok(wrap.querySelector('#dyc-wx-omni-pill-input'), '输入框要在圆框里');
+    assert.ok(wrap.querySelector('#dyc-wx-omni-pill-clear'), '清空也要在圆框里（抖店同款）');
+    assert.ok(/width:\s*520px/.test(doc.querySelector('style#dyc-wx-omni-bar-style').textContent),
+      '展开宽度应为 520');
+    win.close();
+  });
+
+  await check('浮岛与右侧「下滑到底」圆钮同一水平线，且横向居中（不贴钮）', async () => {
+    const { win, doc } = await boot(pageHtml(row(0, 'AW 羽绒服')));
+    const fab = doc.querySelector(FAB);
+    const down = doc.querySelector('#dyb-wx-scroll [data-dir="down"]');
+    const last = down.getBoundingClientRect();
+    const fr = fab.getBoundingClientRect();
+    const vw = win.innerWidth;
+
+    assert.ok(Math.abs((fr.top + fr.height / 2) - (last.top + last.height / 2)) <= 1,
+      '圆心 y 应与「下滑到底」中心齐平，实际 fab=' + (fr.top + fr.height / 2)
+      + ' ring=' + (last.top + last.height / 2));
+    assert.ok(Math.abs((fr.left + fr.width / 2) - vw / 2) <= 1,
+      '圆心 x 应落在视口水平中心，实际 ' + (fr.left + fr.width / 2) + ' / 期望 ' + vw / 2);
+    assert.ok(fr.right < last.left, '不许贴到右边那颗钮身上');
+    win.close();
+  });
+
+  await check('开关默认开、只作用这一页（flags 与 manifest 都登记了）', async () => {
+    assert.ok(/key:\s*'wxOmniSearch'/.test(FLAGS), 'flags 应登记 wxOmniSearch');
+    assert.ok(/key:\s*'wxOmniSearch'[\s\S]{0,400}?pages:\s*\['wxChannelsPlatform'\]/.test(FLAGS),
+      '作用页应为视频号中控台');
+    assert.ok(/key:\s*'wxOmniSearch'[\s\S]{0,300}?default:\s*true/.test(FLAGS), '默认应开启');
+    assert.ok(/src\/content\/wx-omni-search\.js/.test(MANIFEST), 'manifest 应加载本脚本');
+  });
+
+  await check('开关关掉后常驻条与浮岛一起消失', async () => {
+    const { win, doc } = await boot(pageHtml(row(0, 'AW 羽绒服')));
+    assert.ok(doc.querySelector(BAR), '先确认开着时有常驻条');
+    assert.ok(doc.querySelector(FAB), '先确认开着时有浮岛');
+    win.__flags = { wxOmniSearch: false };
+    win.__watchers.forEach((cb) => cb({ wxOmniSearch: false }));
+    await sleep(40);
+    assert.equal(doc.querySelector(BAR), null, '关掉后常驻条应移除');
+    assert.equal(doc.querySelector(FAB), null, '关掉后浮岛应移除');
+    assert.equal(doc.querySelector(PILL), null, '关掉后胶囊应移除');
+    win.close();
+  });
+}
+
+/* ============================================================
+ * B. 搜索与匹配口径
+ * ============================================================ */
+async function testSearch() {
+  console.log('\nB. 搜索与匹配口径');
+
+  await check('单关键词：命中行全部涂色，第 1 行闪，计数 1/2，来源词对', async () => {
+    const { win, doc } = await boot(pageHtml(
+      row(0, 'AW 云朵绒羽绒服 短款', '¥399.00')
+      + row(1, 'PM 直筒牛仔裤', '¥199.00')
+      + row(2, 'AW 长款羽绒服', '¥599.00')));
+    search(win, doc, '羽绒服');
+    await sleep(420);
+
+    const rows = doc.querySelectorAll('.table-row-wrap');
+    assert.equal(doc.querySelector(COUNT).textContent, '1/2', '计数应为 1/2');
+    assert.ok(rows[0].querySelector(GLOW), '第 1 个命中行应闪');
+    assert.ok(hlSize(win) >= 2, '两行都要涂关键词，实际段数 ' + hlSize(win));
+
+    const msg = win.__msgs[win.__msgs.length - 1];
+    assert.equal(msg.source, '全能搜索', '来源词应为「全能搜索」');
+    assert.equal(msg.count, '2 个', '结果数应为 2 个，实际 ' + msg.count);
+    win.close();
+  });
+
+  await check('多关键词 AND：必须同时命中同一行', async () => {
+    const { win, doc } = await boot(pageHtml(
+      row(0, 'AW 云朵绒羽绒服 短款') + row(1, 'AW 云朵绒羽绒服 长款')));
+    search(win, doc, '羽绒 长款');
+    await sleep(420);
+    assert.equal(doc.querySelector(COUNT).textContent, '1/1', '只应命中长款那一行');
+    win.close();
+  });
+
+  await check('款号只输片段也能中（NE1C0021 → NE1C0021W）', async () => {
+    const { win, doc } = await boot(pageHtml(
+      row(0, 'AW 云朵绒羽绒服 NE1C0021W') + row(1, 'PM 直筒牛仔裤 PM2D0088K')));
+    search(win, doc, 'NE1C0021');
+    await sleep(420);
+    assert.equal(doc.querySelector(COUNT).textContent, '1/1', '片段应命中');
+    win.close();
+  });
+
+  await check('价格按完整数字段：136 命中 ¥136.00，260 命中另一行', async () => {
+    const { win, doc } = await boot(pageHtml(
+      row(0, 'AW 针织开衫', '¥136.00') + row(1, 'PM 连衣裙', '¥260.00')));
+
+    search(win, doc, '136');
+    await sleep(420);
+    assert.equal(doc.querySelector(COUNT).textContent, '1/1', '136 应命中 ¥136.00');
+    assert.ok(doc.querySelectorAll('.table-row-wrap')[0].querySelector(GLOW), '应闪价格命中的那一行');
+
+    search(win, doc, '260');
+    await sleep(420);
+    assert.equal(doc.querySelector(COUNT).textContent, '1/1', '260 应命中 ¥260.00');
+    assert.ok(doc.querySelectorAll('.table-row-wrap')[1].querySelector(GLOW), '应闪第 2 行');
+    win.close();
+  });
+
+  await check('搜 0：不许把所有含 0 的价格都捞出来', async () => {
+    const { win, doc } = await boot(pageHtml(
+      row(0, 'AW 针织开衫', '¥136.00') + row(1, 'PM 连衣裙', '¥260.00')));
+    search(win, doc, '0');
+    await sleep(420);
+    assert.equal(doc.querySelector(COUNT).textContent, '—', '一个都不该中，计数应复位');
+    const msg = win.__msgs[win.__msgs.length - 1];
+    assert.equal(msg.count, '0 个', '应报 0 个，实际 ' + msg.count);
+    assert.equal(doc.querySelector(GLOW), null, '没命中就不许闪');
+    win.close();
+  });
+
+  await check('商品ID 也能搜（只输后半段）', async () => {
+    const { win, doc } = await boot(pageHtml(
+      row(0, 'AW 针织开衫', '¥136.00', '3712345678901')
+      + row(1, 'PM 连衣裙', '¥260.00', '3712000011112')));
+    search(win, doc, '11112');
+    await sleep(420);
+    assert.equal(doc.querySelector(COUNT).textContent, '1/1', 'ID 片段应命中第 2 行');
+    win.close();
+  });
+
+  await check('空关键词：提示但不搜', async () => {
+    const { win, doc } = await boot(pageHtml(row(0, 'AW 针织开衫')));
+    search(win, doc, '   ');
+    await sleep(40);
+    const msg = win.__msgs[win.__msgs.length - 1];
+    assert.ok(msg && /关键词/.test(msg.message), '应提示先输入关键词');
+    assert.notEqual(msg.type, 'success', '空关键词不许报成功');
+    win.close();
+  });
+
+  await check('一行都没读到：明说没读到列表，不冒充 0 个', async () => {
+    const { win, doc } = await boot(pageHtml(''));
+    search(win, doc, '羽绒服');
+    await sleep(420);
+    const msg = win.__msgs[win.__msgs.length - 1];
+    assert.ok(msg, '至少要说一句');
+    assert.ok(/没读到商品列表/.test(msg.message), '实际：' + msg.message);
+    assert.ok(!/0 个/.test(msg.count || ''), '不许冒充 0 个');
+    win.close();
+  });
+}
+
+/* ============================================================
+ * C. 导航与复位
+ * ============================================================ */
+async function testNav() {
+  console.log('\nC. 导航与复位');
+
+  await check('▶ 切到第 2 个，再 ▶ 循环回第 1 个', async () => {
+    const { win, doc } = await boot(pageHtml(
+      row(0, 'AW 羽绒服 短款') + row(1, 'PM 牛仔裤')
+      + row(2, 'AW 羽绒服 长款')));
+    search(win, doc, '羽绒服');
+    await sleep(420);
+    assert.equal(doc.querySelector(COUNT).textContent, '1/2');
+
+    doc.querySelector('#dyc-wx-omni-next').dispatchEvent(new win.MouseEvent('click', { bubbles: true }));
+    await sleep(420);
+    assert.equal(doc.querySelector(COUNT).textContent, '2/2', '点 ▶ 应到第 2 个');
+    assert.ok(doc.querySelectorAll('.table-row-wrap')[2].querySelector(GLOW), '应闪第 3 行');
+
+    doc.querySelector('#dyc-wx-omni-next').dispatchEvent(new win.MouseEvent('click', { bubbles: true }));
+    await sleep(420);
+    assert.equal(doc.querySelector(COUNT).textContent, '1/2', '到头应回第 1 个');
+
+    doc.querySelector('#dyc-wx-omni-prev').dispatchEvent(new win.MouseEvent('click', { bubbles: true }));
+    await sleep(420);
+    assert.equal(doc.querySelector(COUNT).textContent, '2/2', '◀ 反向也应循环');
+    win.close();
+  });
+
+  await check('清空输入：涂色与计数一起复位', async () => {
+    const { win, doc } = await boot(pageHtml(row(0, 'AW 羽绒服') + row(1, 'PM 牛仔裤')));
+    search(win, doc, '羽绒服');
+    await sleep(420);
+    assert.ok(hlSize(win) > 0, '先确认涂上了');
+
+    const inp = doc.querySelector(INP);
+    inp.value = '';
+    inp.dispatchEvent(new win.Event('input', { bubbles: true }));
+    await sleep(40);
+    assert.equal(hlSize(win), 0, '涂色应清掉');
+    assert.equal(doc.querySelector(COUNT).textContent, '—', '计数应复位');
+    win.close();
+  });
+
+  await check('浮岛 × 只收起胶囊，词与涂色都留着', async () => {
+    const { win, doc } = await boot(pageHtml(row(0, 'AW 羽绒服') + row(1, 'PM 牛仔裤')));
+    openPill(win, doc);
+    search(win, doc, '羽绒服');
+    await sleep(420);
+    assert.ok(hlSize(win) > 0, '先确认涂上了');
+
+    doc.querySelector('#dyc-wx-omni-close').dispatchEvent(new win.MouseEvent('click', { bubbles: true }));
+    assert.ok(!doc.querySelector(PILL).classList.contains('dyc-wx-omni-open'), '应按 × 收回成圆');
+    assert.ok(hlSize(win) > 0, '收起不该清掉涂色');
+    assert.equal(doc.querySelector(INP).value, '羽绒服', '常驻条的词也要留着');
+    assert.ok(doc.querySelector(BAR).isConnected, '常驻条不受影响');
+    win.close();
+  });
+}
+
+/* ============================================================
+ * D. 不许做的事
+ * ============================================================ */
+async function testNoSideEffects() {
+  console.log('\nD. 不许做的事');
+
+  await check('不触发平台搜索、不改行数、不改行文本', async () => {
+    const { win, doc, list } = await boot(pageHtml(
+      row(0, 'AW 云朵绒羽绒服') + row(1, 'PM 牛仔裤')));
+    let platformKeys = 0;
+    doc.getElementById('q').addEventListener('keydown', () => { platformKeys++; });
+    let platformClicks = 0;
+    doc.getElementById('go').addEventListener('click', () => { platformClicks++; });
+
+    const textBefore = list.textContent;
+    search(win, doc, '羽绒服');
+    await sleep(420);
+
+    assert.equal(platformKeys, 0, '我们的回车不许冒泡到平台搜索框');
+    assert.equal(platformClicks, 0, '不许代点平台搜索');
+    assert.equal(list.querySelectorAll('.table-row-wrap').length, 2, '行数不变');
+    assert.equal(list.textContent, textBefore, '行文本不变（涂色走 Highlight，不插 span）');
+    win.close();
+  });
+
+  await check('平台重渲染换掉行节点：按上次关键词重新登记，计数不指向死节点', async () => {
+    const { win, doc, list } = await boot(pageHtml(
+      row(0, 'AW 羽绒服 短款') + row(1, 'AW 羽绒服 长款')));
+    search(win, doc, '羽绒服');
+    await sleep(420);
+    assert.equal(doc.querySelector(COUNT).textContent, '1/2');
+
+    /* 模拟平台整块重渲染：行节点全换新 */
+    list.innerHTML = row(0, 'AW 羽绒服 短款') + row(1, 'AW 羽绒服 长款');
+    await sleep(900);                     // 等一拍心跳
+    assert.equal(doc.querySelector(COUNT).textContent, '1/2', '重登记后计数应保持');
+    assert.ok(hlSize(win) > 0, '重登记后应重新涂色');
+    win.close();
+  });
+}
+
+/* ============================================================
+ * E. wujie shadow 穿透
+ * ============================================================ */
+async function testShadow() {
+  console.log('\nE. wujie shadow 穿透');
+
+  await check('行、搜索框都在 open shadowRoot 里也能挂按钮、能搜到', async () => {
+    const ctx = makeDom('<!doctype html><body><div id="list"></div>'
+      + '<wujie-app id="app"></wujie-app></body>');
+    const { win, doc, list } = ctx;
+    const host = doc.getElementById('app');
+    const root = host.attachShadow({ mode: 'open' });
+    root.innerHTML = '<div class="toolbar"><input id="q" placeholder="搜索商品名称 / ID"></div>'
+      + '<div class="rows">' + row(0, 'AW 云朵绒羽绒服') + row(1, 'PM 牛仔裤') + '</div>';
+    geo(list, { clientHeight: 600, scrollHeight: 2 * 137, clientWidth: 1112, scrollWidth: 1112, scrollTop: 0 });
+
+    win.eval(SRC);
+    await sleep(420);
+
+    const btn = root.querySelector(BTN);
+    const bar = root.querySelector(BAR);
+    assert.ok(btn && bar, '搜索条应挂上（锚点在 shadow 里也要认得到）');
+    assert.equal(bar.parentElement, root.querySelector('.toolbar'),
+      '内嵌后条就落在锚点那个容器里（也在 shadow 内，跟页面一起滚）');
+    assert.ok(root.querySelector('style#dyc-wx-omni-bar-style'),
+      '内嵌进 shadow 后，条样式必须注入这棵树，否则样式全丢');
+    assert.ok(root.querySelector('style#dyc-wx-omni-style'),
+      '涂色 / 呼吸灯的样式必须注入 shadowRoot 本身');
+
+    const inp = root.querySelector(INP);
+    assert.ok(inp, '常驻条输入框在 shadow 的工具栏里');
+    inp.value = '牛仔裤';
+    inp.dispatchEvent(new win.Event('input', { bubbles: true }));
+    inp.dispatchEvent(new win.KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+    await sleep(420);
+
+    assert.equal(doc.querySelector(COUNT).textContent, '1/1', 'shadow 里的行也应被搜到');
+    assert.ok(root.querySelectorAll('.table-row-wrap')[1].querySelector(GLOW), '命中行应闪');
+    win.close();
+  });
+
+  await check('内核没有 CSS.highlights：只跳 + 闪，并注明不支持涂色', async () => {
+    const { win, doc } = await boot(pageHtml(row(0, 'AW 云朵绒羽绒服')), { highlight: false });
+    search(win, doc, '羽绒服');
+    await sleep(420);
+
+    assert.ok(doc.querySelector(GLOW), '没有 Highlight 也要跳到并闪');
+    const msg = win.__msgs[win.__msgs.length - 1];
+    assert.ok(/不支持/.test(msg.full || ''), '要在详情里注明涂色不支持，实际：' + msg.full);
+    win.close();
+  });
+}
+
+(async function main() {
+  console.log('视频号全能搜索 · 自测');
+  try {
+    await testPlacement();
+    await testSearch();
+    await testNav();
+    await testNoSideEffects();
+    await testShadow();
+  } catch (e) {
+    console.log('\n未通过，共 ' + pass + ' 条通过');
+    process.exit(1);
+  }
+  console.log('\n全绿：' + pass + ' 条断言通过');
+})();

@@ -98,7 +98,8 @@ check('认领的都是真实存在的分组（防拼写错误）', () => {
   }
 });
 check('抖音和微信各自保留专属分组，均可访问通用组', () => {
-  assert.equal(Array.from(groupsOf('dy')).sort().join(','), 'live,other,shared,shop');
+  // 2026-12-10：千川（qc）作为独立卡片插在「抖店」下方，抖音平台分组随之增加。
+  assert.equal(Array.from(groupsOf('dy')).sort().join(','), 'live,other,qc,shared,shop');
   // 2026-12-01：带货助手（达人侧）从「微信小店」拆出独立卡片，顺序即卡片上下顺序。
   // 2026-12-10：视频号助手（channels.weixin.qq.com）再从带货助手拆出，
   // 用户令「放在微信小店的下方」⇒ 顺序 微信小店 → 视频号助手 → 带货助手。

@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "可可助手",
-  "version": "26.12.10.2",
+  "version": "26.12.10.3",
   "description": "抖音抖店、微信小店、中控台小助手",
   "permissions": [
     "storage",
@@ -61,6 +61,7 @@
         "https://fxg.jinritemai.com/*",
         "https://liveservice.douyin.com/*",
         "https://pgy.xiaohongshu.com/*",
+        "https://qianchuan.jinritemai.com/*",
         "https://store.weixin.qq.com/*"
       ]
     }
@@ -187,7 +188,8 @@
         "https://*.jinritemai.com/dashboard/shopwindow/*",
         "https://*.jinritemai.com/ffa/g/create*",
         "https://*.jinritemai.com/ffa/morder/logistics/*",
-        "https://*.jinritemai.com/ffa/creative/*"
+        "https://*.jinritemai.com/ffa/creative/*",
+        "https://qianchuan.jinritemai.com/*"
       ],
       "js": [
         "src/content/flags.js",
@@ -210,6 +212,27 @@
         "src/live/hide-elements.js",
         "src/content/stock-net-probe.js",
         "src/content/debug-panel.js"
+      ],
+      "css": [
+        "src/content/style.css",
+        "src/content/msgbox.css"
+      ],
+      "run_at": "document_idle"
+    },
+    {
+      "matches": [
+        "https://qianchuan.jinritemai.com/*"
+      ],
+      "js": [
+        "src/content/flags.js",
+        "src/content/diag.js",
+        "src/content/anchor.js",
+        "src/content/dialog.js",
+        "src/content/stock-net-probe.js",
+        "src/content/debug-panel.js",
+        "src/content/item-code.js",
+        "src/content/qc-goods.js",
+        "src/live/hide-elements.js"
       ],
       "css": [
         "src/content/style.css",
@@ -354,6 +377,10 @@
         "src/content/debug-panel.js",
         "src/content/wx-window.js",
         "src/content/wx-live-layout.js",
+        "src/content/wx-scroll.js",
+        "src/content/wx-locate.js",
+        "src/content/wx-search-flash.js",
+        "src/content/wx-omni-search.js",
         "src/content/wx-stock.js"
       ],
       "css": [
@@ -539,6 +566,7 @@
         "https://liveservice.douyin.com/*",
         "https://pgy.xiaohongshu.com/*",
         "https://pgy.xiaohongshu.com/commerce/redlive/live_screen/operation*",
+        "https://qianchuan.jinritemai.com/*",
         "https://store.weixin.qq.com/*"
       ],
       "exclude_matches": [
@@ -561,6 +589,7 @@
         "https://fxg.jinritemai.com/ffa/morder/logistics/*",
         "https://liveservice.douyin.com/*",
         "https://pgy.xiaohongshu.com/*",
+        "https://qianchuan.jinritemai.com/*",
         "https://store.weixin.qq.com/*"
       ],
       "js": [

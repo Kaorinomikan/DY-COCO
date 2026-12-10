@@ -45,7 +45,7 @@
  *   （格式：版本+r序号，序号 = 本版本的第几轮内容脚本改动）。
  *   自测 scripts/自测-素材页商品名与货号.js 会断言它存在且格式正确。
  * ========================================================== */
-var DYC_BUILD_TAG = '26.12.01.1+r16';
+var DYC_BUILD_TAG = '26.12.01.1+r23';
 try { window.__DYC_BUILD__ = DYC_BUILD_TAG; } catch (e) { /* 非 window 环境忽略 */ }
 
 /* ==========================================================
@@ -112,6 +112,17 @@ var DYC_PAGE_PATTERNS = {
   //      hide-elements 的 pageMatch 是独立正则测试,与此处先后无关。
   material:
     /^https:\/\/(?:[a-z0-9-]+\.)*jinritemai\.com\/ffa\/creative\//,
+  // 千川投放后台(2026-12-10 新增,任务「千川货号」):
+  //   qianchuan.jinritemai.com/uni-prom —— 投放管理(商品表 / 素材 / 计划)。
+  //   用户原话:「在千川这个抽屉当中,把抖店的复制货号和展示商品全名的功能搬过来;
+  //   这个抽屉太窄了,帮我把抽屉变宽到很多」,并要求「放到新的分类【千川】」。
+  //   ⚠️ 必须排在 shopAll **之前**:pageKind() 按声明顺序先匹配先返回,
+  //      排在后面千川永远只报「抖店其他页」,诊断里看不出用户在哪一页。
+  //   ⚠️ 本页**仍属 shopAll**(「隐藏页面元素」等全域开关照旧生效);
+  //      manifest 侧由**单独一条 content_scripts** 承载本页功能,
+  //      全域兜底条目的 exclude_matches 由 scripts/page_infrastructure.py 自动生成。
+  qc:
+    /^https:\/\/qianchuan\.jinritemai\.com\//,
   shopAll:
     /^https:\/\/(?:[a-z0-9-]+\.)*jinritemai\.com\/(?!ffa\/content-tool\/live\/control|dashboard\/live\/control)/,
   // 电商罗盘「直播明细」页(2026-10-15 反馈 #84 新增,方案乙):
@@ -324,6 +335,12 @@ var DYC_PAGE_PATTERNS = {
 var DYC_FLAG_GROUPS = [
   { id: 'live', title: '中控台', theme: 'blue' },
   { id: 'shop', title: '抖店', theme: 'amber' },
+  // 千川投放后台(2026-12-10 用户令):单独一张卡,排在「抖店」正下方。
+  // 为什么单开一张:千川是投放后台,不是抖店商品后台;混进「抖店」以后
+  //   开关越加越乱,用户在弹窗里也分不清哪条管哪个后台。
+  // 配色 olive —— 现有 9 个主题(blue/amber/green/violet/slate/rose/magenta/teal/cyan)
+  //   都不撞;自测守「全弹窗主题唯一 + popup.html 里必须有定义」。
+  { id: 'qc', title: '千川', theme: 'olive' },
   { id: 'wx', title: '微信小店', theme: 'green' },
   // 视频号助手（2026-12-10 用户令）：`channels.weixin.qq.com/platform/*`
   // 是**另一套后台**（直播中控台、橱窗…），跟微信小店、达人侧带货助手都不是一回事。
@@ -375,6 +392,10 @@ var DYC_PLATFORM_ENTRIES = [
   {
     group: 'shop', label: '打开抖店商品列表',
     url: 'https://fxg.jinritemai.com/ffa/g/list'
+  },
+  {
+    group: 'qc', label: '打开千川投放管理',
+    url: 'https://qianchuan.jinritemai.com/uni-prom'
   },
   {
     group: 'wxChannels', label: '打开视频号中控台',
@@ -429,7 +450,7 @@ var DYC_PLATFORMS = [
     mark: '抖', color: '#222633', status: '已支持',
     // 「其他」归抖音侧：里面的直播回放 / 大屏跳转 / 明细跳转都只作用于抖音页面，
     // 微信态下拉出来点不动，只会让人以为坏了（2026-10-31 用户认可该分法）。
-    groups: ['live', 'shop', 'other', 'shared'],
+    groups: ['live', 'shop', 'qc', 'other', 'shared'],
     urlRe: DYC_PLAT_DY_URL_RE
   },
   {
@@ -1535,6 +1556,115 @@ var DYC_FLAGS_META = [
     label: '中控台布局设置',
     desc: '在页面右上角切换视频号中控台布局。',
     note: '三档：原生、抖音、极简。',
+    default: true,
+    pages: ['wxChannelsPlatform']
+  },
+
+  /* ── 千川 · 商品名 / 货号 / 抽屉（2026-12-10 用户令，任务「千川货号」）
+   *
+   * 用户原话：「在千川这个抽屉当中，把抖店的复制货号和展示商品全名的功能搬过来；
+   *   这个抽屉觉得太窄了宽度不够，帮我把抽屉变宽到很多」，并定「放到新的分类【千川】」。
+   * 三个动作各带一个开关（铁律 9），默认全开；作用页只有 qc ——
+   *   抖店 / 罗盘 / 微信小店 / 小红书各页一律不动（那是另外几套页面结构）。
+   * 货号判据不另写：一律走 src/content/item-code.js 的唯一真源。 */
+  {
+    key: 'qcNameWrap',
+    group: 'qc',
+    label: '商品名完整显示',
+    desc: '商品名自动折行，商品 ID 完整显示。',
+    note: '只改文字显示，不动列宽与排序。',
+    default: true,
+    pages: ['qc']
+  },
+  {
+    key: 'qcCopyCode',
+    group: 'qc',
+    label: '复制货号按钮',
+    desc: '商品名旁加「货号」按钮，点一下复制。',
+    note: '平台有货号取官方值，没有则取名称末尾款号。',
+    default: true,
+    pages: ['qc']
+  },
+  {
+    key: 'qcDrawerWide',
+    group: 'qc',
+    label: '商品抽屉伪全屏',
+    desc: '右侧商品抽屉铺满屏幕，左边留出关闭 X 的位置。',
+    note: '宽度 = 视口宽 - 64px；关闭即还原。',
+    default: true,
+    pages: ['qc']
+  },
+
+  /* ── 视频号 · 折叠组「页面滚动按钮」（2026-12-10 用户令，任务「视频号四项功能」）
+   *
+   * 用户原话：「这个视频号助手这个地方，把上滑到顶和下滑到底，还有序号定位，
+   *   和搜索闪烁这些功能都搬过来」；母版指定为**抖店**（「其他平台做的不好」）。
+   * 作用页只有「直播商品 · 在售」这一页（诊断报告实测 67 行表格、滚动在内层容器），
+   *   中控台 liveBuild 与别的视频号页没有这套表格结构，不动。
+   * 总闸语义与抖店一致（2026-10-18 定）：关 ⇒ 两枚全不注入；再开 ⇒
+   *   子开关按自己存的值恢复，总闸不覆写子开关 —— 实际生效 = 与关系。 */
+  {
+    key: 'wxScrollBtns',
+    group: 'wxChannels',
+    label: '页面滚动按钮',
+    desc: '在商品表格右下角显示上滑到顶和下滑到底两个圆钮。',
+    note: '只滚商品表格这一路，不动左侧菜单栏。',
+    foldHost: 'wxScroll',
+    default: true,
+    pages: ['wxChannelsPlatform']
+  },
+  {
+    key: 'wxBackToTop',
+    group: 'wxChannels',
+    label: '上滑到顶',
+    desc: '点击圆钮，把商品列表滚回最上面。',
+    default: true,
+    pages: ['wxChannelsPlatform'],
+    foldGroup: 'wxScroll'
+  },
+  {
+    key: 'wxBackToBottom',
+    group: 'wxChannels',
+    label: '下滑到底',
+    desc: '点击圆钮，把商品列表滚到最后一商品。',
+    default: true,
+    pages: ['wxChannelsPlatform'],
+    foldGroup: 'wxScroll'
+  },
+  {
+    /* 序号定位（2026-12-10 用户令）。
+     * 这页的序号 = 直播讲解顺序（行内拖动柄 + 序号框，拖一下会重排），
+     * 所以只读不写：定位只滚动 + 闪三下，不改排序、不点商品。 */
+    key: 'wxLocate',
+    group: 'wxChannels',
+    label: '商品序号定位',
+    desc: '在搜索框右侧输入序号，滚到那一行并闪三下。',
+    note: '按行内序号框的值定位，读不到就明说，不按位次猜。',
+    default: true,
+    pages: ['wxChannelsPlatform']
+  },
+  {
+    /* 搜索后高亮（2026-12-10 用户令，与 wxLocate 互相独立）。
+     * 母版是抖店「原生搜索补闪烁」：认平台自己高亮的那一行 → 涂关键词 + 闪三下；
+     * 不改结果集、不造命中。 */
+    key: 'wxSearchFlash',
+    group: 'wxChannels',
+    label: '搜索后高亮',
+    desc: '搜索商品后，让结果闪三下并把关键词涂黄底。',
+    note: '只在按回车或点搜索后触发，不改搜索结果。',
+    default: true,
+    pages: ['wxChannelsPlatform']
+  },
+  {
+    /* 全能搜索（2026-12-10 用户令，从抖店中控台搬过来）。
+     * 这页小黄车商品全量在 DOM，所以不借平台搜索：点按钮弹出自己的搜索条，
+     * 在本页已加载的商品里按「商品名 / 商品ID / 价格」直接找，
+     * 命中行涂黄底 + 跳到位闪三下（Ctrl+F 语义，不隐藏任何行）。 */
+    key: 'wxOmniSearch',
+    group: 'wxChannels',
+    label: '全能搜索',
+    desc: '搜索框右侧加按钮，点开就能自己搜商品。',
+    note: '只在本页已加载的商品里找，不改平台结果。',
     default: true,
     pages: ['wxChannelsPlatform']
   }
