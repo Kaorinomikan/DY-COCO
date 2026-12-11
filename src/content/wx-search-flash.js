@@ -26,6 +26,9 @@
  *
  * 【开关】wxSearchFlash（默认开，与 wxLocate 互相独立：
  *   序号定位关掉时搜索高亮仍然可用）。★ dycReadFlags() 返回 Promise。
+ *
+ * 2026-12-11 兼容：/platform/live/liveBuild 中控台同构（同款商品行），
+ *   触发仍只认平台自己的搜索输入 / 搜索按钮；没有原生搜索框时不抢动作。
  * ============================================================
  */
 (function dycWxSearchFlash() {
@@ -63,9 +66,12 @@
   var animRafs = [];
 
   /* ---------- 页面判定 ---------- */
+  var ONSALE_RE = /^\/platform\/live\/commodity\/onsale(?:\/|[?#]|$)/;
+  var LIVE_BUILD_RE = /^\/platform\/live\/liveBuild(?:\/|[?#]|$)/;
   function onPage() {
     try {
-      return /^\/platform\/live\/commodity\/onsale(?:\/|[?#]|$)/.test(location.pathname);
+      var p = location.pathname;
+      return ONSALE_RE.test(p) || LIVE_BUILD_RE.test(p);
     } catch (e) { return false; }
   }
 

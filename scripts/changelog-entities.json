@@ -41,8 +41,8 @@
     {
       "name": "商品名称不折叠",
       "words": ["名称不折叠", "名称完整", "商品名称"],
-      "files": ["src/live/name-wrap.js", "src/content/shop-list-name.js"],
-      "flags": ["liveNameWrap", "shopListNameWrap"]
+      "files": ["src/live/name-wrap.js", "src/content/shop-list-name.js", "src/content/wx-onsale-name-wrap.js"],
+      "flags": ["liveNameWrap", "shopListNameWrap", "wxOnsaleNameWrap"]
     },
     {
       "name": "复制货号",

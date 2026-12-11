@@ -42,6 +42,10 @@
  *   relative、3 秒后写回原值。圆角跟随行卡实际 borderRadius。
  *
  * 【开关】wxLocate（默认开）。★ dycReadFlags() 返回 Promise。
+ *
+ * 2026-12-11 兼容：/platform/live/liveBuild 中控台没有原生搜索输入框，
+ *   控件改挂三布局恒定的顶部信息栏（标题 / 头像 / 结束直播那条横栏），
+ *   插到「结束直播」按钮左边；行识别、序号口径与在售页一致。
  * ============================================================
  */
 (function dycWxLocate() {
@@ -57,6 +61,30 @@
   var STYLE_ID = 'dyc-wx-locate-style';
   var GLOW_ID = 'dyc-wx-glow';
   var SKIP_ATTR = 'data-dyc-skip';
+  /* 中控台顶栏模式标记：紧凑尺寸 + 垂直居中（在售页不挂这个类，保持原样） */
+  var TB_CLASS = 'dyc-wx-tb';
+  /* 顶栏兄弟控件 id：集群顺序 搜索条 → 定位盒 → 粘贴加车 → 结束直播 */
+  var PASTE_BTN_ID = 'dyc-wxcartpaste-btn';
+  /* 三控件共享的顶栏集群容器（靠左排，结束直播按钮留在最右） */
+  var CLUSTER_ID = 'dyc-wx-tb-cluster';
+
+  function ensureCluster(host, danger) {
+    var w = null;
+    try { w = host.querySelector('#' + CLUSTER_ID); } catch (e) { w = null; }
+    if (!w) {
+      w = document.createElement('div');
+      w.id = CLUSTER_ID;
+      w.className = 'dyc-wx-tb-cluster';
+      try { host.insertBefore(w, danger); } catch (e0) { return null; }
+    }
+    return w;
+  }
+
+  function dropClusterIfEmpty(w) {
+    if (w && w.parentNode && (!w.children || !w.children.length)) {
+      try { w.parentNode.removeChild(w); } catch (e) { /* 忽略 */ }
+    }
+  }
 
   var ROW_SEL = '.table-row-wrap';
   var INDEX_SEL = '.index-count-wrap';
@@ -83,14 +111,21 @@
   var warned = false;
   var misBeats = 0;
   var lastCount = -1;
+  var lastHow = null;       // 最近一次落点结论（诊断出口用）
   var glowEl = null, glowTimer = 0;
   var posPatched = null, posBackup = '';
   var animRafs = [];
 
   /* ---------- 页面判定 ---------- */
+  var ONSALE_RE = /^\/platform\/live\/commodity\/onsale(?:\/|[?#]|$)/;
+  var LIVE_BUILD_RE = /^\/platform\/live\/liveBuild(?:\/|[?#]|$)/;
+  function isLiveBuild() {
+    try { return LIVE_BUILD_RE.test(location.pathname); } catch (e) { return false; }
+  }
   function onPage() {
     try {
-      return /^\/platform\/live\/commodity\/onsale(?:\/|[?#]|$)/.test(location.pathname);
+      var p = location.pathname;
+      return ONSALE_RE.test(p) || LIVE_BUILD_RE.test(p);
     } catch (e) { return false; }
   }
 
@@ -404,6 +439,23 @@
       '.' + COUNT_CLASS + '{',
       '  font-size: 11px; line-height: 1.4; color: #86909c; white-space: nowrap;',
       '  pointer-events: none; margin-left: 2px;',
+      '}',
+      /* 三控件共享集群：靠左排，结束直播按钮留在最右 */
+      '#' + CLUSTER_ID + '{',
+      '  display: inline-flex; align-items: center; gap: 8px; margin-right: auto; flex: 0 0 auto;',
+      '}',
+      /* 中控台顶栏模式：收窄框高与输入宽度，跟结束直播按钮同一行居中 */
+      '.' + TB_CLASS + '{',
+      '  height: 36px; gap: 6px; margin: 0; align-self: center;',
+      '}',
+      '.' + TB_CLASS + ' #' + INPUT_ID + '{',
+      '  width: 56px; height: 34px; padding: 0 8px;',
+      '}',
+      '.' + TB_CLASS + ' #' + GO_ID + '{',
+      '  height: 34px; padding: 0 12px; line-height: 32px;',
+      '}',
+      '.' + TB_CLASS + ' .' + COUNT_CLASS + '{',
+      '  font-size: 11px; margin-left: 0;',
       '}'
   ].join('\n');
 
@@ -507,6 +559,49 @@
     return box;
   }
 
+  function rectOf(el) {
+    try {
+      var r = el.getBoundingClientRect();
+      return [Math.round(r.left), Math.round(r.top), Math.round(r.width), Math.round(r.height)];
+    } catch (e) { return null; }
+  }
+
+  /* 顶栏祖先链：BEM 块本体（lc-basic-info）优先于元素包装层
+     （lc-basic-info__xxx）；链上各层随诊断上报，便于核对锚点落在哪一层。 */
+  function infoChain(btn) {
+    var chain = [], node = btn.parentElement, guard = 0;
+    while (node && guard++ < 5) {
+      var tokens = String(node.className || '').split(/\s+/).filter(Boolean);
+      var block = tokens.indexOf('lc-basic-info') > -1;
+      var elem = !block && tokens.some(function (t) { return /^lc-basic-info__/.test(t); });
+      if (block || elem) chain.push({ el: node, kind: block ? 'block' : 'elem' });
+      node = node.parentElement;
+    }
+    return chain;
+  }
+
+  function topBarBar(btn, chain) {
+    for (var i = 0; i < chain.length; i++) if (chain[i].kind === 'block') return chain[i].el;
+    if (chain.length) return chain[0].el;
+    return btn.parentElement;
+  }
+
+  /* 中控台顶部信息栏锚点（2026-12-11 诊断实测）：
+   * 「结束直播」按钮 = button.lc-basic-info__btn.lc-basic-info__btn--danger；
+   * 这条横栏在 A/B/C 三套布局里都不变，控件插到这颗按钮左边。 */
+  function findTopBar() {
+    var btns = deepAll('button[class*="lc-basic-info__btn"]');
+    for (var i = 0; i < btns.length; i++) {
+      var btn = btns[i];
+      if (!visible(btn) || inOverlay(btn) || isOwn(btn)) continue;
+      var chain = infoChain(btn);
+      var bar = topBarBar(btn, chain);
+      if (!bar) continue;
+      return { el: bar, btn: btn, via: 'basic-bar', chain: chain };
+    }
+    return null;
+  }
+
   /** 找页面搜索框：三路，逐级放宽；浮层内的一律跳过 */
   function findAnchor() {
     var i, el, ins;
@@ -574,6 +669,12 @@
       }
       continue;   // 附近没有输入框的纯文本不认锚，换下一个候选
     }
+
+    /* liveBuild 中控台没有原生搜索框：退到顶部信息栏（结束直播按钮左边） */
+    if (isLiveBuild()) {
+      var tb = findTopBar();
+      if (tb) return tb;
+    }
     return null;
   }
 
@@ -613,11 +714,39 @@
     return ins;
   }
 
-  /** 插到搜索框右侧：插进去就量，量不对退上一层再试 */
+  /** 插到锚点旁边：在售页 = 搜索框右侧；中控台 = 顶部信息栏结束直播按钮左边 */
   function placeNear(anchor, el) {
     el.style.top = '';
     el.style.display = '';
-    var start = shellOf(anchor);
+    el.classList.remove(TB_CLASS);
+
+    /* 顶栏落点：插到「结束直播」按钮左边，同横排才算合格。
+       顶栏分组不一定是 flex，插入前先把控件固定为 inline-flex，
+       免得 unstyled 块级盒子掉到按钮下一行；排不下就撤出等下一拍。 */
+    if (anchor.via === 'basic-bar') {
+      var ref = anchor.btn;
+      var host = ref ? ref.parentElement : null;
+      if (!host || !ref || !host.contains(ref)) return 'none';
+      var cluster = ensureCluster(host, ref);
+      if (!cluster) return 'none';
+      /* 顺序：定位盒要排在粘贴加车左边；粘贴加车还没挂上时落在集群末尾 */
+      var paste = null;
+      try { paste = cluster.querySelector('#' + PASTE_BTN_ID); } catch (e0) { paste = null; }
+      var insertRef = (paste && cluster.contains(paste)) ? paste : null;
+      el.classList.add(TB_CLASS);
+      el.style.display = 'inline-flex';
+      el.style.verticalAlign = 'middle';
+      try { cluster.insertBefore(el, insertRef); } catch (e) { dropClusterIfEmpty(cluster); return 'none'; }
+      if (sameRow(ref, el)) { alignCenter(ref, el); lastHow = 'basic-bar'; return 'basic-bar'; }
+      try { cluster.removeChild(el); } catch (e2) { /* 忽略 */ }
+      dropClusterIfEmpty(cluster);
+      el.classList.remove(TB_CLASS);
+      lastHow = 'none';
+      return 'none';
+    }
+
+    var anchorEl = anchor.el;
+    var start = shellOf(anchorEl);
     var nodes = [start];
     var node = start;
     for (var i = 0; i < 3; i++) {
@@ -648,8 +777,8 @@
       } catch (eRef) { /* 忽略 */ }
       try { parent.insertBefore(el, ref); } catch (e) { continue; }
       inserted = true;
-      if (!inOverlay(el) && sameRow(anchor, el)) {
-        alignCenter(anchor, el);
+      if (!inOverlay(el) && sameRow(anchorEl, el)) {
+        alignCenter(anchorEl, el);
         return k === 0 ? 'same-row' : ('same-row+' + k);
       }
       if (k < nodes.length - 1) {
@@ -687,9 +816,14 @@
     if (!anchor) return false;               // 锚点还没来：什么都不建，等下一拍
 
     var el = buildBox();
-    var how = placeNear(anchor.el, el);
+    var how = placeNear(anchor, el);
+    lastHow = how;
     if (how === 'none') {                    // 搜框右边排不下：收掉，下一拍再试
-      if (el.parentNode) { try { el.parentNode.removeChild(el); } catch (e) { /* 忽略 */ } }
+      if (el.parentNode) {
+        var gone = el.parentNode;
+        try { el.parentNode.removeChild(el); } catch (e) { /* 忽略 */ }
+        dropClusterIfEmpty(gone);
+      }
       noteDiag('搜索框旁边排不下｜定位控件暂不显示', '未内嵌');
       return false;
     }
@@ -705,7 +839,11 @@
 
   function unmount() {
     glowOff();
-    if (host && host.parentNode) host.parentNode.removeChild(host);
+    if (host && host.parentNode) {
+      var cluster = host.parentNode;
+      try { host.parentNode.removeChild(host); } catch (e) { /* 忽略 */ }
+      dropClusterIfEmpty(cluster);
+    }
     host = null; inputEl = null; countEl = null;
     lastCount = -1;
     var styles = deepAll('style#' + STYLE_ID);
@@ -818,20 +956,22 @@
 
     /* 落点自愈：平台重渲染会把控件挪走。连续两拍不在同一行才动手。 */
     var anchor = findAnchor();
-    if (anchor && !sameRow(anchor.el, host)) {
+    var refEl = anchor ? (anchor.via === 'basic-bar' ? anchor.btn : anchor.el) : null;
+    if (anchor && !sameRow(refEl, host)) {
       misBeats++;
       if (misBeats >= 2) {
         misBeats = 0;
         try { host.parentNode.removeChild(host); } catch (e) { /* 忽略 */ }
-        var how = placeNear(anchor.el, host);
+        var how = placeNear(anchor, host);
+        lastHow = how;
         if (how === 'none') {          // 排不下：宁可撤掉，也不摆到屏幕边上
           try { host.parentNode.removeChild(host); } catch (e2) { /* 忽略 */ }
           host = null; inputEl = null; countEl = null; lastCount = -1;
-        } else if (how !== 'same-row') noteDiag('落点重放 ' + how, '已归位');
+        } else if (how !== 'same-row' && how !== 'basic-bar') noteDiag('落点重放 ' + how, '已归位');
       }
     } else {
       misBeats = 0;
-      if (anchor) alignCenter(anchor.el, host);
+      if (anchor) alignCenter(refEl, host);
     }
 
     refreshCount();
@@ -868,15 +1008,23 @@
     window.addEventListener('dyc:pagechange', apply);
   }
 
-  /* 自查出口：诊断报告读它，回答「搜索框认没认到 / 控件挂上没」 */
+  /* 自查出口：诊断报告读它，回答「搜索框认没认到 / 控件挂上没 / 落在哪一层」 */
   window.dycWxLocateDiag = function () {
     var info = { at: Date.now(), beat: !!beat };
     try {
       info.mounted = !!boxEl();
       var a = findAnchor();
       info.anchor = a ? a.via : null;
+      info.how = lastHow;
       var r = host ? host.getBoundingClientRect() : null;
       info.rect = r ? [Math.round(r.left), Math.round(r.top), Math.round(r.width), Math.round(r.height)] : null;
+      info.elRect = info.rect;
+      if (a && a.btn) info.btnRect = rectOf(a.btn);
+      if (a && a.chain) {
+        info.chain = a.chain.map(function (c) {
+          return { tag: c.el.tagName.toLowerCase(), cls: String(c.el.className || '').trim(), kind: c.kind, rect: rectOf(c.el) };
+        });
+      }
       info.rows = rows().length;
     } catch (e) {
       info.err = (e && e.message ? e.message : String(e));

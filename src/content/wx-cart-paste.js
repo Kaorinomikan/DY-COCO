@@ -53,7 +53,8 @@
 
   /* ---------- 常量 ---------- */
 
-  var PAGE_RE = /^\/platform\/live\/commodity\/onsale(?:\/|[?#]|$)/;
+  var PAGE_RE = /^\/platform\/live\/(?:commodity\/onsale|liveBuild)(?:\/|[?#]|$)/;
+  var LIVE_BUILD_RE = /^\/platform\/live\/liveBuild(?:\/|[?#]|$)/;
   var CGI_BASE = 'https://channels.weixin.qq.com/shop-faas/mmecfinderassistantnode/live/cgi/';
   var DEFAULT_PAGE_URL = 'https://channels.weixin.qq.com/micro/eccommerce/live/commodity/onsale/index';
   var MAIN_FILE = 'src/content/wx-cart-paste-main.js';
@@ -62,6 +63,8 @@
   var CMD_TAG = 'DYC_WX_PASTE_CMD';      // 隔离世界下行 source
 
   var BTN_ID = 'dyc-wxcartpaste-btn';
+  /* 三控件共享的顶栏集群容器（靠左排，结束直播按钮留在最右） */
+  var CLUSTER_ID = 'dyc-wx-tb-cluster';
   var PANEL_ID = 'dyc-wxcartpaste-panel';
   var TA_ID = 'dyc-wxcartpaste-ta';
   var LIST_ID = 'dyc-wxcartpaste-list';
@@ -194,45 +197,85 @@
         if (nodes[i].nodeType === 3) s += nodes[i].textContent || '';
       }
     } catch (e) { /* 跨文档取文本失败 */ }
-    s = clean(s);
-    if (s) return s;
-    // 图标按钮（svg + span）会把文案放进 span，退一层取「唯一文本子元素」
-    try {
-      var spans = [];
-      var kids = el.children || [];
-      for (var k = 0; k < kids.length; k++) {
-        var t = clean(kids[k].textContent);
-        if (t) spans.push(t);
-      }
-      if (spans.length === 1) return spans[0];
-    } catch (e2) { /* 兜底失败就当没有 */ }
-    return '';
+    return clean(s);
   }
 
   /**
-   * 精确文案找按钮：直属文本（或唯一文本子元素）与目标完全相等才认。
-   * 「布局设置 / 批量删除」这类带前后缀的不算「设置」。
+   * 文案叶子：整块文字正好等于目标，且**没有更内层**的同文案子元素。
+   * 只看「整块文字相等」不行 —— 一层层单子元素的包装（行 / 工具栏 / 车卡）
+   * 整块文字都等于这句话，按文档序最先撞上的是最外层那个容器。
+   * 2026-12-11「按钮看不见」就是这个坑：「添加商品」被认成整张车卡，
+   * 于是退到全页找「设置」，最后挂到了车卡外面的 [0,744]。
+   */
+  function isTextLeaf(el, text) {
+    try {
+      if (clean(el.textContent) !== text) return false;
+      var kids = el.children || [];
+      for (var i = 0; i < kids.length; i++) {
+        if (clean(kids[i].textContent) === text) return false;   // 还有更内层的
+      }
+      return true;
+    } catch (e) { return false; }
+  }
+
+  /** 同文案的宿主元素：span 包在 button 里时以 button 为准（普通 div 包装不爬） */
+  function textHost(el, text) {
+    var host = el;
+    try {
+      var p = el.parentElement;
+      while (p && !isOwn(p) && clean(p.textContent) === text) {
+        var tag = (p.tagName || '').toLowerCase();
+        if (tag !== 'button' && tag !== 'a'
+          && !(p.getAttribute && p.getAttribute('role') === 'button')) break;
+        host = p;
+        p = p.parentElement;
+      }
+    } catch (e0) { /* 归属判定失败就用原元素 */ }
+    return host;
+  }
+
+  /**
+   * 文案命中：直属文本正好是这句（「添加商品 ▼」这种带图标尾巴的认），
+   * 或者整块文字正好是这句且已是最内层（「设置」外面包了几层 span 的认）。
+   * 只认「最内层」，所以不会顺着单子元素的包装一路认到整张车卡。
+   */
+  function isTextMatch(el, text) {
+    return ownText(el) === text || isTextLeaf(el, text);
+  }
+
+  /**
+   * 精确文案找按钮：「布局设置 / 批量删除」这类带前后缀的不算「设置」。
    */
   function deepTextButton(text) {
     var nodes = deepQueryAll('button,a,[role="button"],div,span');
     for (var i = 0; i < nodes.length; i++) {
       var el = nodes[i];
       if (isOwn(el) || !visible(el)) continue;
-      if (ownText(el) !== text) continue;
-      // 有 button/role 祖先就归它（span 包在 button 里时以 button 为准）
-      var host = el;
-      try {
-        var p = el.parentElement;
-        while (p && !isOwn(p)) {
-          var tag = (p.tagName || '').toLowerCase();
-          if (tag === 'button' || (p.getAttribute && p.getAttribute('role') === 'button')) host = p;
-          else if (ownText(p) !== text) break;   // 一旦超出同文案范围就停
-          p = p.parentElement;
-        }
-      } catch (e0) { /* 归属判定失败就用原元素 */ }
-      return host;
+      if (!isTextMatch(el, text)) continue;
+      return textHost(el, text);
     }
     return null;
+  }
+
+  /**
+   * 范围内所有同文案按钮宿主（不外扩）。
+   * 挂点必须这么找：全页能找到好几枚「设置」（侧边栏、弹层里都有），
+   * 认错了按钮就挂到看不见的地方去（2026-12-11 用户报「没看到按钮」）。
+   */
+  function textButtonsIn(scope, text) {
+    var out = [];
+    if (!scope || !scope.querySelectorAll) return out;
+    var nodes;
+    try { nodes = scope.querySelectorAll('button,a,[role="button"],div,span'); }
+    catch (e) { return out; }
+    for (var i = 0; i < nodes.length; i++) {
+      var el = nodes[i];
+      if (isOwn(el) || !visible(el)) continue;
+      if (!isTextMatch(el, text)) continue;
+      var host = textHost(el, text);
+      if (out.indexOf(host) < 0) out.push(host);
+    }
+    return out;
   }
 
   /* ---------- 判型与匹配（纯函数，自测直接调用） ----------
@@ -429,6 +472,15 @@
       pickLinkResult: pickLinkResult,
       explainFail: explainFail,
       searchAddAllowed: searchAddAllowed,
+      placementOk: placementOk,
+      sameRowRect: sameRowRect,
+      findAnchors: findAnchors,
+      dangerBtn: dangerBtn,
+      isLiveBuild: isLiveBuild,
+      addGoodsCandidates: addGoodsCandidates,
+      rowSetButton: rowSetButton,
+      describe: describe,
+      cardOf: cardOf,
       MAX_SEARCH_ADDS: MAX_SEARCH_ADDS,
       newRid: newRid,
       PAGE_RE: PAGE_RE
@@ -678,10 +730,22 @@
     '#' + BTN_ID + '{',
     '  box-sizing: border-box; width: 96px; min-width: 96px; max-width: 96px;',
     '  height: 32px; padding: 0 10px; flex: 0 0 auto;',
+    /* 2026-12-11 用户截图：按钮紧贴「设置」像连在一起 —— 右侧留 20px 断口，
+       跟平台「设置 / 批量删除」之间的空档同量级 */
+    '  margin: 0 20px 0 0;',
     '  display: inline-flex; align-items: center; justify-content: center; gap: 5px;',
     '  background: #ffffff; color: #07c160; border: 1px solid #07c160; border-radius: 4px;',
     '  font-size: 13px; line-height: 30px; white-space: nowrap; cursor: pointer;',
     '  font-family: "PingFang SC","Microsoft YaHei",sans-serif;',
+    '}',
+    /* 三控件共享集群：靠左排，结束直播按钮留在最右 */
+    '#' + CLUSTER_ID + '{',
+    '  display: inline-flex; align-items: center; gap: 8px; margin-right: auto; flex: 0 0 auto;',
+    '}',
+    /* 中控台顶栏模式：跟搜索条 / 定位盒同一套紧凑高度 */
+    '#' + BTN_ID + '.dyc-wx-tb{',
+    '  width: auto; min-width: 96px; max-width: none; height: 36px; padding: 0 12px;',
+    '  margin: 0; line-height: 34px; align-self: center;',
     '}',
     '#' + BTN_ID + ':hover{ background: #f0faf4; }',
     '#' + BTN_ID + ':active{ background: #e2f5ea; }',
@@ -760,34 +824,200 @@
     return document;
   }
 
-  /** 锚点：工具栏「设置」按钮（评审稿定稿挂点）。找不到才报空，重试交给巡检。 */
-  function findAnchor() {
-    // 优先：与「添加商品」同容器的「设置」——把别的页面的设置按钮排除掉
-    var addBtn = deepTextButton('添加商品');
-    if (addBtn) {
-      try {
-        var scope = addBtn.parentElement;
-        for (var up = 0; scope && up < 3; up++) {
-          var kids = scope.querySelectorAll('*');
-          for (var i = 0; i < kids.length; i++) {
-            var el = kids[i];
-            if (isOwn(el) || !visible(el)) continue;
-            if (ownText(el) !== '设置') continue;
-            var host = el;
-            var p = el.parentElement;
-            while (p && scope.contains(p)) {
-              var tag = (p.tagName || '').toLowerCase();
-              if (tag === 'button' || (p.getAttribute && p.getAttribute('role') === 'button')) host = p;
-              else if (ownText(p) !== '设置') break;
-              p = p.parentElement;
-            }
-            return host;
-          }
-          scope = scope.parentElement;
-        }
-      } catch (e0) { /* 局部没找到就走全局 */ }
+  /* ---------- 挂点（2026-12-11 第三版：车卡不再是门槛） ----------
+   * 用户连报两轮「没看到粘贴加车的按钮」，诊断报告两轮都指向挂点：
+   *   第一轮：全页兜底找「设置」，命中侧边栏那枚（实测按钮落在 [0,744]，页面左下角）；
+   *   第二轮（08cbca0）：改成「必须落在车卡里」，可 `.live-ec__card` 是中控台
+   *     （/platform/live/liveBuild）的类名，**在售页（commodity/onsale）没有**，
+   *     于是「添加商品」一认到就被置空，anchors 永远为空
+   *     （诊断原话：车卡里既没找到「设置」也没找到「添加商品」，试了 29 拍）。
+   * 现在：车卡只用来量边界，**不作挂点门槛**；只认「可见的 添加商品」，
+   * 同行找「设置」插到它左边，找不到就直接插「添加商品」左边；
+   * 插完照旧量几何，不过就摘掉。 */
+
+  var CARD_SEL = '.live-ec__card, .live-ec, .commodity-list-wrap';
+
+  function cardOf(el) {
+    try { return (el && el.closest) ? el.closest(CARD_SEL) : null; } catch (e) { return null; }
+  }
+
+  /** 两个矩形是否同一行（纵向中心差不过半行高）—— 纯函数 */
+  function sameRowRect(ra, rb) {
+    if (!ra || !rb || !(ra.height > 0) || !(rb.height > 0)) return false;
+    var center = Math.abs((ra.top + ra.height / 2) - (rb.top + rb.height / 2));
+    return center <= Math.max(12, Math.min(ra.height, rb.height) / 2);
+  }
+
+  function sameRow(a, b) {
+    try {
+      return sameRowRect(a.getBoundingClientRect(), b.getBoundingClientRect());
+    } catch (e) { return false; }
+  }
+
+  /**
+   * 挂点几何校验（纯函数，自测直接调用）：按「插在锚点左边」量。
+   * 必须同一行、紧贴锚点左侧、整颗落在车卡与视口内 —— 任何一条不满足都不认。
+   */
+  function placementOk(b, a, card, vw) {
+    if (!b || !a) return false;
+    if (!(b.width > 0 && b.height > 0)) return false;
+    if (!sameRowRect(b, a)) return false;
+    if (b.right > a.left + 2) return false;            // 必须在锚点左边
+    if (a.left - b.right > 260) return false;          // 离太远也是跑偏
+    if (card && (b.left < card.left - 2 || b.right > card.right + 2)) return false;
+    if (b.left < -1 || (vw > 0 && b.right > vw + 1)) return false;
+    return true;
+  }
+
+  function describe(el) {
+    try {
+      if (!el) return '';
+      var s = String(el.tagName || '?').toLowerCase();
+      if (el.id) s += '#' + el.id;
+      var c = String(el.className || '').split(/\s+/).filter(Boolean).slice(0, 3).join('.');
+      if (c) s += '.' + c;
+      return s;
+    } catch (e) { return '?'; }
+  }
+
+  /**
+   * 锚点必须压在可点击外壳上：span 包在 button 里就爬到最外层 button/a，
+   * 绝不把我们的按钮插进别人的 button 内部（嵌套按钮真机点不动）。
+   * 只往上爬 8 层，且祖先文字里还得含这句文案。
+   */
+  function clickableHost(el, text) {
+    var host = el;
+    try {
+      var p = el;
+      for (var up = 0; p && up < 8; up++) {
+        var tag = String(p.tagName || '').toLowerCase();
+        var role = (p.getAttribute && p.getAttribute('role')) || '';
+        if (tag === 'button' || tag === 'a' || role === 'button') host = p;
+        var parent = p.parentElement;
+        if (!parent || clean(parent.textContent).indexOf(text) < 0) break;
+        p = parent;
+      }
+    } catch (e) { /* 用原元素 */ }
+    return host;
+  }
+
+  /** 中控台「结束直播」按钮（顶栏集群的最右锚点） */
+  function dangerBtn() {
+    var btns = deepQueryAll('button[class*="lc-basic-info__btn"]');
+    for (var i = 0; i < btns.length; i++) {
+      var b = btns[i];
+      if (isOwn(b) || !visible(b)) continue;
+      if (/--danger/.test(String(b.className || ''))) return b;
     }
-    return deepTextButton('设置');   // 兜底：全页精确文案「设置」
+    return null;
+  }
+
+  function isLiveBuild() {
+    try { return LIVE_BUILD_RE.test(String(location.pathname || '')); } catch (e) { return false; }
+  }
+
+  /** 全页可见的「添加商品」宿主（去重）—— 平台的工具栏主按钮 */
+  function addGoodsCandidates() {
+    var out = [];
+    var nodes = deepQueryAll('button,a,[role="button"],div,span');
+    for (var i = 0; i < nodes.length; i++) {
+      var el = nodes[i];
+      if (isOwn(el) || !visible(el)) continue;
+      if (!isTextMatch(el, '添加商品')) continue;
+      var host = clickableHost(textHost(el, '添加商品'), '添加商品');
+      if (out.indexOf(host) < 0) out.push(host);
+    }
+    return out;
+  }
+
+  /**
+   * 跟「添加商品」同一行的「设置」，横向间距不超过 maxGap（默认 400）。
+   * 侧边栏 / 弹层里那些同名按钮都隔着好几行，sameRow 直接否掉 ——
+   * 第一轮挂到 [0,744] 的根因就在这。
+   */
+  function rowSetButton(addBtn, maxGap) {
+    var cap = (maxGap == null ? 400 : maxGap);
+    var best = null;
+    var bestGap = 1e9;
+    var scope = addBtn && addBtn.parentElement;
+    for (var up = 0; scope && up < 4; up++) {
+      var sets = textButtonsIn(scope, '设置');
+      for (var i = 0; i < sets.length; i++) {
+        var s = sets[i];
+        if (s === addBtn || (s.contains && s.contains(addBtn))) continue;
+        if (!sameRow(s, addBtn)) continue;
+        var gap = 0;
+        try {
+          var rs = s.getBoundingClientRect();
+          var ra = addBtn.getBoundingClientRect();
+          gap = rs.right <= ra.left ? (ra.left - rs.right)
+            : (rs.left >= ra.right ? (rs.left - ra.right) : 0);
+        } catch (e) { gap = 0; }
+        if (gap > cap) continue;
+        if (gap < bestGap) { best = s; bestGap = gap; }
+      }
+      if (best) break;
+      scope = scope.parentElement;
+    }
+    return best;
+  }
+
+  /** 多枚「添加商品」时挑最像工具栏那枚：button 外壳 + weui 主按钮 + 同行有「设置」 */
+  function anchorScore(el) {
+    var s = 0;
+    var tag = String(el.tagName || '').toLowerCase();
+    var cls = String(el.className || '');
+    if (tag === 'button') s += 6;
+    if (/weui-desktop-btn/.test(cls)) s += 4;
+    if (/primary/i.test(cls)) s += 2;
+    if (rowSetButton(el, 400)) s += 4;
+    return s;
+  }
+
+  /**
+   * 兜底：整页认不到「添加商品」（平台改文案/改结构）时，
+   * 退到工具栏铁三角的另一颗 —— 跟「批量删除」同一行的「设置」。
+   * 只在「添加商品」彻底找不到时才走这里，正常情况不参与。
+   */
+  function toolbarSetFallback() {
+    var nodes = deepQueryAll('button,a,[role="button"],div,span');
+    for (var i = 0; i < nodes.length; i++) {
+      var el = nodes[i];
+      if (isOwn(el) || !visible(el)) continue;
+      if (!isTextMatch(el, '批量删除')) continue;
+      var host = clickableHost(textHost(el, '批量删除'), '批量删除');
+      var set = rowSetButton(host, 400);
+      if (set) return set;
+    }
+    return null;
+  }
+
+  /**
+   * 候选挂点：只认「添加商品」，不再要求车卡祖先。
+   *   ① 同行有「设置」→ 插到「设置」左边（评审稿定稿挂点）；
+   *   ② 没「设置」→ 插到「添加商品」左边，仍在工具栏那一行。
+   */
+  function findAnchors() {
+    /* 中控台 liveBuild：工具栏「添加商品」在下方另起一行，按钮直接挂顶栏结束直播左边 */
+    if (isLiveBuild()) {
+      var d = dangerBtn();
+      return d ? [d] : [];
+    }
+    var out = [];
+    var cands = addGoodsCandidates();
+    if (!cands.length) {
+      var fb = toolbarSetFallback();
+      if (fb) out.push(fb);
+      return out;
+    }
+    var best = null;
+    var bestScore = -1;
+    for (var i = 0; i < cands.length; i++) {
+      var sc = anchorScore(cands[i]);
+      if (sc > bestScore) { bestScore = sc; best = cands[i]; }
+    }
+    out.push(rowSetButton(best, 400) || best);
+    return out;
   }
 
   function buildButton() {
@@ -1262,26 +1492,88 @@
   var ensureTimer = null;
   var flagOn = false;
 
+  /* 挂点现场（诊断用）：最后一次挂载认到谁、几何校验过不过、为什么不过 */
+  var mountInfo = { anchor: '', placed: false, tries: 0, note: '' };
+
   function removeUi() {
-    try { if (btn && btn.parentNode) btn.parentNode.removeChild(btn); } catch (e0) { /* 已不在 */ }
+    closePanel();   // 先收面板（它要读 panelOpen / panel），再摘节点
+    if (btn && btn.parentNode) {
+      var gone = btn.parentNode;
+      try { btn.parentNode.removeChild(btn); } catch (e0) { /* 已不在 */ }
+      if (isLiveBuild()) dropClusterIfEmpty(gone);
+    }
     try { if (panel && panel.parentNode) panel.parentNode.removeChild(panel); } catch (e1) { /* 已不在 */ }
     btn = null;
     panel = null;
-    panelOpen = false;
-    closePanel();
+    mountInfo.placed = false;
+  }
+
+  function ensureCluster(host, danger) {
+    var w = null;
+    try { w = host.querySelector('#' + CLUSTER_ID); } catch (e) { w = null; }
+    if (!w) {
+      w = document.createElement('div');
+      w.id = CLUSTER_ID;
+      w.className = 'dyc-wx-tb-cluster';
+      try { host.insertBefore(w, danger); } catch (e0) { return null; }
+    }
+    return w;
+  }
+
+  function dropClusterIfEmpty(w) {
+    if (w && w.parentNode && (!w.children || !w.children.length)) {
+      try { w.parentNode.removeChild(w); } catch (e) { /* 忽略 */ }
+    }
+  }
+
+  /** 插到锚点左边 → 补样式 → 量一遍几何；不过就摘掉，换下一个候选 */
+  function mountAt(anchor) {
+    if (!btn) btn = buildButton();
+    var parent = anchor && anchor.parentNode;
+    if (!parent) return false;
+    btn.classList.toggle('dyc-wx-tb', isLiveBuild());
+    if (isLiveBuild()) {
+      var cluster = ensureCluster(parent, anchor);
+      if (!cluster) return false;
+      try { cluster.appendChild(btn); } catch (e) { dropClusterIfEmpty(cluster); return false; }
+    } else {
+      try { parent.insertBefore(btn, anchor); } catch (e) { return false; }
+    }
+    // 样式要跟着按钮进同一棵树：按钮在 shadowRoot 里时，head 里的样式管不到它
+    // （2026-12-11 实测没补这一下，按钮顶着浏览器默认样式 82×24）
+    ensureStyle(buttonHostRoot());
+    var ok = false;
+    var note = '';
+    try {
+      var b = btn.getBoundingClientRect();
+      var a = anchor.getBoundingClientRect();
+      var card = cardOf(anchor);
+      ok = placementOk(b, a, card ? card.getBoundingClientRect() : null, window.innerWidth);
+      note = describe(anchor) + ' @' + Math.round(a.left) + ',' + Math.round(a.top)
+        + ' → 钮 ' + Math.round(b.left) + ',' + Math.round(b.top)
+        + ' ' + Math.round(b.width) + '×' + Math.round(b.height);
+    } catch (e2) { ok = false; }
+    if (!ok) {
+      try { parent.removeChild(btn); } catch (e3) { /* 已不在 */ }
+      if (isLiveBuild()) dropClusterIfEmpty(parent);
+      mountInfo.note = '挂点校验不过：' + (note || describe(anchor));
+      return false;
+    }
+    mountInfo.anchor = describe(anchor);
+    mountInfo.note = '';
+    return true;
   }
 
   function ensureUi() {
     if (!flagOn || !isPage()) return;
     if (btn && btn.isConnected) return;   // 巡检只管「在不在」，运行态不重挂
-    var anchor = findAnchor();
-    if (!anchor) return;
-    if (!btn) btn = buildButton();
-    try {
-      anchor.parentNode.insertBefore(btn, anchor);   // 「设置」左侧空档
-    } catch (e) {
-      try { anchor.parentNode.appendChild(btn); } catch (e2) { return; }
+    var anchors = findAnchors();
+    mountInfo.tries++;
+    for (var i = 0; i < anchors.length; i++) {
+      if (mountAt(anchors[i])) { mountInfo.placed = true; return; }
     }
+    mountInfo.placed = false;
+    if (!anchors.length) mountInfo.note = '全页没找到可见的「添加商品」（工具栏可能改版）';
   }
 
   function isPage() {
@@ -1325,13 +1617,39 @@
   /* 诊断钩子（调试面板「一键诊断」用） */
   try {
     window.dycWxCartPasteDiag = function () {
-      return {
+      var out = {
         page: isPage(),
         on: flagOn,
         button: !!(btn && btn.isConnected),
         panel: panelOpen,
-        relay: { frames: readyFrames.length, broken: relayBroken }
+        relay: { frames: readyFrames.length, broken: relayBroken },
+        anchor: mountInfo.anchor,
+        placed: mountInfo.placed,
+        tries: mountInfo.tries,
+        note: mountInfo.note
       };
+      /* 按钮现在到底在哪：坐标 + 在不在车卡里 + 父节点 —— 一眼看出挂歪没挂歪 */
+      try {
+        if (btn) {
+          var r = btn.getBoundingClientRect();
+          out.rect = [Math.round(r.left), Math.round(r.top), Math.round(r.width), Math.round(r.height)];
+          out.inCard = !!cardOf(btn);
+          out.parent = describe(btn.parentNode);
+          var host = buttonHostRoot();
+          out.host = (host === document) ? 'document' : 'shadowRoot';
+        }
+      } catch (e) { /* 读不到不影响其余 */ }
+      try { out.candidates = findAnchors().map(describe); } catch (e2) { out.candidates = []; }
+      /* 认到了什么：几枚「添加商品」、各自在哪、同行有没有「设置」——
+         下一轮再挂丢，一眼看出是「没认到添加商品」还是「认到了但几何不过」 */
+      try {
+        out.addButtons = addGoodsCandidates().map(function (el) {
+          var rr = el.getBoundingClientRect();
+          return describe(el) + ' @' + Math.round(rr.left) + ',' + Math.round(rr.top)
+            + ' ' + Math.round(rr.width) + '×' + Math.round(rr.height);
+        });
+      } catch (e4) { out.addButtons = []; }
+      return out;
     };
-  } catch (e2) { /* 暴露不了只影响诊断 */ }
+  } catch (e3) { /* 暴露不了只影响诊断 */ }
 })();

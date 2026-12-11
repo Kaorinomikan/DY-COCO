@@ -39,6 +39,7 @@ const SB_BTN = numFrom(WX_SCROLL, 'var BTN');              // 直径
 const SB_GAP = numFrom(WX_SCROLL, 'var GAP');              // 两枚之间的缝
 
 const PAGE_URL = 'https://channels.weixin.qq.com/platform/live/commodity/onsale/index';
+const BUILD_URL = 'https://channels.weixin.qq.com/platform/live/liveBuild';
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 const BTN = '#dyc-wx-omni-btn';
@@ -88,7 +89,7 @@ function fakeHighlights() {
 function makeDom(html, opts) {
   const o = opts || {};
   const dom = new JSDOM(html, {
-    url: PAGE_URL, pretendToBeVisual: true, runScripts: 'outside-only'
+    url: o.url || PAGE_URL, pretendToBeVisual: true, runScripts: 'outside-only'
   });
   const win = dom.window;
   const doc = win.document;
@@ -124,7 +125,10 @@ function makeDom(html, opts) {
     if (id === 'q') return rect(14, 30, 260, 16);
     if (this.classList && this.classList.contains('iwrap')) return rect(14, 30, 264, 12);
     if (id === 'dyc-wx-omni-btn') return rect(14, 30, 96, 292);
-    if (id === 'dyc-wx-omni-bar') return rect(14, 30, 288, 284);
+    if (id === 'dyc-wx-omni-bar') {
+      if (o.url === BUILD_URL) return rect(30, 30, 288, 1300);
+      return rect(14, 30, 288, 284);
+    }
     if (id === 'dyc-wx-omni-fab' || id === 'dyc-wx-omni-pill') {
       /* 浮岛位置由 JS 写 left/top（中心点），桩按它算真实盒子；
        * 没写过就退回旧默认，别让别的用例踩空 */
@@ -159,6 +163,9 @@ function makeDom(html, opts) {
       const i = parseInt(this.getAttribute('data-i') || '0', 10);
       const st = list ? list.scrollTop : 0;
       return rect(94 + i * 137 - st, 137, 1112);
+    }
+    if (this.classList && this.classList.contains('lc-basic-info__btn--danger')) {
+      return rect(30, 32, 96, 1500);
     }
     return rect(0, 0);
   };
@@ -241,6 +248,36 @@ async function testPlacement() {
       '条自己的规则里不许有 fixed —— 那就是滚动残影的来源，实际：' + barRule);
     assert.ok(/margin:\s*0 0 0 10px/.test(barRule),
       '左边要留 10px，不能跟平台原生搜索框贴成一个盒子（右外边距改为交给垫片），实际：' + barRule);
+    assert.ok(!bar.classList.contains('dyc-wx-tb'), '在售页不挂顶栏紧凑标记');
+    assert.equal(doc.getElementById('dyc-wx-omni-input').placeholder, '款号片段 / 多个关键词 / 价格',
+      '在售页保留原占位文案');
+    win.close();
+  });
+
+  await check('liveBuild 中控台：常驻条挂到顶栏结束直播按钮左边', async () => {
+    const html = '<!doctype html><body>'
+      + '<div class="lc-basic-info">'
+      + '<span class="lc-basic-info__title">菱格大上新</span>'
+      + '<button class="lc-basic-info__btn lc-basic-info__btn--danger" id="end-live">结束直播</button>'
+      + '</div>'
+      + '<div id="list">' + row(0, 'AW 羽绒服') + '</div></body>';
+    const { win, doc } = await boot(html, { url: BUILD_URL });
+    const bar = doc.querySelector(BAR);
+    const barEl = doc.querySelector('.lc-basic-info');
+    const btn = doc.getElementById('end-live');
+    const cluster = doc.getElementById('dyc-wx-tb-cluster');
+    assert.ok(bar, '中控台也应挂上常驻条');
+    assert.ok(cluster, '三控件要进共享集群容器');
+    assert.equal(bar.parentElement, cluster, '搜索条要落在集群里，不是 body 浮动');
+    assert.equal(cluster.parentElement, barEl, '集群要进顶部信息栏');
+    assert.equal(cluster.nextElementSibling, btn, '集群要插在结束直播按钮左边');
+    assert.ok(bar.classList.contains('dyc-wx-tb'), '顶栏模式要挂紧凑标记');
+    assert.equal(doc.getElementById('dyc-wx-omni-input').placeholder, '款号 / 价格 / 关键词',
+      '顶栏模式用短占位文案');
+    const diag = win.dycWxOmniDiag ? win.dycWxOmniDiag() : null;
+    assert.ok(diag && diag.anchor === 'basic-bar', '诊断要认到顶栏锚点');
+    assert.ok(diag.chain && diag.chain.length >= 1, '诊断要带出顶栏祖先链');
+    assert.ok(diag.btnRect, '诊断要带出结束直播按钮矩形');
     win.close();
   });
 
@@ -256,12 +293,15 @@ async function testPlacement() {
     win.close();
   });
 
-  await check('常驻条内【输入框】【清空】【全能搜索】水平并排、没有收起键', async () => {
+  await check('常驻条内【输入框(含清空)】【全能搜索】水平并排、没有收起键', async () => {
     const { win, doc } = await boot(pageHtml(row(0, 'AW 云朵绒羽绒服')));
     const bar = doc.querySelector(BAR);
-    const kids = Array.prototype.map.call(bar.children, (el) => el.id);
-    assert.deepEqual(kids, ['dyc-wx-omni-input', 'dyc-wx-omni-clear', 'dyc-wx-omni-btn'],
-      '顺序应为 输入框 → 清空 → 全能搜索');
+    const kids = Array.prototype.map.call(bar.children, (el) => el.id || el.className);
+    assert.deepEqual(kids, ['dyc-wx-omni-strip-wrap', 'dyc-wx-omni-btn'],
+      '顺序应为 输入框包装(内含清空) → 全能搜索');
+    const wrap = bar.querySelector('.dyc-wx-omni-strip-wrap');
+    assert.ok(wrap.querySelector('#dyc-wx-omni-input'), '输入框要在包装里');
+    assert.ok(wrap.querySelector('#dyc-wx-omni-clear'), '清空要在包装里（入框）');
     assert.equal(bar.querySelector('#dyc-wx-omni-close'), null, '常驻条不许有 ×（不可收拢）');
     assert.ok(/inline-flex/.test(doc.querySelector('style#dyc-wx-omni-bar-style').textContent),
       '条本身应是水平 inline-flex（内嵌成工具栏的一格）');
@@ -456,11 +496,13 @@ async function testPlacement() {
   await check('常驻框与原生搜索框同款（40 高 / 8 圆角），描边是更亮的半透明蓝', async () => {
     const { win, doc } = await boot(pageHtml(row(0, 'AW 云朵绒羽绒服')));
     const css = doc.querySelector('style#dyc-wx-omni-bar-style').textContent;
-    const inputRule = css.split('#dyc-wx-omni-input{')[1].split('}')[0];
-    assert.ok(/height:\s*40px/.test(inputRule), '高度应与原生框齐平（40px）');
-    assert.ok(/border-radius:\s*8px/.test(inputRule), '圆角应与周边一致（8px）');
-    assert.ok(/13\.5px/.test(inputRule), '字号应与周边一致');
+    const wrapRule = css.split('.dyc-wx-omni-strip-wrap{')[1].split('}')[0];
+    assert.ok(/height:\s*40px/.test(wrapRule), '包装高度应与原生框齐平（40px）');
+    assert.ok(/border-radius:\s*8px/.test(wrapRule), '圆角应与周边一致（8px）');
+    assert.ok(/13\.5px/.test(css.split('#dyc-wx-omni-input{')[1].split('}')[0]),
+      '字号应与周边一致');
     /* 2026-12-11 用户：占位整句看不全 → 200 → 280，窄窗口按 32vw 退让 */
+    const inputRule = css.split('#dyc-wx-omni-input{')[1].split('}')[0];
     const w = inputRule.match(/width:\s*(\d+)px/);
     assert.ok(w && parseInt(w[1], 10) >= 260,
       '输入框要加宽到 260px 以上（整句占位放得下），实际：' + inputRule);
@@ -468,11 +510,11 @@ async function testPlacement() {
       '窄窗口要有 32vw 上限，别把序号定位挤走，实际：' + inputRule);
     /* 2026-12-10 用户：「边框的蓝色太淡了，要亮一点」 —— 边框本身要带蓝，
      * 外发光比原来的 .18 更实（≥ .28） */
-    assert.ok(/border:\s*1px solid rgba\(47,107,255,\.5/.test(inputRule),
-      '边框本身要是蓝色（不能只剩灰边），实际：' + inputRule);
-    const halo = inputRule.match(/box-shadow:\s*0 0 0 2px rgba\(47,107,255,\.(\d+)\)/);
+    assert.ok(/border:\s*1px solid rgba\(47,107,255,\.5/.test(wrapRule),
+      '边框本身要是蓝色（不能只剩灰边），实际：' + wrapRule);
+    const halo = wrapRule.match(/box-shadow:\s*0 0 0 2px rgba\(47,107,255,\.(\d+)\)/);
     assert.ok(halo && parseInt(halo[1], 10) >= 28,
-      '浅蓝外发光要不透明度 ≥ .28（比原来亮），实际：' + inputRule);
+      '浅蓝外发光要不透明度 ≥ .28（比原来亮），实际：' + wrapRule);
     win.close();
   });
 

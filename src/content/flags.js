@@ -45,7 +45,7 @@
  *   （格式：版本+r序号，序号 = 本版本的第几轮内容脚本改动）。
  *   自测 scripts/自测-素材页商品名与货号.js 会断言它存在且格式正确。
  * ========================================================== */
-var DYC_BUILD_TAG = '26.12.01.1+r25';
+var DYC_BUILD_TAG = '26.12.11.2+r66';
 try { window.__DYC_BUILD__ = DYC_BUILD_TAG; } catch (e) { /* 非 window 环境忽略 */ }
 
 /* ==========================================================
@@ -1599,8 +1599,8 @@ var DYC_FLAGS_META = [
    *
    * 用户原话：「这个视频号助手这个地方，把上滑到顶和下滑到底，还有序号定位，
    *   和搜索闪烁这些功能都搬过来」；母版指定为**抖店**（「其他平台做的不好」）。
-   * 作用页只有「直播商品 · 在售」这一页（诊断报告实测 67 行表格、滚动在内层容器），
-   *   中控台 liveBuild 与别的视频号页没有这套表格结构，不动。
+   * 作用页：「直播商品 · 在售」与中控台 liveBuild（诊断实测两页同为
+   *   .table-row-wrap 行 + .table-body-wrap 内层滚动链）；其余视频号页不动。
    * 总闸语义与抖店一致（2026-10-18 定）：关 ⇒ 两枚全不注入；再开 ⇒
    *   子开关按自己存的值恢复，总闸不覆写子开关 —— 实际生效 = 与关系。 */
   {
@@ -1638,7 +1638,7 @@ var DYC_FLAGS_META = [
     key: 'wxLocate',
     group: 'wxChannels',
     label: '商品序号定位',
-    desc: '在搜索框右侧输入序号，滚到那一行并闪三下。',
+    desc: '输入商品序号，滚到那一行并闪三下。',
     note: '按行内序号框的值定位，读不到就明说，不按位次猜。',
     default: true,
     pages: ['wxChannelsPlatform']
@@ -1663,7 +1663,7 @@ var DYC_FLAGS_META = [
     key: 'wxOmniSearch',
     group: 'wxChannels',
     label: '全能搜索',
-    desc: '搜索框右侧加按钮，点开就能自己搜商品。',
+    desc: '加搜索按钮，点开就能在已加载商品里自己搜。',
     note: '只在本页已加载的商品里找，不改平台结果。',
     default: true,
     pages: ['wxChannelsPlatform']
@@ -1693,6 +1693,21 @@ var DYC_FLAGS_META = [
     label: '粘贴加车',
     desc: '粘贴款号/商品ID/关键词/链接，自动分流加购物车。',
     note: '搜索一次≤2个；链接≤30条；款号多命中不加。',
+    default: true,
+    pages: ['wxChannelsPlatform']
+  },
+  {
+    /* 商品名完整显示 · 视频号（2026-12-11 用户令：「展示商品全名也兼容一下，
+     * 到直播界面」）。在售页与中控台 liveBuild 同一张商品表，名字被单行
+     * 省略号截断（报告实测 450×20 只放 31 字），解除 nowrap 后折行显示全名。
+     * ■ 2026-12-11 用户纠正：「这条开关要保留」—— 因此它仍是台面上的开关，
+     *   不是内置不可关；与 wxGoodsFullTitle（微信小店）、wxWindowNameWrap
+     *   （橱窗）分开，文案各说各的页。 */
+    key: 'wxOnsaleNameWrap',
+    group: 'wxChannels',
+    label: '商品名完整显示',
+    desc: '在售和中控台的商品名自动换行显示。',
+    note: '名称较长时，商品行会增高。',
     default: true,
     pages: ['wxChannelsPlatform']
   }

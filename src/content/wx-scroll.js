@@ -5,6 +5,8 @@
  *   「把上滑到顶和下滑到底，还有序号定位，和搜索闪烁这些功能都搬过来。」
  *   作用页：channels.weixin.qq.com/platform/live/commodity/onsale（在售商品表格，
  *   诊断报告实测 67 行、行高 137、文档高 = 视口高 ⇒ 滚动在内层容器）。
+ *   2026-12-11 兼容：/platform/live/liveBuild 中控台同构（.table-row-wrap 行、
+ *   .table-body-wrap 滚动链），同一套滚钮逻辑直接复用，不另起实现。
  *
  * 【母版是抖店，不是小红书（2026-12-10 用户令：其他平台做的不好）】
  *   ① 滚动走**页面滚动链**，不是「挑可滚距离最大的那个容器」：
@@ -75,9 +77,12 @@
   var lastStuckAt = 0;
 
   /* ---------- 页面判定 ---------- */
+  var ONSALE_RE = /^\/platform\/live\/commodity\/onsale(?:\/|[?#]|$)/;
+  var LIVE_BUILD_RE = /^\/platform\/live\/liveBuild(?:\/|[?#]|$)/;
   function onPage() {
     try {
-      return /^\/platform\/live\/commodity\/onsale(?:\/|[?#]|$)/.test(location.pathname);
+      var p = location.pathname;
+      return ONSALE_RE.test(p) || LIVE_BUILD_RE.test(p);
     } catch (e) { return false; }
   }
 

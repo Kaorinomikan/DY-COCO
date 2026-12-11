@@ -86,7 +86,13 @@
   var PANEL_SEL_WEAK = [
     '[class*="dropdown"]', '[class*="popover"]', '[class*="popup"]',
     '[class*="modal"]', '[class*="drawer"]', '[class*="panel-"]',
-    '[class*="-panel"]'
+    '[class*="-panel"]',
+    /* 2026-12-11 用户报「商品信息检查中」弹窗被粘贴按钮压住：
+     * 微信小店（weui-desktop）这一套弹窗类名是 `…-dialog`，一个词根都不在
+     * 上面的表里，role 也没标 ⇒ covering() 认不到，按钮 21 亿层直接穿透全屏遮罩。
+     * 只认 WEAK（必须 fixed/absolute 且 z-index ≥ 1），正文里带 dialog 字样的
+     * 静态容器仍不会被当成浮层。 */
+    '[class*="dialog"]'
   ];
 
   /* ---------- 模块状态 ---------- */

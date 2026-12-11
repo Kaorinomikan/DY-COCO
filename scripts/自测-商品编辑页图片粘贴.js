@@ -1548,6 +1548,45 @@ const HTML = `<!doctype html><html><body>
     check('正文层（static）不算浮层 ⇒ 不降层', () => {
       assert.equal(btn15.style.zIndex, '', '把正文层当浮层，平时就会无故降层');
     });
+
+    /* ⑥ 真机形态（2026-12-11 用户报「粘贴图片压我的对话框」）：
+         微信「商品信息检查中」弹窗的命中栈是
+           [按钮, 弹窗内部的 static 内容容器, …, fixed 弹窗根]
+         旧兜底遇到第一个非浮起元素就 return false ⇒ 按钮 21 亿层穿透遮罩、
+         浮在对话框上。现在必须沿栈往下找到 fixed 根，再判覆盖。 */
+    RECTS15.dlgInner = [1200, 800];
+    const dlgInner = d15.createElement('div');
+    dlgInner.id = 'dlgInner';           // 弹窗内部的 static 容器
+    layer.appendChild(dlgInner);
+    d15.elementsFromPoint = () => [btn15, dlgInner, layer];
+    d15.body.appendChild(d15.createElement('i'));
+    await sleep(700);
+    check('浮层中间夹着 static 容器 ⇒ 仍要降层', () => {
+      assert.equal(btn15.style.zIndex, '0', '按钮还压在对话框上面');
+    });
+
+    /* ⑦ 平台只是切 class / style 打开弹窗（不插任何节点）⇒ 也要重判。
+         旧实现只监听 src / accept / disabled，这条路径压根不触发重扫。 */
+    coveringEl = null;
+    d15.elementsFromPoint = () => [btn15, flow];
+    d15.body.appendChild(d15.createElement('i'));
+    await sleep(700);
+    assert.equal(btn15.style.zIndex, '', '前置：先回到不降层');
+    coveringEl = layer;                  // 判定只看「有没有再跑一次」
+    layer.style.display = 'block';       // 纯属性变更，不 append 节点
+    await sleep(600);
+    check('平台只切 class/style 打开弹窗 ⇒ 也重判降层', () => {
+      assert.equal(btn15.style.zIndex, '0', '只切属性没触发重判，按钮会一直穿过弹窗');
+    });
+
+    /* ⑧ 按钮自己就在这个弹窗里（图格挂在弹窗内）⇒ 不降，仍可点 */
+    coveringEl = layer;
+    layer.appendChild(d15.getElementById('drawerTile'));
+    layer.style.display = 'block';
+    await sleep(600);
+    check('按钮就在这个弹窗里 ⇒ 不降层', () => {
+      assert.equal(btn15.style.zIndex, '', '按钮在弹窗内还被降层，会被弹窗内层盖住点不到');
+    });
     w15.close();
   }
 

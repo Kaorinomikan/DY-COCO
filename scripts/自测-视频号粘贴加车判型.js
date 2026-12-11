@@ -364,6 +364,160 @@ check('非数字 / 0 起步照常放行', () => {
   assert.equal(T.searchAddAllowed(0, 2), true);
 });
 
+/* ---------- 七、挂点（2026-12-11 用户报「没看到按钮」的回归） ---------- */
+
+console.log('七、挂点：只在车卡工具栏里挂');
+
+const R = (left, top, width, height) => ({ left, top, width, height, right: left + width, bottom: top + height });
+function stubRect(el, x, y, w, h) {
+  el.getBoundingClientRect = () => R(x, y, w, h);
+  return el;
+}
+
+/* 按真机报告的形状造一页：车卡外也有一枚「设置」（侧边栏/弹层里就有），
+   旧代码全页兜底时认的就是它 —— 按钮被挂到 [0,744]，用户看不见。 */
+const doc = win.document;
+const decoy = stubRect(doc.createElement('div'), 0, 744, 82, 24);
+decoy.id = 'set-decoy';
+decoy.textContent = '设置';
+doc.body.appendChild(decoy);
+
+const card = stubRect(doc.createElement('div'), 500, 200, 681, 725);
+card.className = 'live-ec__card';
+doc.body.appendChild(card);
+
+const bar = stubRect(doc.createElement('div'), 500, 300, 681, 64);
+bar.className = 'live-ec__toolbar-area';
+card.appendChild(bar);
+
+const row = stubRect(doc.createElement('div'), 700, 310, 460, 40);
+bar.appendChild(row);
+
+const setBtn = stubRect(doc.createElement('div'), 700, 314, 60, 32);
+setBtn.id = 'set-in-toolbar';
+setBtn.textContent = '设置';
+row.appendChild(setBtn);
+
+const addBtnEl = stubRect(doc.createElement('div'), 770, 314, 96, 32);
+addBtnEl.id = 'add-btn';
+addBtnEl.textContent = '添加商品';
+row.appendChild(addBtnEl);
+
+check('车卡外的「设置」不认，只认工具栏那一枚（按钮失踪的根因）', () => {
+  assert.equal(T.findAnchors().length, 1);
+  assert.equal(T.findAnchors()[0].id, 'set-in-toolbar');
+});
+check('车卡里没有「设置」时退回「添加商品」左边', () => {
+  setBtn.remove();
+  assert.equal(T.findAnchors().length, 1);
+  assert.equal(T.findAnchors()[0].id, 'add-btn');
+  row.insertBefore(setBtn, addBtnEl);
+});
+check('placementOk：同排紧贴锚点左侧、在车卡内 → 通过', () => {
+  assert.equal(T.placementOk(R(604, 314, 96, 32), R(700, 314, 60, 32), R(500, 200, 681, 725), 1707), true);
+});
+check('placementOk：跑到车卡外左下角 → 不通过', () => {
+  assert.equal(T.placementOk(R(0, 744, 82, 24), R(700, 314, 60, 32), R(500, 200, 681, 725), 1707), false);
+});
+check('placementOk：跟锚点不同行 → 不通过', () => {
+  assert.equal(T.placementOk(R(604, 380, 96, 32), R(700, 314, 60, 32), R(500, 200, 681, 725), 1707), false);
+});
+check('placementOk：插到锚点右边 → 不通过', () => {
+  assert.equal(T.placementOk(R(760, 314, 96, 32), R(700, 314, 60, 32), R(500, 200, 681, 725), 1707), false);
+});
+check('sameRowRect：纵向中心差 ≤ 半行高算同一行', () => {
+  assert.equal(T.sameRowRect(R(0, 300, 60, 32), R(100, 302, 90, 30)), true);
+  assert.equal(T.sameRowRect(R(0, 300, 60, 32), R(100, 340, 90, 20)), false);
+});
+check('「添加商品 ▼」这种带图标尾巴的照样认（直属文本口径）', () => {
+  setBtn.remove();
+  addBtnEl.remove();
+  const caretBtn = stubRect(doc.createElement('div'), 900, 314, 120, 32);
+  caretBtn.id = 'add-caret';
+  caretBtn.appendChild(doc.createTextNode('添加商品 '));
+  const caret = doc.createElement('span');
+  caret.textContent = '▼';
+  caretBtn.appendChild(caret);
+  row.appendChild(caretBtn);
+  assert.equal(T.findAnchors()[0].id, 'add-caret');
+});
+
+/* ---------- 八、在售页（没有车卡祖先）必须照样挂上 ----------
+   2026-12-11 第二轮：08cbca0 把挂点收成「必须落在车卡里」，
+   可 .live-ec__card 只在 /platform/live/liveBuild 中控台有，
+   在售页 /platform/live/commodity/onsale 根本没有 —— 按钮 29 拍一次没挂上。
+   这里造一个「没有车卡」的工具栏，断言照样能挂到「设置」左边。 */
+
+console.log('八、在售页没有车卡祖先类，照样挂「设置」左边');
+
+check('没有车卡祖先时仍认到同行「设置」（29 拍没挂上的回归）', () => {
+  setBtn.remove();
+  const oldCaret = doc.getElementById('add-caret');
+  if (oldCaret) oldCaret.remove();
+  const plain = stubRect(doc.createElement('div'), 1200, 240, 500, 60);
+  plain.className = 'table-toolbar-holder';
+  doc.body.appendChild(plain);
+  const prow = stubRect(doc.createElement('div'), 1300, 250, 380, 40);
+  plain.appendChild(prow);
+  const pset = stubRect(doc.createElement('button'), 1400, 254, 52, 32);
+  pset.id = 'set-plain';
+  pset.textContent = '设置';
+  prow.appendChild(pset);
+  const padd = stubRect(doc.createElement('button'), 1480, 254, 96, 32);
+  padd.id = 'add-plain';
+  padd.className = 'weui-desktop-btn weui-desktop-btn_primary';
+  padd.textContent = '添加商品';
+  prow.appendChild(padd);
+  assert.equal(T.findAnchors().length, 1);
+  assert.equal(T.findAnchors()[0].id, 'set-plain');
+});
+
+check('「添加商品」候选认得出、且压在 button 外壳上（不会插进别人按钮里）', () => {
+  const ids = T.addGoodsCandidates().map((el) => el.id);
+  assert.ok(ids.indexOf('add-plain') > -1, '候选里应有 add-plain，实际：' + ids.join(','));
+  assert.equal(T.cardOf(doc.getElementById('add-plain')), null);   // 在售页没有车卡
+});
+
+/* ---------- 九、中控台 liveBuild：挂顶栏结束直播左边 ---------- */
+
+console.log('\n九、liveBuild 中控台挂顶栏结束直播左边');
+
+const BUILD_URL = 'https://channels.weixin.qq.com/platform/live/liveBuild';
+const buildDom = new JSDOM('<!doctype html><html><body></body></html>', {
+  url: BUILD_URL, pretendToBeVisual: true, runScripts: 'outside-only'
+});
+const bwin = buildDom.window;
+bwin.__msgs = [];
+bwin.setStatus = () => {};
+bwin.updateProgress = () => {};
+bwin.dycReadFlags = () => Promise.resolve({ wxCartPaste: true });
+bwin.dycWatchFlags = () => {};
+bwin.eval(SRC_MAIN);
+bwin.eval(SRC);
+const BT = bwin.__dycWxCartPasteTest;
+
+check('liveBuild 路径认作中控台', () => {
+  assert.equal(BT.isLiveBuild(), true);
+});
+
+check('中控台锚点只认结束直播按钮，不去下方工具栏找添加商品', () => {
+  const bar = stubRect(bwin.document.createElement('div'), 874, 55, 777, 42);
+  bar.className = 'lc-basic-info__actions';
+  bwin.document.body.appendChild(bar);
+  const danger = stubRect(bwin.document.createElement('button'), 1543, 55, 108, 40);
+  danger.className = 'lc-basic-info__btn lc-basic-info__btn--danger';
+  danger.id = 'danger-close';
+  bar.appendChild(danger);
+  const add = stubRect(bwin.document.createElement('button'), 661, 465, 96, 36);
+  add.className = 'ec-tool-item ec-tool-item--add';
+  add.id = 'add-goods';
+  add.textContent = '添加商品';
+  bwin.document.body.appendChild(add);
+  const anchors = BT.findAnchors();
+  assert.equal(anchors.length, 1);
+  assert.equal(anchors[0].id, 'danger-close');
+});
+
 console.log('\n通过 ' + pass + ' 项');
 if (process.exitCode) {
   console.log('存在失败断言');

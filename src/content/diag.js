@@ -236,7 +236,12 @@
         if (location.pathname !== lastPath) {
           lastPath = location.pathname;
           var pat = window.DYC_PAGE_PATTERNS;
-          if (pat && pat.xhsAll && pat.xhsAll.test(h)) {
+          /* 视频号助手同样是 SPA（2026-12-11 用户报：从隔壁页切回直播列表，
+             滚动按钮 / 序号定位 / 搜索等模块全部没启动）。这些模块都是
+             「加载时判一次 + 收到本通知后重判」，通知只发给小红书的话，
+             视频号切页就永远是「加载那一拍」的判定结果。 */
+          if (pat && ((pat.xhsAll && pat.xhsAll.test(h)) ||
+                      (pat.wxAll && pat.wxAll.test(h)))) {
             window.dispatchEvent(new Event('dyc:pagechange'));
           }
         }
@@ -537,11 +542,31 @@
     return safe(function () {
       var scrollFn = window.dycWxScrollDiag;
       var locateFn = window.dycWxLocateDiag;
-      if (typeof scrollFn !== 'function' && typeof locateFn !== 'function') return null;
+      var omniFn = window.dycWxOmniDiag;
+      if (typeof scrollFn !== 'function' && typeof locateFn !== 'function' && typeof omniFn !== 'function') return null;
       return {
         scroll: typeof scrollFn === 'function' ? scrollFn() : null,
-        locate: typeof locateFn === 'function' ? locateFn() : null
+        locate: typeof locateFn === 'function' ? locateFn() : null,
+        omni: typeof omniFn === 'function' ? omniFn() : null
       };
+    }, null);
+  }
+
+  /* 中控台布局自查(2026-12-11):三列认没认出、认出的是哪四块、各多大。
+   * 用户报「布局切了没反应 / 页面被堆成长条」时,这份是唯一能一次定位的东西。 */
+  function collectWxLayout() {
+    return safe(function () {
+      var fn = window.dycWxLayoutDiag;
+      return typeof fn === 'function' ? fn() : null;
+    }, null);
+  }
+
+  /* 视频号粘贴加车自查(2026-12-11):按钮挂在哪、几何校验过不过。
+   * 用户只报「没看到按钮」时,这一小段就能说清是没挂上、还是挂到车卡外面去了。 */
+  function collectWxCartPaste() {
+    return safe(function () {
+      var fn = window.dycWxCartPasteDiag;
+      return typeof fn === 'function' ? fn() : null;
     }, null);
   }
 
@@ -581,6 +606,8 @@
         luckyBag: collectLuckyBag(),
         scrollChain: collectScrollChain(),
         wxDiag: collectWxDiag(),
+        wxLayout: collectWxLayout(),
+        wxCartPaste: collectWxCartPaste(),
         /* 中控台作用域与补注入凭据（2026-11-05）。用户报「侧栏切进中控台
          * 功能全不出现」时，这份报告要能直接回答三件事：探子装没装、脚本包
          * 装没装、补注入报了什么错。只有布尔与一句原因，不含页面内容。 */
@@ -1427,14 +1454,121 @@
         L.push('- 序号定位:挂载 ' + (wl.mounted ? '在' : '**没有**') +
           ' · 兜底位 ' + (wl.fixed ? '是' : '否') +
           ' · 搜索框 ' + (wl.anchor ? ('认到(' + wl.anchor + ')') : '**没认到**') +
+          ' · 落点 ' + (wl.how || '?') +
           ' · 行 ' + (wl.rows == null ? '?' : wl.rows) +
           ' · 重试拍 ' + (wl.tries || 0) + ' · 心跳 ' + (wl.beat ? '在' : '**没跑**') +
-          (wl.rect ? ' · rect ' + wl.rect.join(',') : ''));
+          (wl.rect ? ' · rect ' + wl.rect.join(',') : '') +
+          (wl.btnRect ? ' · 按钮 ' + wl.btnRect.join(',') : ''));
+        if (wl.chain && wl.chain.length) {
+          L.push('  - 顶栏链:');
+          wl.chain.forEach(function (c) {
+            L.push('    - ' + c.tag + ' .' + (c.cls || '').split(' ').join(' .') +
+              ' · ' + c.kind + (c.rect ? ' · ' + c.rect.join(',') : ''));
+          });
+        }
+      }
+      var wo = wxd.omni;
+      if (wo) {
+        L.push('- 全能搜索:挂载 ' + (wo.mounted ? '在' : '**没有**') +
+          ' · 锚点 ' + (wo.anchor ? ('认到(' + wo.anchor + ')') : '**没认到**') +
+          ' · 落点 ' + (wo.how || '?') +
+          ' · 行 ' + (wo.rows == null ? '?' : wo.rows) +
+          (wo.barRect ? ' · 条 ' + wo.barRect.join(',') : '') +
+          (wo.btnRect ? ' · 按钮 ' + wo.btnRect.join(',') : ''));
+        if (wo.chain && wo.chain.length) {
+          L.push('  - 顶栏链:');
+          wo.chain.forEach(function (c) {
+            L.push('    - ' + c.tag + ' .' + (c.cls || '').split(' ').join(' .') +
+              ' · ' + c.kind + (c.rect ? ' · ' + c.rect.join(',') : ''));
+          });
+        }
       }
       L.push('');
     }
 
-    /* ---- 七、环境 ---- */
+    /* ---- 六·七、中控台布局自查(三列认没认出 / 认成了哪四块) ---- */
+    var wxl = snap.wxLayout;
+    if (wxl) {
+      L.push('## 六·七、中控台布局自查');
+      if (wxl.error) {
+        L.push('- ⚠ 自查报错:' + clamp(wxl.error, 160));
+      } else {
+        L.push('- 开关 ' + (wxl.on ? '开' : '关') + ' · 接管 ' + (wxl.active ? '在' : '**没接管**') +
+          ' · 当前档 ' + wxl.preset + ' · 中列基准 ' + (wxl.midBase || 0) +
+          'px · 现在 ' + (wxl.mid || 0) + 'px');
+        /* 档位记忆(第十三轮):报告要能一眼看出「没写进去」还是「没读出来」。 */
+        if (wxl.store !== undefined) {
+          L.push('- 档位记忆:本机 ' + wxl.store + ' · 这拍读自 ' + (wxl.storeSrc || '?') +
+            ' · 扩展存储回读 ' + (wxl.storeEcho || '(还没写过)') +
+            (wxl.storeErr ? ' · ⚠ ' + clamp(wxl.storeErr, 120) : ''));
+        }
+        L.push('- 视口 ' + wxl.vw + '×' + wxl.vh + ' · 文档高 ' + wxl.docH +
+          ' · 行高 ' + (wxl.rowH || 0) + '（锁定 ' + (wxl.rowPin || 0) + '）' +
+          ' · 卡片已互换 ' + (wxl.swapped ? '是' : '否'));
+        if (wxl.active || (wxl.mark && wxl.mark.mid)) {
+          L.push('- 认列: ' + (wxl.gate || '(没跑过定位)'));
+        } else if (wxl.gate && wxl.gate.indexOf('认列成功') >= 0) {
+          L.push('- 认列: **认出过** —— ' + wxl.gate + '（标记已清：档位切走了 / 页面重建过）');
+        } else {
+          L.push('- 认列: **没有认到三列** —— ' + (wxl.gate || '(没跑过定位)'));
+        }
+        if (wxl.trace && wxl.trace.length) {
+          L.push('- 爬楼记录(从含小黄车那层往外,最近 ' + wxl.trace.length + ' 层):');
+          wxl.trace.forEach(function (t) {
+            L.push('  - L' + t.hop + ' ' + t.node + ' · 合格大块 ' + t.kids +
+              ' → ' + (t.note || '?'));
+          });
+        }
+        /* 复查那一拍的样式现场(2026-12-11 第八轮):回撤已删,失败也留现场 ——
+         * 行高锁没锁上、百分比链断在哪一层,看这一段就知道。 */
+        if (wxl.probe && wxl.probe.length) {
+          L.push('- 复查现场(落盘 400ms):');
+          wxl.probe.forEach(function (p) {
+            var s = p.s;
+            L.push('  - ' + p.k + ':' + s.tag + (s.cls ? ' .' + s.cls.split(' ').join(' .') : '') +
+              ' · ' + s.w + '×' + s.h + ' · ' + (s.disp || '?') +
+              (s.p ? ' · 父 ' + s.p : '') +
+              ' · h ' + (s.height || '?') + ' · minH ' + (s.minH || '?') +
+              ' · maxH ' + (s.maxH || '?') + ' · flex ' + (s.flex || '?') +
+              (s.ov && s.ov !== 'visible' ? ' · overflowY ' + s.ov : ''));
+          });
+        }
+        if (wxl.mark) {
+          var NAMES = { row: '行容器', left: '左列', mid: '中列', right: '右列', cart: '小黄车卡',
+            cartwrap: '车外壳', core: '核心数据', gift: '送礼记录', side: '侧边栏',
+            audience: '在线观众', comment: '评论' };
+          Object.keys(NAMES).forEach(function (k) {
+            var b = wxl.mark[k];
+            if (!b) return;
+            L.push('  - ' + NAMES[k] + ':' + b.tag + (b.id ? '#' + b.id : '') +
+              (b.cls ? ' .' + b.cls.split(' ').join(' .') : '') +
+              ' · ' + b.rect[0] + '×' + b.rect[1] + ' @' + b.rect[2] + ',' + b.rect[3] +
+              ' · ' + (b.disp || '?') + (b.pos && b.pos !== 'static' ? '/' + b.pos : '') +
+              (b.ov && b.ov !== 'visible' ? ' · overflowY ' + b.ov : ''));
+          });
+        }
+      }
+      L.push('');
+    }
+
+    /* ---- 六·八、视频号粘贴加车自查(挂在哪 / 校验过不过) ---- */
+    var wcp = snap.wxCartPaste;
+    if (wcp) {
+      L.push('## 六·八、视频号粘贴加车自查');
+      L.push('- 按钮 ' + (wcp.button ? '在' : '**没挂**') +
+        (wcp.rect ? ' @' + wcp.rect.join(',') : '') +
+        ' · 车卡内 ' + (wcp.inCard ? '是' : '**否**') +
+        ' · 渲染树 ' + (wcp.host || '?') +
+        ' · 挂点 ' + (wcp.anchor || '(未记)') +
+        ' · 校验 ' + (wcp.placed ? '过' : '**没过**') +
+        ' · 试了 ' + (wcp.tries || 0) + ' 拍');
+      if (wcp.parent) L.push('- 父节点:' + wcp.parent);
+      if (wcp.candidates && wcp.candidates.length) L.push('- 候选挂点:' + wcp.candidates.join(' / '));
+      if (wcp.addButtons) L.push('- 「添加商品」候选:' + (wcp.addButtons.length ? wcp.addButtons.join(' / ') : '**全页没认到**'));
+      if (wcp.note) L.push('- ⚠ ' + clamp(wcp.note, 200));
+      L.push('');
+    }
+
     L.push('## 七、环境');
     L.push('- 作用域:' + (env.scope === 'extPage' ? '扩展页面' : '页面内容脚本'));
     if (env.url) L.push('- 地址:' + env.url);

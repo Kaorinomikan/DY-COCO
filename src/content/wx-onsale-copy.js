@@ -3,6 +3,10 @@
  * ============================================================
  * 作用页：https://channels.weixin.qq.com/platform/live/commodity/onsale
  *   （直播管理 → 直播商品管理 → 在售商品，用户称「视频号助手这一面」）
+ *   2026-12-11 兼容：/platform/live/liveBuild 中控台（用户「我在研究布局的那个页面」）。
+ *   中控台诊断报告 v26.12.11.1 实测同为 .table-row-wrap 行 124 个，
+ *   结构与在售页同构，故不另写一套，只把页面判定放开；窄卡里若没有
+ *   .commodity-interact-line，spotOf 会退到信息块末尾补一行（不会硬塞）。
  *
  * 【需求】(2026-12-11 用户定稿，评审稿见 docs/design/视频号在售商品-复制货号与商品ID-评审稿.html)
  *   用户原话：「在这个页面做一个复制货号的按钮，还有复制 ID 的按钮，兼容到这个页面。
@@ -60,7 +64,7 @@
  *   取不到：`货号复制 ｜ 这一行没找到货号`、`商品ID复制 ｜ 这一行没找到商品ID`（警告色）
  *   开关切换：`在售复制 ｜ 已开启` / `在售复制 ｜ 已关闭`
  *
- * 【开关】wxOnsaleRowCopy「复制货号与商品ID」，只作用于本页。
+ * 【开关】wxOnsaleRowCopy「复制货号与商品ID」，作用于在售页与中控台 liveBuild。
  *   与 wxWindowCopyCode 同一做法：两枚按钮同属「这一行的快捷复制」，一个开关。
  *
  * 【微前端】业务 DOM 在 `<wujie-app>` 的 open shadowRoot 里，自带 collectRoots()
@@ -79,7 +83,8 @@
   // 开关层与消息盒子必须先加载，依赖不齐静默退出
   if (typeof dycReadFlags !== 'function') return;
 
-  var PAGE_RE = /^\/platform\/live\/commodity\/onsale(?:\/|[?#]|$)/;
+  // 在售页 + 中控台 liveBuild（2026-12-11 兼容：两页同为 .table-row-wrap 行）
+  var PAGE_RE = /^\/platform\/live\/(?:commodity\/onsale|liveBuild)(?:\/|[?#]|$)/;
   var ROW_SEL = '.table-row-wrap';
   var ABS_SEL = '.commodity-abstract';
   var CORE_SEL = '.commodity-info-core-wrap';
@@ -448,7 +453,10 @@
     verticalAlign: 'middle',
     cursor: 'pointer',
     boxSizing: 'border-box',
-    opacity: '0.75'
+    opacity: '0.75',
+    // all:initial 会把 visibility 复位成 visible —— 平台切页时把商品列表整层
+    // 设为 visibility:hidden，继承断在这里，按钮就会浮在别的页面上（2026-12-11 事故）
+    visibility: 'inherit'
   };
 
   function applyStyle(btn, extra) {
@@ -616,8 +624,78 @@
     host.style.position = 'relative';
   }
 
-  function ensureGroup(row) {
-    if (!row || !row.isConnected) return null;
+  /**
+   * 这一行现在真的看得见吗（2026-12-11 事故后加）。
+   * 中控台里「商品」和「数据」是同一页的两层：切到数据时商品行可能整层 hidden，
+   * 也可能原样留着、只是被上层卡片盖住（后者见 groupCovered）。
+   * 行不可见就一律不挂，已经挂上的也摘掉；层恢复可见后，2 秒心跳会自然补挂回来。
+   */
+  function rowShown(row) {
+    if (!row || !row.isConnected) return false;
+    var cs = csOf(row);
+    if (cs && (cs.display === 'none' || cs.visibility === 'hidden')) return false;
+
+    // 尺寸判据只在真浏览器里用：jsdom / 未排版环境所有 rect 都是 0，
+    // 拿 0 当「不可见」会把自测里的正常行也判死。用 body 有没有盒子当探针。
+    var r = null;
+    var bodyW = 0;
+    try { r = row.getBoundingClientRect(); } catch (e) { r = null; }
+    try { bodyW = document.body.getBoundingClientRect().width; } catch (e2) { bodyW = 0; }
+    if (bodyW > 0 && r && (!r.width || !r.height)) return false;
+    return true;
+  }
+
+  /** 命中测试：优先用按钮组所在的渲染树（shadow），拿不到再退回 document */
+  function hitAt(node, x, y) {
+    try {
+      var root = node.getRootNode ? node.getRootNode() : null;
+      if (root && typeof root.elementFromPoint === 'function') {
+        var el = root.elementFromPoint(x, y);
+        if (el) return el;
+      }
+    } catch (e) { /* 跨树或不支持，退回 document */ }
+    try { return document.elementFromPoint(x, y); } catch (e2) { return null; }
+  }
+
+  /**
+   * 这一组是不是被别人盖住了（2026-12-11 第二次事故的真正根因）。
+   * 中控台「数据」不是把商品层 visibility:hidden 掉，行还在原位、坐标照旧，
+   * 只是被上层数据卡片压住；所以既不靠 visibility 也不靠尺寸能判出来，
+   * 只能用命中测试：在按钮组中心点问一句「最上面是谁」，既不是本组也不在本行
+   * ⇒ 被盖住。量不到盒子（jsdom / 未排版）一律不判，免误杀正常行。
+   */
+  function groupCovered(group, row) {
+    var r = null;
+    try { r = group.getBoundingClientRect(); } catch (e) { r = null; }
+    if (!r || !r.width || !r.height) {
+      try { r = row.getBoundingClientRect(); } catch (e2) { r = null; }
+    }
+    if (!r || !r.width || !r.height) return false;
+
+    var hit = hitAt(group, r.left + r.width / 2, r.top + r.height / 2);
+    if (!hit) return false;
+    try {
+      if (group.contains(hit)) return false;
+      if (row.contains(hit)) return false;
+    } catch (e3) { return false; }
+    return true;
+  }
+
+  var occlusionAt = 0;
+
+  /** 被盖就藏（只改 visibility，保住布局与坐标，揭开才判得回来），揭开就露出 */
+  function occlusion() {
+    var list = allGroups();
+    for (var i = 0; i < list.length; i++) {
+      var g = list[i];
+      var row = g && g.__dycRow;
+      if (!g || !row) continue;
+      if (groupCovered(g, row)) g.style.visibility = 'hidden';
+      else if (g.style.visibility === 'hidden') g.style.visibility = 'inherit';
+    }
+  }
+
+  function ensureGroup(row) {    if (!row || !row.isConnected || !rowShown(row)) return null;
 
     var group = null;
     try { group = row.querySelector('[' + ATTR_GROUP + ']'); } catch (e) { group = null; }
@@ -636,18 +714,20 @@
     if (spot.mode === 'block') {
       // 信息块末尾补一行，右对齐；不压商品名
       group.style.cssText = 'all:initial;display:flex;justify-content:flex-end;'
-        + 'align-items:center;gap:4px;margin-top:2px;pointer-events:auto;';
+        + 'align-items:center;gap:4px;margin-top:2px;pointer-events:auto;visibility:inherit;';
     } else if (spot.mode === 'overlay') {
       // 互动行右端绝对定位：不参与整行排版，行高恒为 20px
       ensurePositioned(spot.host);
+      // 不给 z-index：中控台切到「数据」时商品层没被隐藏，只是被上层卡片盖住，
+      // 一旦抬层按钮就会穿到趋势图上面（2026-12-11 第二次事故），保持默认层叠。
       group.style.cssText = 'all:initial;display:inline-flex;align-items:center;'
         + 'gap:4px;position:absolute;right:0;top:50%;transform:translateY(-50%);'
-        + 'white-space:nowrap;pointer-events:auto;z-index:2;';
+        + 'white-space:nowrap;pointer-events:auto;visibility:inherit;';
     } else {
       // 兜底：跟宿主同一行追加（宿主通常是 flex 容器）
       group.style.cssText = 'all:initial;display:inline-flex;align-items:center;'
         + 'gap:4px;margin-left:10px;vertical-align:middle;flex:0 0 auto;'
-        + 'white-space:nowrap;pointer-events:auto;';
+        + 'white-space:nowrap;pointer-events:auto;visibility:inherit;';
     }
 
     spot.host.appendChild(group);
@@ -704,14 +784,14 @@
     return out;
   }
 
-  /** 行被虚拟滚动 / 平台重渲染换掉后，清掉挂在旧行上的按钮组 */
+  /** 行被虚拟滚动 / 平台重渲染换掉、或整层被切走隐藏后，清掉挂在旧行上的按钮组 */
   function cleanupGroups() {
     var list = allGroups();
     for (var i = list.length - 1; i >= 0; i--) {
       var g = list[i];
       if (!g || !g.parentNode) continue;
       var row = g.__dycRow;
-      if (!row || !row.isConnected) {
+      if (!row || !row.isConnected || !rowShown(row)) {
         try { g.parentNode.removeChild(g); } catch (e) { /* 已随行移除 */ }
       }
     }
@@ -757,6 +837,12 @@
       try { ensureGroup(list[i]); } catch (e) { /* 单行失败不影响其他行 */ }
     }
     cleanupGroups();
+
+    // 遮挡判定要逐组做命中测试，别跟着每次 DOM 变动跑；300ms 一次足够
+    if (Date.now() - occlusionAt > 300) {
+      occlusionAt = Date.now();
+      try { occlusion(); } catch (e) { /* 单组测不到不影响其他组 */ }
+    }
 
     // 新出现的影子根（微前端重建）补挂观察器
     var rs = roots(false);
@@ -872,11 +958,17 @@
   // 自查出口（诊断报告用）
   try {
     window.dycWxOnsaleDiag = function () {
+      var gs = allGroups();
+      var hidden = 0;
+      for (var i = 0; i < gs.length; i++) {
+        if (gs[i] && gs[i].style && gs[i].style.visibility === 'hidden') hidden++;
+      }
       return {
         page: isPage(),
         on: enabled(),
         rows: rows().length,
-        groups: allGroups().length
+        groups: gs.length,
+        hidden: hidden
       };
     };
   } catch (e) { /* 暴露不了只影响诊断 */ }

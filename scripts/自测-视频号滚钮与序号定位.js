@@ -29,10 +29,14 @@ const ROOT = path.join(__dirname, '..');
 const read = (p) => fs.readFileSync(path.join(ROOT, p), 'utf8');
 const SCROLL = read('src/content/wx-scroll.js');
 const LOCATE = read('src/content/wx-locate.js');
+const FLASH = read('src/content/wx-search-flash.js');
+const OMNI = read('src/content/wx-omni-search.js');
+const DIAG = read('src/content/diag.js');
 const FLAGS = read('src/content/flags.js');
 const MANIFEST = JSON.parse(read('manifest.json'));
 
 const PAGE_URL = 'https://channels.weixin.qq.com/platform/live/commodity/onsale/index';
+const BUILD_URL = 'https://channels.weixin.qq.com/platform/live/liveBuild';
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 let pass = 0;
@@ -65,7 +69,7 @@ const LIST_TOP = 94;          // 表头 34 + 工具栏 46 + 页顶 14
 
 function makeDom(html, opts) {
   const o = opts || {};
-  const dom = new JSDOM(html, { url: PAGE_URL, pretendToBeVisual: true, runScripts: 'outside-only' });
+  const dom = new JSDOM(html, { url: o.url || PAGE_URL, pretendToBeVisual: true, runScripts: 'outside-only' });
   const win = dom.window;
   const doc = win.document;
 
@@ -94,7 +98,13 @@ function makeDom(html, opts) {
       const st = list ? list.scrollTop : 0;
       return rect(LIST_TOP + i * ROW_H - st, ROW_H);
     }
-    if (this.id === 'dyc-wx-locate') return rect(LIST_TOP - 32, 28, 470, 260);
+    if (this.id === 'dyc-wx-locate') {
+      if (o.url === BUILD_URL) return rect(30, 28, 220, 1300);
+      return rect(LIST_TOP - 32, 28, 470, 260);
+    }
+    if (this.classList && this.classList.contains('lc-basic-info__btn--danger')) {
+      return rect(30, 32, 96, 1500);
+    }
     return rect(0, 0);
   };
 
@@ -282,6 +292,7 @@ async function testLocate() {
     const box = doc.getElementById('dyc-wx-locate');
     assert.ok(box, '搜索框到了应该把控件内嵌出来');
     assert.equal(box.parentElement, tools, '应嵌进搜索框那个容器，而不是 body 右上角');
+    assert.ok(!box.classList.contains('dyc-wx-tb'), '在售页不挂顶栏紧凑标记');
     win.close();
   });
 
@@ -397,6 +408,77 @@ async function testLocate() {
     assert.equal(strip(list), before, '定位不许改商品名 / 价格 / 序号');
     win.close();
   });
+
+  await check('liveBuild 中控台：序号定位挂到顶栏「结束直播」按钮左边', async () => {
+    let rows = '';
+    for (let i = 0; i < 12; i++) {
+      rows += '<div class="table-row-wrap" data-i="' + i + '">'
+        + '<div class="index-count-wrap"><span class="text-area">' + (i + 1) + '</span></div>'
+        + '<div class="commodity-abstract"><div class="textoverflow-popover-wrap">款 ' + (i + 1) + '</div></div>'
+        + '</div>';
+    }
+    const html = '<!doctype html><body>'
+      + '<div class="lc-basic-info">'
+      + '<span class="lc-basic-info__title">菱格大上新</span>'
+      + '<button class="lc-basic-info__btn lc-basic-info__btn--danger" id="end-live">结束直播</button>'
+      + '</div>'
+      + '<div id="list" class="table-body-wrap">' + rows + '</div></body>';
+    const { win, doc, list } = makeDom(html, { url: BUILD_URL });
+    geo(list, { clientHeight: 600, scrollHeight: 12 * ROW_H, clientWidth: 1112, scrollWidth: 1112, scrollTop: 0 });
+    win.__flags = { wxLocate: true };
+    win.eval(LOCATE);
+    await sleep(60);
+
+    const box = doc.getElementById('dyc-wx-locate');
+    const bar = doc.querySelector('.lc-basic-info');
+    const btn = doc.getElementById('end-live');
+    const cluster = doc.getElementById('dyc-wx-tb-cluster');
+    assert.ok(box, '中控台也应挂上定位控件');
+    assert.ok(cluster, '三控件要进共享集群容器');
+    assert.equal(box.parentElement, cluster, '定位盒要落在集群里，不是 body 浮动');
+    assert.equal(cluster.parentElement, bar, '集群要进顶部信息栏');
+    assert.equal(cluster.nextElementSibling, btn, '集群要插在结束直播按钮左边');
+    assert.ok(box.classList.contains('dyc-wx-tb'), '顶栏模式要挂紧凑标记');
+    assert.ok(/共 12 个商品/.test(box.textContent), '读数应为 12，实际：' + box.textContent);
+    win.close();
+  });
+
+  await check('liveBuild 嵌套分组：按钮包在 lc-basic-info__actions 里时，控件跟它同组', async () => {
+    let rows = '';
+    for (let i = 0; i < 6; i++) {
+      rows += '<div class="table-row-wrap" data-i="' + i + '">'
+        + '<div class="index-count-wrap"><span class="text-area">' + (i + 1) + '</span></div>'
+        + '<div class="commodity-abstract"><div class="textoverflow-popover-wrap">款 ' + (i + 1) + '</div></div>'
+        + '</div>';
+    }
+    const html = '<!doctype html><body>'
+      + '<div class="lc-basic-info">'
+      + '<span class="lc-basic-info__title">菱格大上新</span>'
+      + '<div class="lc-basic-info__actions">'
+      + '<button class="lc-basic-info__btn lc-basic-info__btn--danger" id="end-live">结束直播</button>'
+      + '</div></div>'
+      + '<div id="list" class="table-body-wrap">' + rows + '</div></body>';
+    const { win, doc, list } = makeDom(html, { url: BUILD_URL });
+    geo(list, { clientHeight: 600, scrollHeight: 6 * ROW_H, clientWidth: 1112, scrollWidth: 1112, scrollTop: 0 });
+    win.__flags = { wxLocate: true };
+    win.eval(LOCATE);
+    await sleep(60);
+
+    const box = doc.getElementById('dyc-wx-locate');
+    const group = doc.querySelector('.lc-basic-info__actions');
+    const btn = doc.getElementById('end-live');
+    const cluster = doc.getElementById('dyc-wx-tb-cluster');
+    assert.ok(box, '嵌套分组里也应挂上定位控件');
+    assert.ok(cluster, '三控件要进共享集群容器');
+    assert.equal(box.parentElement, cluster, '定位盒要落在集群里');
+    assert.equal(cluster.parentElement, group, '集群要跟按钮同在 actions 分组里');
+    assert.equal(cluster.nextElementSibling, btn, '集群要插在结束直播按钮左边');
+    assert.ok(box.classList.contains('dyc-wx-tb'), '顶栏模式要挂紧凑标记');
+    const diag = win.dycWxLocateDiag ? win.dycWxLocateDiag() : null;
+    assert.ok(diag && diag.chain && diag.chain.length >= 1, '诊断要带出顶栏祖先链');
+    assert.ok(diag.btnRect, '诊断要带出结束直播按钮矩形');
+    win.close();
+  });
 }
 
 /* ============================================================
@@ -432,6 +514,19 @@ async function testWiring() {
     assert.ok(/foldGroup: 'wxScroll'/.test(FLAGS.slice(down, down + 300)), '下滑要挂进折叠区');
   });
 
+  await check('切页通知：视频号域路径变化也要发 dyc:pagechange（切回本页模块才会重新启动）', () => {
+    /* 2026-12-11 用户报：从隔壁页切回直播列表，滚钮 / 序号定位 / 搜索全没启动。
+       这些模块都是「加载时判一次 + 收到 dyc:pagechange 后重判」，而通知只在
+       小红书域发 —— 视频号是 SPA，切页不重载，就永远停在加载那一拍的判定。 */
+    const at = DIAG.indexOf("dispatchEvent(new Event('dyc:pagechange'))");
+    assert.ok(at > -1, 'diag.js 里找不到页面切换通知');
+    const cond = DIAG.slice(Math.max(0, at - 420), at);
+    assert.ok(/pat\.wxAll\s*&&\s*pat\.wxAll\.test\(h\)/.test(cond),
+      '发通知的条件里没有微信域（wxAll）—— 视频号切页后模块不会重新启动');
+    assert.ok(/addEventListener\('dyc:pagechange'/.test(SCROLL), 'wx-scroll 要监听切页通知');
+    assert.ok(/addEventListener\('dyc:pagechange'/.test(LOCATE), 'wx-locate 要监听切页通知');
+  });
+
   await check('manifest：三个脚本注入微信条目，排在功能层末尾、自启动脚本之前', () => {
     const entry = MANIFEST.content_scripts.find((c) => (c.matches || [])
       .some((m) => m.indexOf('channels.weixin.qq.com') > -1));
@@ -449,6 +544,13 @@ async function testWiring() {
       '顺序应为 wx-live-layout → wx-scroll → wx-locate → wx-search-flash');
     assert.ok(iStock > iFlash, '自启动尾脚本 wx-stock.js 必须留在最后');
     assert.equal(js[0], 'src/content/flags.js', 'flags.js 必须排第一（开关先就位）');
+  });
+
+  await check('四个脚本都兼容 liveBuild 中控台路径', () => {
+    const pairs = [[SCROLL, '滚钮'], [LOCATE, '定位'], [FLASH, '高亮'], [OMNI, '全能搜索']];
+    pairs.forEach(([src, name]) => {
+      assert.ok(/liveBuild/.test(src), name + ' 脚本没认 liveBuild 路径');
+    });
   });
 }
 

@@ -23,6 +23,17 @@
  *   换位只改列容器的 order（flex 与 grid 都认），不动 DOM 顺序 ——
  *   平台若按 DOM 顺序做键盘 tab 或内部状态，改 DOM 会把交互拆坏。
  *   选中档位存 dybWxLayout，下次进页面自动回到这一档（记忆）。
+ *   记忆是双份的（第十三轮）：页面 localStorage 的 dycWxLayout 供同步快读，
+ *   chrome.storage.local 的 dybWxLayout 是真源；写的时候两边一起写。
+ *   进页面时三列还没渲出来也没关系：默认档之外会一直等（1.5 秒一拍，最长 3 分钟），
+ *   出来就立刻套上上次的档位，不用用户再点一次。
+ *
+ * 【控件形态（2026-12-11 用户定）：椭圆形滑动开关，无任何下拉】
+ *
+ *   左上角只有一个 iOS 风格的椭圆滑块：点一下（或左右拖一下）= 一键开/关；
+ *   开 = 套用偏好档（dybWxLayoutPref，默认常规），关 = 完全还原原生。
+ *   第三轮用户令「直接可以点击切换，不要任何下拉」——档位菜单整体移除，
+ *   常规/极简的选择不再占页面交互（偏好档仍由存储记忆）。
  *
  *   侧边栏只有两种形态（2026-12-10 用户定）：原模原样（A）或直接隐藏（B/C）。
  *   原来设想的 64px 图标条已废弃 —— 平台子菜单和标题同在一棵子树里，
@@ -46,8 +57,25 @@
  *   影子内部（选择器不跨影子边界）。现在按 el.getRootNode() 分别处理：
  *     · Document   → 选择器 html[preset] …   属性挂 documentElement；
  *     · ShadowRoot → 选择器 :host([preset]) … 属性挂 shadowRoot.host。
- *   外加第二层保险：落盘后量中列宽度，没变宽就给行容器加
- *   data-dyc-wxl-row 强制横排（防平台用 grid/块级排版，flex 属性不生效）。
+ *   外加第二层保险：落盘后量中列宽度与行容器高度，不合规就整档回滚。
+ *
+ * 【第八轮定稿（2026-12-11 用户令）：删掉「失败回撤」，行高必须锁成 px】
+ *
+ *   用户原话「布局失败的回撤删掉吧」——以前落盘后 400ms 一量不合规就整档
+ *   回滚到原生，用户看到的是「切了又自己弹回去」，等于从来没生效过。
+ *   现在**一回滚都不做**：认列成功就保持应用，复查只记轨迹（ok / fail）进诊断。
+ *
+ *   但回撤删了，长条就必须从根上修掉。三次真机（r30 16561 / r31 16561 /
+ *   r32 17109）同一个数：车列表自然高 16440px 把行容器撑开。原因不是车链
+ *   封顶写错，而是**行容器高度是 auto**——行不 flex 就由内容撑，行了 flex
+ *   但高度 auto 时，子项 max-height:100%、车外框 flex:1 1 0% 全都「没有
+ *   百分比可算」，一律退化成内容高。所以落盘前先把原生行高量下来，钉成
+ *   px 落进样式表：行有确定高 ⇒ 中列 stretch 到 725 ⇒ 车外框只分剩余高
+ *   ⇒ 列表在自己的滚动视口里滚，行高永远爆不了。窗口缩放按视口重算一次。
+ *
+ *   仍保留的两道闸（都在落盘之前，不会造成「切了又弹回」）：
+ *     ① findColumns 三道硬闸：行宽 ≥ 视口 60%、三块真横排、中列 ≥ 视口 15%；
+ *     ② ensureLayout 落盘前再量一次中列，<200px 即当「没认出」，本次不动。
  *
  * 【怎么找三列 —— 几何判据，不写死列宽类名】
  *
@@ -94,19 +122,29 @@
   if (typeof dycReadFlags !== 'function') return;
 
   var FLAG = 'wxLiveLayout';
-  var STORE_KEY = 'dybWxLayout';
+  var STORE_KEY = 'dybWxLayout';        // 'A'=原生 / 'B'/'C'=接管中(当前档)
   var PAGE_RE = /^\/platform\/live\/liveBuild(?:\/|[?#]|$)/;
 
   var A_PRESET = 'data-dyc-wxl-preset';
   var A_COL = 'data-dyc-wxl-col';
   var A_ROLE = 'data-dyc-wxl-role';
   var A_SIDE = 'data-dyc-wxl-side';
-  var A_ROW = 'data-dyc-wxl-row';   // 宽度没变时的兜底：强制行容器横排
+  /* 行容器的**身份标记**（第十轮）与**强转 flex 标记**（第七轮恢复）必须分开：
+   *   A_ROW     = 「这就是行容器」，认列成功即打，不管它原来是什么 display ——
+   *               行高锁 px / flex-wrap / align-items / 裁溢出全挂在它身上；
+   *   A_ROWFLEX = 「它原来不是 flex，要我们强转」，只有 computed display 不是
+   *               flex 时才打。
+   * r34 的教训：两件事共用一个标记，而真机行容器本来就是 `display:flex`
+   * （诊断 r34 复查现场：行 1379×17109、flex 1/1/0%、maxH none）——
+   * 于是标记被摘掉，带 height:725px 的那条规则连匹配都没匹配上，行高锁形同虚设，
+   * 页面照样被撑到 17109px，两侧列只剩二百多高、搬过去的评论/观众塌成 0 高。 */
+  var A_ROW = 'data-dyc-wxl-row';
+  var A_ROWFLEX = 'data-dyc-wxl-rowflex';
   var STYLE_ID = 'dyb-wxl-style';
   var HOST_ID = 'dyb-wxl-switch';
 
   var LABEL = { A: '原生模式', B: '常规中控台布局', C: '极简模式' };
-  var HINT = { A: '平台原样', B: '评论靠左', C: '只留小黄车' };
+  var SHORT = { A: '原生', B: '常规', C: '极简' };   // 分段滑块上的三档短名
 
   var flags = null;
   var preset = 'A';
@@ -115,32 +153,81 @@
   var cartDoc = null;          // 小黄车所在文档（document / iframe doc）
   var styleRefs = [];          // [{root, el}] 每个样式根一张样式表
   var row = null, colLeft = null, colMid = null, colRight = null;
-  var cartEl = null, cartWrap = null, coreEl = null, giftEl = null, sideEl = null;
+  var cartEl = null, cartWrap = null, chainEls = [], coreEl = null, giftEl = null, sideEl = null;
   var audienceEl = null, commentEl = null;      // 要互换位置的两张卡
   var audienceHome = null, commentHome = null; // 它们的老家，用于还原
-  var host = null, shadow = null, wrapEl = null, nameEl = null, menuEl = null, opened = false;
+  var host = null, shadow = null, wrapEl = null, segEl = null;
   var obs = null, churnTimer = 0, routeTimer = 0, lastHref = '';
   var lastNote = '';
+  var lastGate = '';           // findColumns 最近一次「为什么不认」，进诊断报告
+  var lastTrace = [];          // findColumns 的逐层爬楼记录（多少合格块/为什么否）
   var midBase = 0;             // 原生态中列宽度，用来判断「到底有没有变宽」
   var widthTimer = 0;
+  /* 第八轮（2026-12-11「回撤删掉」）：行高必须锁成 px，否则整条高度链没有
+   * 百分比可算 —— 车列表 16440px 的自然高直接把行容器撑到 17109px。
+   *   rowH / rowVPad：原生行高，以及「行高 − 视口高」的差；缩放时按视口重算；
+   *   colLeftW / colRightW：左右列原生宽，强转 flex 后钉住不动，宽度只给中列；
+   *   lastProbe：复查那一拍的样式现场，现在不回滚了，全靠它进诊断。 */
+  var rowH = 0, rowVPad = 0, colLeftW = 0, colRightW = 0;
+  var lastProbe = null;
 
   /* ---------- 存储 ---------- */
 
+  /* 第十三轮（2026-12-11 用户：「上次保存的布局，刷新进去不会自动应用」）：
+   * 档位改成**双写双读**——
+   *   ① 页面 localStorage（本机记忆）：同步、进页面立刻读得到，不排队等异步；
+   *   ② chrome.storage.local（扩展存储）：跨标签页/跨浏览器会话的真源。
+   * 读：本机记忆优先（有就立刻用），没有才去扩展存储捞（捞到顺手补一份本机记忆）；
+   * 写：两边一起写，谁的失败都不影响这次生效。
+   * 现场留证：storeSrc 记这拍档位是从哪儿读回来的，storeEcho（写完回读）与
+   * storeErr 一起进诊断报告 —— 下次报告直接能看出「没写进去」还是「没读出来」。 */
+  var LS_KEY = 'dycWxLayout';
+  var storeSrc = '';           // 'page' 本机记忆 / 'chrome' 扩展存储 / 'none' 都没有
+  var storeEcho = '';          // 写完从扩展存储回读到的值（核对写入是否落地）
+  var storeErr = '';           // 写入/读取时抛的错
+
+  function lsGet() {
+    try {
+      var v = window.localStorage.getItem(LS_KEY);
+      return LABEL[v] ? v : '';
+    } catch (e) { return ''; }
+  }
+
+  function lsSet(v) {
+    try { window.localStorage.setItem(LS_KEY, v); } catch (e) { /* 页面禁写就算了 */ }
+  }
+
   function readPreset(cb) {
+    var page = lsGet();
+    if (page) { storeSrc = 'page'; cb(page); return; }
     try {
       chrome.storage.local.get(STORE_KEY, function (r) {
         var v = (r && r[STORE_KEY]) || 'A';
-        cb(LABEL[v] ? v : 'A');
+        v = LABEL[v] ? v : 'A';
+        storeSrc = 'chrome';
+        if (v !== 'A') lsSet(v);       // 扩展存储里捞回来的，补一份本机记忆
+        cb(v);
       });
-    } catch (e) { cb('A'); }
+    } catch (e) { storeSrc = 'none'; storeErr = '读抛错:' + String((e && e.message) || e); cb('A'); }
   }
 
   function writePreset(v) {
+    lsSet(v);
     try {
       var o = {};
       o[STORE_KEY] = v;
-      chrome.storage.local.set(o);
-    } catch (e) { /* 存不上不影响本次生效 */ }
+      chrome.storage.local.set(o, function () {
+        try {
+          var err = chrome.runtime && chrome.runtime.lastError;
+          if (err) { storeErr = '写入失败:' + (err.message || err); return; }
+        } catch (e) { /* 取 lastError 失败不影响下面回读 */ }
+        try {
+          chrome.storage.local.get(STORE_KEY, function (r2) {
+            storeEcho = (r2 && r2[STORE_KEY]) || '空';
+          });
+        } catch (e) { storeErr = '回读抛错:' + String((e && e.message) || e); }
+      });
+    } catch (e) { storeErr = '写入抛错:' + String((e && e.message) || e); }
   }
 
   /* ---------- 小工具 ---------- */
@@ -170,9 +257,16 @@
     } catch (e) { /* 记轨迹失败不影响主流程 */ }
   }
 
-  function say(text, type, extra) {
+  /* 提示口径（2026-12-11 用户定）：「消息盒子不做切换布局的记录，但是提示仍然会有」，
+   * 且「颜色统一一下，不要有些灰色有些绿色」——
+   *   · keepHistory:false ⇒ 只弹几秒，不进消息盒子（原先前三次 success 会自动进盒子）；
+   *   · 类型统一 'success'（绿），切原生/切常规/切极简/开关一律同一个颜色，
+   *     不再 info（灰）与 success（绿）混着来。 */
+  function say(text) {
     try {
-      if (typeof toast === 'function') toast(text, type || 'info', extra || {});
+      if (typeof toast === 'function') {
+        toast(text, 'success', { source: '中控台布局', keepHistory: false });
+      }
     } catch (e) { /* 没有 toast 层就静默 */ }
   }
 
@@ -241,15 +335,53 @@
     return null;
   }
 
+  /** 三块是不是真的横着排：左边界严格递增、相邻不重叠（容 6px 误差） */
+  function horizontal(rects) {
+    for (var i = 1; i < rects.length; i++) {
+      if (rects[i].left < rects[i - 1].left + 6) return false;
+      if (rects[i].left < rects[i - 1].right - 6) return false;
+    }
+    return true;
+  }
+
+  /** 爬楼记录里用的一行式节点描述：div#id.类名 123×456 */
+  function nodeDesc(el) {
+    if (!el) return '(无)';
+    var cls = (el.className && String(el.className)) || '';
+    cls = cls.split(/\s+/).filter(Boolean).slice(0, 2).join('.');
+    var r = rectOf(el) || { width: 0, height: 0 };
+    var s = String(el.tagName || '').toLowerCase() + (el.id ? '#' + el.id : '') + (cls ? '.' + cls : '');
+    return s.slice(0, 44) + ' ' + Math.round(r.width) + '×' + Math.round(r.height);
+  }
+
   /**
-   * 从小黄车向上爬，找到「父节点有三个左右并排大块」的那一层。
-   * @returns {{row:Element, left:Element, mid:Element, right:Element}|null}
+   * 从小黄车向上爬，找到「父节点有一排左右并排大块」的那一层。
+   *
+   * 2026-12-11 第一轮硬闸（真机报告：中列量出来只有 2px）：
+   *   只按「孩子 ≥120×200」筛会凑出假三块，认错再改样式整页就压成长条。
+   *   所以行容器 ≥ 视口 60%、大块真横排、含车的块 ≥ max(200, 视口 15%)，
+   *   加上 ensureLayout 落盘前量宽、verifyLayout 落盘后复查 —— 这几道闸不变。
+   *
+   * 2026-12-11 第二轮（真机 r27 报告：gate 一直是默认句，说明一层都没过筛）：
+   *   · 爬楼 8 层不够 —— 小黄车卡到列行之间隔着 live-ec__body / on-live-list-root
+   *     / draggable-table-container 一长串包裹层 → 放宽到 12 层；
+   *   · 合格大块 3..5 太严 —— 行里混着弹层/抽屉一多整层就被否 → 放宽到 3..6；
+   *   · 「小黄车必须严格居中」也不对 —— 它在哪一列，哪列就是「中列」（吃宽度的列），
+   *     左右列取它两侧的邻居，有一侧就行；两端都没有邻居才不认；
+   *   · 每爬一层记一笔（多少合格块、为什么否），进诊断报告「爬楼记录」，
+   *     下次再不行就不用猜是卡在哪层。
+   * @returns {{row:Element, left:Element, mid:Element, right:Element}|null} left/right 可为 null
    */
   function findColumns(cart) {
+    var vw = window.innerWidth || 1200;
     var el = cart;
-    for (var hop = 0; hop < 8 && el && el.parentElement; hop++) {
+    lastGate = '小黄车向上 12 层没有一排并列大块';
+    lastTrace = [];
+    for (var hop = 0; hop < 12 && el && el.parentElement; hop++) {
       var p = el.parentElement;
+      var rec = { hop: hop, node: nodeDesc(p), kids: 0, note: '' };
       var kids = [];
+      var rects = [];
       var i, k, r;
       for (i = 0; i < p.children.length; i++) {
         k = p.children[i];
@@ -257,21 +389,69 @@
         r = rectOf(k);
         if (!r || r.width < 120 || r.height < 200) continue;
         kids.push(k);
+        rects.push(r);
       }
+      rec.kids = kids.length;
 
-      if (kids.length >= 3 && kids.length <= 5) {
+      if (kids.length >= 3 && kids.length <= 6) {
         var tops = [];
-        for (i = 0; i < kids.length; i++) tops.push(Math.round(rectOf(kids[i]).top));
-        if (Math.max.apply(null, tops) - Math.min.apply(null, tops) < 60) {
-          var idx = -1;
-          for (i = 0; i < kids.length; i++) {
-            if (kids[i] === el || (kids[i].contains && kids[i].contains(cart))) idx = i;
-          }
-          if (idx > 0 && idx < kids.length - 1) {
-            return { row: p, left: kids[0], mid: kids[idx], right: kids[kids.length - 1] };
-          }
+        for (i = 0; i < kids.length; i++) tops.push(Math.round(rects[i].top));
+        var pr = rectOf(p);
+        var topGap = Math.max.apply(null, tops) - Math.min.apply(null, tops);
+        if (topGap >= 60) {
+          rec.note = '上边差 ' + topGap + 'px，不在同一行';
+          lastGate = '三个大块上边差 ' + topGap + 'px（不在同一行，像纵向堆叠）';
+          lastTrace.push(rec);
+          el = p;
+          continue;
         }
+        if (!pr || pr.width < vw * 0.6) {
+          rec.note = '行只有 ' + Math.round(pr ? pr.width : 0) + 'px 宽（<视口 60%）';
+          lastGate = rec.note;
+          lastTrace.push(rec);
+          el = p;
+          continue;
+        }
+        if (!horizontal(rects)) {
+          rec.note = '大块左边界乱序/互相重叠';
+          lastGate = '三个大块不是横排（左边界没递增/互相重叠）';
+          lastTrace.push(rec);
+          el = p;
+          continue;
+        }
+        var idx = -1;
+        for (i = 0; i < kids.length; i++) {
+          if (kids[i] === el || (kids[i].contains && kids[i].contains(cart))) idx = i;
+        }
+        if (idx < 0) {
+          rec.note = '这一排里没有含小黄车的块';
+          lastGate = rec.note;
+          lastTrace.push(rec);
+          el = p;
+          continue;
+        }
+        var minMid = Math.max(200, vw * 0.15);
+        if (rects[idx].width < minMid) {
+          rec.note = '含车的块只有 ' + Math.round(rects[idx].width) + 'px（<' + Math.round(minMid) + '）';
+          lastGate = rec.note;
+          lastTrace.push(rec);
+          el = p;
+          continue;
+        }
+        rec.note = '命中（含车的块排第 ' + (idx + 1) + '/' + kids.length + '）';
+        lastTrace.push(rec);
+        /* 命中了就别让 gate 停在「没有一排并列大块」——诊断报告里
+         * gate 与爬楼记录会自相矛盾（r28 报告就是这个样子）。 */
+        lastGate = '认列成功（L' + hop + ' 命中，含车的块排第 ' + (idx + 1) + '/' + kids.length + '）';
+        return {
+          row: p,
+          mid: kids[idx],
+          left: idx > 0 ? kids[0] : null,
+          right: idx < kids.length - 1 ? kids[kids.length - 1] : null
+        };
       }
+      rec.note = '合格大块只有 ' + kids.length + ' 个（要 3~6）';
+      lastTrace.push(rec);
       el = p;
     }
     return null;
@@ -340,8 +520,8 @@
    *   · ShadowRoot → 选择器 :host([preset]) … 属性挂在 shadowRoot.host
    * 侧栏与三列不在同一个根里也各管各的，互不牵连。
    *
-   * 还有第二层保险：万一平台用 grid/块级排版，flex 属性不生效（宽度照旧），
-   * 就由 verifyWidth() 给行容器加 data-dyc-wxl-row 强制横排再验一次。 */
+   * 2026-12-11：删掉「给行容器强塞 flex」那层兜底 —— 见文件头「第二轮教训」。
+   * 这里只写预设范围内的规则，认不出列时整张样式表等于无事发生。 */
 
   function scopeOf(el) {
     if (!el) return null;
@@ -367,24 +547,128 @@
     var left = '[' + A_COL + '="left"]';
     var mid = '[' + A_COL + '="mid"]';
     var right = '[' + A_COL + '="right"]';
+    /* 车高度链的三类标记 + 卡内三层；PROT = 链上容器的「非链子元素」（面板头部等） */
+    var W = '[' + A_ROLE + '="cartwrap"]';
+    var H = '[' + A_ROLE + '="chain"]';
+    var C = '[' + A_ROLE + '="cart"]';
+    var NOTM = ':not(' + H + '):not(' + C + '):not(.live-ec__body):not(.on-live-list-root)' +
+      ':not(.commodity-list-wrap):not(.table-body-wrap)';
+    var PROT = [
+      W + ' > *' + NOTM, H + ' > *' + NOTM, C + ' > *' + NOTM,
+      C + ' .live-ec__body > *' + NOTM, C + ' .on-live-list-root > *' + NOTM,
+      C + ' .commodity-list-wrap > *' + NOTM
+    ];
+    function both(sel, decl) {
+      return P('B') + ' ' + sel + ',' + P('C') + ' ' + sel + '{' + decl + '}';
+    }
     return [
-      /* ── 1. 中列吃宽度（B/C 共用：侧栏一藏，行就变宽）── */
+      /* ── 0. 行容器：**行高锁成 px**（第八轮定因，第十轮修「锁没上身」）──
+       * 真机行容器高度是 auto：只强转不锁高 ⇒ 行高由最高那列的内容决定，
+       * 车列表自然高 16440px 直接把行撑到 17109px（r30/r31/r32/r34 都是这个量级）。
+       * 所以落盘前先把原生行高量成 rowH，这里钉成 px。
+       *
+       * 第十轮：这一条挂在**身份标记** A_ROW 上，认列成功就打，不再和「要不要强转
+       * display:flex」共用一个标记 —— 真机行容器本来就是 flex，共用会导致标记被摘、
+       * 整条规则不匹配，r34 真机行仍然是 1379×17109（复查现场原话）。
+       * flex-wrap / align-items / 裁溢出对已经是 flex 的行没有副作用；行是 grid 时
+       * 前两条被忽略，高度锁与裁溢出照样生效。窗口缩放由 repinRowHeight() 重钉。 */
+      '[' + A_ROW + '="1"]' +
+        '{flex-wrap:nowrap!important;align-items:stretch!important;' +
+        (rowH >= 240 ? 'height:' + rowH + 'px!important;max-height:' + rowH + 'px!important;' : '') +
+        'overflow:hidden!important}',
+
+      /* ── 0b. 行容器原来不是 flex 时才强转（第七轮恢复的旧版成功关键）──
+       * 真机是 flex 就不打这个标记，一个 display 都不改。 */
+      '[' + A_ROWFLEX + '="1"]{display:flex!important}',
+
+      /* ── 1. 中列吃宽度（B/C 共用）──
+       * 第三轮真机教训（2026-12-11 r28 报告）：旧写法 flex:1 1 0% + min-width:0
+       * 会把中列的 flex-basis 归零、还允许它收缩到 0 —— 评论卡（nowrap 截断
+       * 标题，内在宽度极大）一搬进左列，行容器总需求超宽，中列第一个被压成
+       * 2px，连续三次全塌。
+       * 现在只加 grow、不动 basis：平台给中列的宽度（681px）原样保留，
+       * min-width:200 硬托底，永不归零；宽度增量（侧栏一藏）全落在这里。 */
       P('B') + ' ' + mid + ',' + P('C') + ' ' + mid +
-        '{flex:1 1 0%!important;width:auto!important;max-width:none!important;min-width:0!important}',
+        '{flex-grow:1!important;max-width:none!important;min-width:200px!important}',
+
+      /* ── 1b. 左右列按原生宽钉住（第八轮）──
+       * 强转 flex 后 flex-basis:auto 等于「内容宽」，评论卡一搬进左列就会把行
+       * 撑宽、把中列挤窄。左右列钉原生 px 且 shrink 0，宽度只让中列吃。
+       *
+       * **min-width:0 是「对调就坏」的真正开关**（第九轮真机口径）：
+       * 不写它时 flex 项的最小宽按 min-width:auto = 内容最小宽算，而评论卡标题
+       * 是 nowrap，内在宽动辄上千 —— 左列直接被顶到上千 px，max-width 也压不住
+       * （规范里 min 赢 max），行溢出 → 中列被挤扁。不对调时左列里只有观众卡，
+       * 内容最小宽小，所以「不动就对、一动就坏」。这一条写上去，列宽才真的钉死。 */
+      (colLeftW >= 120 ? P('B') + ' ' + left + ',' + P('C') + ' ' + left +
+        '{flex:0 0 ' + colLeftW + 'px!important;width:' + colLeftW + 'px!important;' +
+        'max-width:' + colLeftW + 'px!important;min-width:0!important}' : ''),
+      (colRightW >= 120 ? P('B') + ' ' + right + ',' + P('C') + ' ' + right +
+        '{flex:0 0 ' + colRightW + 'px!important;width:' + colRightW + 'px!important;' +
+        'max-width:' + colRightW + 'px!important;min-width:0!important}' : ''),
+
+      /* ── 1c. 列里搬过去的卡同样不许按内容撑宽（第九轮）──
+       * 评论卡搬进左列后，它自己也是「能缩到列宽」才安全：min-width:0 让它按
+       * 340px 重排、max-width:100% 兜住极端情况，再靠列上的裁切收边。
+       * 只约束直接子卡，不碰卡内布局（卡里怎么排是平台自己的事）。 */
+      P('B') + ' ' + left + ' > *,' + P('C') + ' ' + left + ' > *,' +
+      P('B') + ' ' + right + ' > *,' + P('C') + ' ' + right + ' > *' +
+        '{min-width:0!important;max-width:100%!important}',
 
       /* ── 2. 中列改竖向流 + 小黄车吃掉腾出来的高度 ──────────────
        * 「小黄车向上延伸」不是靠负 margin，而是核心数据一撤，
-       * 中列腾出的高度让车自己长上去：中列竖排、车 flex:1。 */
+       * 中列腾出的高度让车自己长上去：中列竖排、车外框吃剩余。
+       * min-height:0 让这一列能缩到行高，而不是被内容顶开。
+       *
+       * 第十一轮（r35 真机）：这里原来写 `height:100%`，真机算不出来 ——
+       * 复查现场里行 725px、中列却是 17108.7px，说明百分比在列上退化成 auto
+       * （列按内容高算），车列表照样把中列拉到一万七。行高我们本来就有 px，
+       * 直接钉到列上，不再依赖百分比解析。 */
       P('B') + ' ' + mid + ',' + P('C') + ' ' + mid +
-        '{display:flex!important;flex-direction:column!important;min-height:0!important}',
-      P('B') + ' [' + A_ROLE + '="cart"],' + P('C') + ' [' + A_ROLE + '="cart"]' +
-        '{flex:1 1 auto!important;height:auto!important;min-height:0!important}',
-      P('B') + ' [' + A_ROLE + '="cartwrap"],' + P('C') + ' [' + A_ROLE + '="cartwrap"]' +
-        '{flex:1 1 auto!important;height:auto!important;min-height:0!important;' +
-        'display:flex!important;flex-direction:column!important}',
+        '{display:flex!important;flex-direction:column!important;min-height:0!important;' +
+        (rowH >= 240 ? 'height:' + rowH + 'px!important;max-height:' + rowH + 'px!important;' :
+          'height:100%!important;') +
+        'overflow:hidden!important}',
+
+      /* ── 2c. 左右列高度也钉成 px（第十一轮，同第 2 条的理由）──
+       * r35 真机复查现场：左列 258px、右列 309px，而它们的父级行是 725px ——
+       * `height:100%` 在这两列上同样退化成 auto，列按内容算，卡就分不到高度
+       * （评论 / 观众塌成 0 高＝用户说的「缺模块」）。直接钉行高 px 最稳。 */
+      P('B') + ' ' + left + ',' + P('C') + ' ' + left + ',' +
+      P('B') + ' ' + right + ',' + P('C') + ' ' + right +
+        '{min-height:0!important;' +
+        (rowH >= 240 ? 'height:' + rowH + 'px!important;max-height:' + rowH + 'px!important}' :
+          'height:100%!important}'),
+
+      /* ── 2b. 车高度链（r32 真机教训后重写；高链的前提是「行高已锁 px」）──
+       * 旧写法给车卡每一层「max-height:100% 封顶」：封顶只管列表自己，管不住
+       * 同一纵向弹性容器里的**兄弟**——车列表内容高一万六千多像素，按比例收缩时
+       * 把面板头部（添加商品 / 设置 / 粘贴加车）压到接近 0 高度，整排按钮消失。
+       * 现在改成一条定高链，规则只有三条：
+       *   ① 链上容器（cartwrap / chain / 车卡 / 卡内三层）全部 = 纵向弹性 + 吃剩余高；
+       *   ② 链上容器的**非链子元素**（面板头部、分类栏等）不参与收缩，保持原高；
+       *   ③ 只有商品列表自己（table-body-wrap）吃剩余高并自己滚动。
+       * 第八轮补的前提：这条链要真的「只分剩余高」，行容器必须是确定高（见第 0 条）——
+       * 行高 auto 时 flex:1 1 0% 无剩余可分，照样退化成内容高 16440px。 */
+      both(W + ',' + H + ',' + C + ',' +
+        C + ' .live-ec__body,' + C + ' .on-live-list-root,' + C + ' .commodity-list-wrap',
+        'display:flex!important;flex-direction:column!important;flex:1 1 0%!important;' +
+        'height:auto!important;min-height:0!important;max-height:none!important;overflow:hidden!important'),
+      both(PROT.join(','), 'flex:0 0 auto!important;min-height:auto!important'),
+      both(C + ' .table-body-wrap',
+        'flex:1 1 0%!important;height:auto!important;min-height:0!important;' +
+        'max-height:none!important;overflow-y:auto!important'),
+
 
       /* ── 3. 核心数据：B/C 都收起（收起后车才有高度）── */
       P('B') + ' [' + A_ROLE + '="core"],' + P('C') + ' [' + A_ROLE + '="core"]{display:none!important}',
+
+      /* ── 3b. 送礼记录：B/C 也收起（2026-12-11 用户：「常规模式送礼没有屏蔽掉」）──
+       * 收起核心数据之后，常规档右列只剩「送礼 650 + 观众 59」——送礼占满整列，
+       * 在线观众被挤成一条缝。送礼记录在直播中控里用处最小（中控台右侧，
+       * 数据看板另有送礼统计），收掉它，右列整条让给在线观众。
+       * 极简档本来就整列撤掉，这条对它无影响。 */
+      P('B') + ' [' + A_ROLE + '="gift"],' + P('C') + ' [' + A_ROLE + '="gift"]{display:none!important}',
 
       /* ── 4. 极简：右列整个撤掉 ────────────────────────────────
        * 观众卡已经搬到右列、送礼记录也在右列，极简两样都不要；
@@ -394,10 +678,7 @@
       /* ── 5. 侧边栏（2026-12-10 用户定：只有「原模原样」和「直接隐藏」
        * 两种形态，不做 64px 图标条 —— 图标条会连悬停子菜单一起挤坏）── */
       P('B') + ' [' + A_SIDE + '],' + P('C') + ' [' + A_SIDE + ']' +
-        '{display:none!important}',
-
-      /* 行容器兜底：只有 verifyWidth 判定宽度没变时才给行加这个标记 */
-      '[' + A_ROW + '="1"]{display:flex!important;flex-wrap:nowrap!important;align-items:stretch!important}'
+        '{display:none!important}'
     ].join('\n');
   }
 
@@ -459,7 +740,8 @@
   function clearMarks() {
     // 互换过的两张卡先放回原位，再摘标记 —— 顺序反了会找不到老家
     unswapCards();
-    var all = [row, colLeft, colMid, colRight, coreEl, giftEl, sideEl, cartEl, cartWrap];
+    var all = [row, colLeft, colMid, colRight, coreEl, giftEl, sideEl, cartEl, cartWrap]
+      .concat(chainEls);
     all.forEach(function (el) {
       if (!el || !el.removeAttribute) return;
       try {
@@ -467,21 +749,49 @@
         el.removeAttribute(A_ROLE);
         el.removeAttribute(A_SIDE);
         el.removeAttribute(A_ROW);
+        el.removeAttribute(A_ROWFLEX);
       } catch (e) { /* 节点已销毁 */ }
     });
     setPresetAttr(null);
     row = colLeft = colMid = colRight = coreEl = giftEl = sideEl = null;
     cartEl = null;
     cartWrap = null;
+    chainEls = [];
     audienceEl = null;
     commentEl = null;
   }
 
   /** 给所有标记元素所在的样式根各备一张样式表（跨 document / shadow 都覆盖） */
   function ensureStylesForMarks() {
-    [row, colLeft, colMid, colRight, coreEl, giftEl, sideEl, cartEl, cartWrap, audienceEl, commentEl].forEach(function (el) {
+    [row, colLeft, colMid, colRight, coreEl, giftEl, sideEl, cartEl, cartWrap, audienceEl, commentEl]
+      .concat(chainEls).forEach(function (el) {
       if (el) ensureStyle(scopeOf(el));
     });
+  }
+
+  /**
+   * 量「原生几何」并存成钉死的值（2026-12-11 第八轮）。
+   * 必须在**我们的样式还没上身**时调（ensureLayout / 从 A 切 B·C 的第一拍）：
+   *   ① 行高：钉成 px 才有确定高，整条高度链的百分比才成立（否则车列表
+   *      16440px 把行撑到 17109px）；rowVPad 记「行高 − 视口高」，缩放时重算；
+   *   ② 左右列宽：强转 flex 后按原生 px 钉住，宽度增量只给中列。
+   * 量不到（重渲染中是 0）就保持旧值，不把 0 写进去。
+   */
+  function pinNativeGeometry() {
+    if (!row) return;
+    var rr = rectOf(row);
+    if (rr && rr.height >= 240) {
+      rowH = Math.round(rr.height);
+      rowVPad = rowH - (window.innerHeight || 0);
+    }
+    if (colLeft) {
+      var rl = rectOf(colLeft);
+      if (rl && rl.width >= 120) colLeftW = Math.round(rl.width);
+    }
+    if (colRight) {
+      var rt = rectOf(colRight);
+      if (rt && rt.width >= 120) colRightW = Math.round(rt.width);
+    }
   }
 
   /** 定位 + 打标记；成功返回 true */
@@ -496,25 +806,54 @@
 
     var cols = findColumns(cartEl);
     if (!cols) {
-      note('没认出三列结构（小黄车向上 8 层没有三个并列大块）', 'restore');
+      note('没认出列行结构（' + (lastGate || '小黄车向上 12 层没有一排并列大块') + '）', 'restore');
       return false;
     }
 
     row = cols.row; colLeft = cols.left; colMid = cols.mid; colRight = cols.right;
+    pinNativeGeometry();   // 此刻还没打标记 / 没上样式，量到的是平台原样
+    /* 身份标记无条件打（第十轮）：行高锁 px 挂在它身上。真机行容器本来就是
+     * display:flex，若只在「不是 flex」时打标记，行高锁永远匹配不上。 */
+    row.setAttribute(A_ROW, '1');
 
-    colLeft.setAttribute(A_COL, 'left');
+    /* left/right 可为 null（小黄车顶到边时它那一侧没有邻居列）—— 有才打标 */
+    if (colLeft) colLeft.setAttribute(A_COL, 'left');
     colMid.setAttribute(A_COL, 'mid');
-    colRight.setAttribute(A_COL, 'right');
+    if (colRight) colRight.setAttribute(A_COL, 'right');
+
+    /* 落盘前最后一道闸（2026-12-11）：认列那一刻量着 ≥120，不代表这一拍还活着 ——
+     * 平台重渲染会把节点换掉，换掉后 getBoundingClientRect 是 0 或几像素。
+     * 这种情况下各标记已经打上去了，必须就地清掉，绝不能带着假标记去改样式。 */
+    var w0 = measureMid();
+    if (!w0 || w0 < 200) {
+      note('中列量到 ' + w0 + 'px（页面可能正在重渲染），本次不动，等下一页', 'restore');
+      clearMarks();
+      return false;
+    }
 
     cartEl.setAttribute(A_ROLE, 'cart');
     /* 车外面通常还套一层定了高度的容器：连它一起放开，车才真的「向上长」，
      * 否则光是卡自己 flex:1，外框仍按原高把它卡住。 */
-    var wrap = cartEl;
-    for (var hop = 0; hop < 4 && wrap && wrap.parentElement && wrap.parentElement !== colMid; hop++) {
-      wrap = wrap.parentElement;
+    /* 高度链（2026-12-11 r32 真机教训）：以前只认「车卡往上 4 层内、父节点是中列」的
+     * 那一层当 cartwrap，中间层不管 —— 中间层若是纵向 flex，车卡（内容高一万多像素）
+     * 会把同层的面板头部（添加商品 / 设置 / 粘贴加车）压到接近 0 高度，整排按钮消失。
+     * 现在把「车卡 → 中列」之间每一层祖先都记下来：
+     *   · 直接挂在中列下的那一层 = cartwrap；
+     *   · 其余中间层 = chain（样式同样按「定高链」处理，见 cssFor 第 2a 段）。 */
+    chainEls = [];
+    var wrapEl2 = null, node = cartEl;
+    for (var hop = 0; hop < 8 && node.parentElement && node.parentElement !== colMid; hop++) {
+      node = node.parentElement;
+      chainEls.push(node);
     }
-    cartWrap = (wrap && wrap !== cartEl && wrap.parentElement === colMid) ? wrap : null;
-    if (cartWrap) cartWrap.setAttribute(A_ROLE, 'cartwrap');
+    if (node.parentElement === colMid && node !== cartEl) {
+      cartWrap = node;
+      chainEls.pop();                       // 最外层单独算 cartwrap，不重复打 chain
+      cartWrap.setAttribute(A_ROLE, 'cartwrap');
+    } else {
+      cartWrap = null;                      // 8 层内没到中列：只当中间链，不硬认外框
+    }
+    chainEls.forEach(function (el) { el.setAttribute(A_ROLE, 'chain'); });
 
     coreEl = cardInColumn(colMid, '核心数据', cartEl);
     if (coreEl) coreEl.setAttribute(A_ROLE, 'core');
@@ -607,32 +946,143 @@
   }
 
   /**
-   * 落盘后 350ms 量一次中列宽度：真变宽才算生效。
-   * 没变宽 ⇒ 行容器多半不是 flex（grid/块级），加 data-dyc-wxl-row 强制横排
-   * 再来一次，并把两次结果都写进操作轨迹，真机一眼能看出卡在哪一步。
+   * 样式现场取样（2026-12-11 第八轮）——**回撤删掉之后唯一的「事故证据」**。
+   * 取行容器 + 三列 + 车链各层的 class / display / 高度 / overflow / flex 值，
+   * 进诊断报告「六·七」。下次再出问题，不用猜是行高、还是百分比没算上。
    */
-  function verifyWidth() {
+  /** 父级的一句话描述（标签.首类名 + 高度）—— 第十一轮加，用来一眼看出
+   *  「百分比到底是对谁算的」：列高百分比失效时，父级高度最先暴露问题。 */
+  function parentBrief(el) {
+    try {
+      var pa = el && el.parentElement;
+      if (!pa) return '';
+      var cls = (pa.className && String(pa.className)) || '';
+      var r = rectOf(pa) || { height: 0 };
+      return String(pa.tagName || '').toLowerCase() +
+        (cls ? '.' + cls.split(/\s+/).filter(Boolean).slice(0, 1).join('') : '') +
+        ' h' + Math.round(r.height);
+    } catch (e) { return ''; }
+  }
+
+  function styleOf(el) {
+    if (!el) return null;
+    var r = rectOf(el) || { width: 0, height: 0 };
+    var cs = null;
+    try {
+      var win = (el.ownerDocument && el.ownerDocument.defaultView) || window;
+      cs = win.getComputedStyle(el);
+    } catch (e) { cs = null; }
+    var cls = (el.className && String(el.className)) || '';
+    return {
+      tag: String(el.tagName || '').toLowerCase(),
+      cls: cls.split(/\s+/).filter(Boolean).slice(0, 2).join(' ').slice(0, 40),
+      w: Math.round(r.width), h: Math.round(r.height),
+      p: parentBrief(el),
+      disp: cs ? cs.display : '',
+      height: cs ? cs.height : '',
+      minH: cs ? cs.minHeight : '',
+      maxH: cs ? cs.maxHeight : '',
+      flex: cs ? (cs.flexGrow + '/' + cs.flexShrink + '/' + cs.flexBasis) : '',
+      ov: cs ? cs.overflowY : ''
+    };
+  }
+
+  function probeChain() {
+    try {
+      var out = [];
+      if (row) out.push({ k: '行', s: styleOf(row) });
+      [['左', colLeft], ['中', colMid], ['右', colRight]].forEach(function (p) {
+        if (p[1]) out.push({ k: p[0], s: styleOf(p[1]) });
+      });
+      if (cartWrap) out.push({ k: '车外壳', s: styleOf(cartWrap) });
+      if (cartEl) {
+        out.push({ k: '车卡', s: styleOf(cartEl) });
+        var kid = cartEl.firstElementChild;
+        if (kid) out.push({ k: '车卡子层', s: styleOf(kid) });
+      }
+      return out.filter(function (x) { return x && x.s; });
+    } catch (e) { return null; }
+  }
+
+  /** 三列现在还横着排吗（左→中→右 的 left 依次增大）—— 堆成长条时这里最先假。
+   *  极简档会把右列 display:none，隐藏的列不参与比较。 */
+  function columnsSideBySide() {
+    var list = [];
+    [colLeft, colMid, colRight].forEach(function (el) {
+      if (!el) return;
+      var r = rectOf(el);
+      if (r && r.width > 40 && r.height > 40) list.push(r);
+    });
+    if (list.length < 2) return true;
+    for (var i = 1; i < list.length; i++) {
+      if (list[i].left < list[i - 1].left + 6) return false;
+    }
+    return true;
+  }
+
+  /**
+   * 落盘后 400ms 复查（2026-12-11 第八轮起**只记账、不回撤**）。
+   *
+   * 用户令「布局失败的回撤删掉吧」：以前一量不合规就整档回滚，用户看到的是
+   * 「切了又自己弹回去」，等于从未生效。现在无论量到什么，布局都留着 ——
+   * 只把现场（probeChain）和一句人话轨迹写进诊断，供下一轮定位。
+   * 真正把它改好的是「行高锁 px」（cssFor 第 0 条），不是这道复查。
+   */
+  function verifyLayout() {
     if (widthTimer) { clearTimeout(widthTimer); widthTimer = 0; }
     widthTimer = setTimeout(function () {
       widthTimer = 0;
       if (!active || preset === 'A' || !colMid) return;
       var w = measureMid();
-      if (!midBase) midBase = w;
-      if (w > midBase + 8) {
-        note('预设 ' + preset + ' · 中列 ' + midBase + '→' + w, 'ok');
-        return;
-      }
-      if (row && row.getAttribute(A_ROW) !== '1') {
-        try { row.setAttribute(A_ROW, '1'); } catch (e) { /* 节点已销毁 */ }
-        setTimeout(function () {
-          if (!active || preset === 'A') return;
-          var w2 = measureMid();
-          note('中列 ' + midBase + '→' + w2 + '（已补强制横排）', w2 > midBase + 8 ? 'ok' : 'fail');
-        }, 220);
-        return;
-      }
-      note('中列 ' + w + ' 未变宽（基准 ' + midBase + '），强制横排也无效', 'fail');
-    }, 350);
+      if (!midBase && w) midBase = w;
+      var rowNow = row ? Math.round(rectOf(row).height || 0) : 0;
+      var midNow = colMid ? Math.round(rectOf(colMid).height || 0) : 0;
+      var vh = window.innerHeight || 900;
+      lastProbe = probeChain();
+      var bad = '';
+      if (!w || w < 200) bad = '中列只剩 ' + w + 'px';
+      else if (!columnsSideBySide()) bad = '三列不在横排（left 没递增）';
+      else if (rowNow > vh * 2.2) bad = '行容器被撑到 ' + rowNow + 'px（视口 ' + vh + '，锁定 ' + (rowH || 0) + '）';
+      else if (rowH >= 240 && midNow > rowH * 1.6)
+        bad = '中列高 ' + midNow + 'px（应锁在 ' + rowH + 'px，列高没钉住）';
+      else if (midBase >= 200 && w < midBase * 0.7) bad = '中列 ' + midBase + '→' + w + '，反而被压窄';
+      if (bad) note(bad + '（按用户令保留布局，不回滚）', 'fail');
+      else note('预设 ' + preset + ' · 中列 ' + midBase + '→' + w + ' · 行高 ' + rowNow +
+        (rowH ? '（锁定 ' + rowH + '）' : ''), 'ok');
+    }, 400);
+  }
+
+  /** 窗口缩放后重钉行高（行高按「视口高 + 原始差」推），并重刷样式表。
+   *  不重钉的话，用户把窗口拉高/拉矮，行高还停在旧 px，页面会空一截或裁一截。 */
+  function repinRowHeight() {
+    if (!active || preset === 'A' || !row || !row.isConnected) return;
+    if (!rowVPad) return;      // 没量过原生高（认列那拍是 0）就不瞎猜
+    var vh = window.innerHeight || 0;
+    var h = Math.max(240, Math.round(vh + rowVPad));
+    if (Math.abs(h - rowH) < 8) return;
+    rowH = h;
+    dropStyles();
+    ensureStylesForMarks();
+    setPresetAttr(preset);
+    ensureRowFlex();
+    verifyLayout();
+  }
+
+  /**
+   * 行容器原来不是 flex 才强转（第七轮恢复 A_ROW 兜底）。
+   * 前提：走到这里认列已经确证正确（findColumns 硬闸通过）——
+   * 12-11 长条事故是「认错列 + 强转」的组合拳，认列稳了这一步就只剩收益。
+   * 第十轮：只动「强转」这一件事（A_ROWFLEX），身份标记 A_ROW 由 ensureLayout
+   * 无条件打上（行高锁挂在它身上，行是 flex 也必须锁）。
+   */
+  function ensureRowFlex() {
+    if (!row || !row.isConnected) return;
+    try {
+      var dwin = row.ownerDocument && row.ownerDocument.defaultView;
+      var cs = dwin ? dwin.getComputedStyle(row) : null;
+      if (cs && cs.display !== 'flex') row.setAttribute(A_ROWFLEX, '1');
+      else row.removeAttribute(A_ROWFLEX);
+    } catch (e) { /* 量不到就别动 */ }
   }
 
   function applyPreset(key) {
@@ -655,40 +1105,24 @@
 
     if (!row || !row.isConnected) {
       clearMarks();
-      if (!ensureLayout()) { refreshUI(); return; }
+      /* 认不出就先把「等三列」的等待挂上：页面晚些渲出三列时自动套上这一档，
+       * 不必让用户再点一次（第十三轮）。 */
+      if (!ensureLayout()) { refreshUI(); armBootWait(); return; }
     }
 
-    // 换档先撤掉上一档的兜底横排，按当前档重新判断
-    if (row) { try { row.removeAttribute(A_ROW); } catch (e) { /* ignore */ } }
+    /* 从原生切进来 / 刚进页面：此刻样式还没上身，先把「原生几何」量下来钉死
+     * （行高、左右列宽）。样式已经在身上的拍子不要重量 —— 量到的是我们自己的值。 */
+    if (!styleRefs.length) pinNativeGeometry();
 
     ensureStylesForMarks();
+    ensureRowFlex();  // 行容器非 flex ⇒ 强转（中列 grow / 车链全靠它生效）
     setPresetAttr(preset);
     swapCards();      // 评论 → 左列最上，观众 → 右列最下，工具原地不动
-    verifyWidth();
+    verifyLayout();
     refreshUI();
   }
 
-  /* ---------- 控件（页面右上角） ---------- */
-
-  /** 文档级关闭手势只绑一次：stop/start 反复循环时不会越绑越多 */
-  function bindGlobalOnce() {
-    if (window.__DYC_WXL_UI_BOUND__) return;
-    window.__DYC_WXL_UI_BOUND__ = true;
-
-    document.addEventListener('click', function (e) {
-      if (!opened) return;
-      var path = (e.composedPath && e.composedPath()) || [];
-      if (host && path.indexOf(host) >= 0) return;
-      opened = false;
-      if (wrapEl) wrapEl.classList.remove('open');
-    }, true);
-
-    document.addEventListener('keydown', function (e) {
-      if (!opened || e.key !== 'Escape') return;
-      opened = false;
-      if (wrapEl) wrapEl.classList.remove('open');
-    }, true);
-  }
+  /* ---------- 控件（页面左上角 · 2026-12-11 用户调整） ---------- */
 
   function buildUI() {
     if (host && host.isConnected) return;
@@ -696,98 +1130,79 @@
     host = document.createElement('div');
     host.id = HOST_ID;
     // 铁律 15：注入控件尺寸固定 px、不随页面缩放；Shadow DOM 隔离平台样式
-    host.style.cssText = 'position:fixed;top:8px;right:12px;z-index:2147483641;';
+    /* 2026-12-11 用户令（第七轮）：滑块回归**三档**——原生 / 常规 / 极简，
+     * 椭圆胶囊分段样式，点哪个档立刻切哪个档（一键切换），**不要任何下拉**。
+     * 两态开/关版本（只有关/开）已废弃 —— 用户明确要三档都在。 */
+    host.style.cssText = 'position:fixed;top:8px;left:12px;z-index:2147483641;display:flex;';
     shadow = host.attachShadow({ mode: 'open' });
-
-    var items = ['A', 'B', 'C'].map(function (k) {
-      return '<div class="it" data-k="' + k + '"><span class="tick"></span>' +
-        '<span class="nm">' + LABEL[k] + '</span>' +
-        '<span class="dsc">' + HINT[k] + '</span></div>';
-    }).join('');
 
     shadow.innerHTML = [
       '<style>',
       ':host{all:initial}',
-      '.wrap{position:relative;font:12px/1.4 -apple-system,BlinkMacSystemFont,"Microsoft YaHei",sans-serif;color:#1f2329}',
-      '.pill{display:flex;align-items:center;gap:6px;height:32px;padding:0 11px;background:#fff;',
-      'border:1px solid #e2e6ec;border-radius:9px;box-shadow:0 4px 14px rgba(20,25,35,.10);',
-      'cursor:pointer;user-select:none;box-sizing:border-box}',
-      '.pill:hover{border-color:#cfd6df}',
-      '.dot{width:6px;height:6px;border-radius:50%;background:#e8442e;flex:none}',
-      '.name{font-weight:600;white-space:nowrap}',
-      '.caret{color:#9aa3af;font-size:9px;transition:transform .18s;flex:none}',
-      '.wrap.open .caret{transform:rotate(180deg)}',
-      '.menu{position:absolute;top:38px;right:0;width:212px;background:#fff;border:1px solid #e6e9ee;',
-      'border-radius:11px;padding:5px;box-shadow:0 16px 36px rgba(20,25,35,.16);display:none;box-sizing:border-box}',
-      '.wrap.open .menu{display:block}',
-      '.it{display:flex;align-items:center;gap:7px;padding:7px 8px;border-radius:7px;cursor:pointer}',
-      '.it:hover{background:#f5f7fa}',
-      '.it.on{background:#fff2ef}',
-      '.tick{width:12px;flex:none;color:#e8442e;font-weight:700}',
-      '.nm{font-size:12.5px}',
-      '.dsc{margin-left:auto;font-size:10px;color:#a0a8b4;flex:none}',
+      '.wrap{position:relative;display:flex;align-items:center;',
+      'font:12px/1.4 -apple-system,BlinkMacSystemFont,"Microsoft YaHei",sans-serif;color:#1f2329}',
+      /* —— 三档分段滑块（椭圆胶囊）—— */
+      '.seg{display:flex;align-items:stretch;height:32px;padding:2px;box-sizing:border-box;',
+      'background:#e9edf2;border:1px solid #d5dae2;border-radius:16px;',
+      'box-shadow:0 4px 14px rgba(20,25,35,.10);user-select:none}',
+      '.it{display:flex;align-items:center;justify-content:center;min-width:44px;padding:0 10px;',
+      'border-radius:14px;cursor:pointer;font-size:11.5px;font-weight:600;color:#5b6472;',
+      'letter-spacing:1px;transition:background .15s,color .15s,box-shadow .15s;outline:none}',
+      '.it:hover{color:#1f2329;background:rgba(255,255,255,.55)}',
+      '.it.on{background:#e8442e;color:#fff;box-shadow:0 2px 6px rgba(232,68,46,.35)}',
+      '.it.on:hover{background:#e8442e;color:#fff}',
       '</style>',
       '<div class="wrap" id="wrap">',
-      '  <div class="pill" id="pill"><span class="dot"></span><span class="name" id="name">布局设置 · 原生</span><span class="caret">▾</span></div>',
-      '  <div class="menu" id="menu">' + items + '</div>',
+      '  <div class="seg" id="seg" role="radiogroup" aria-label="中控台布局">',
+      '    <div class="it" data-k="A" role="radio" tabindex="0">原生</div>',
+      '    <div class="it" data-k="B" role="radio" tabindex="0">常规</div>',
+      '    <div class="it" data-k="C" role="radio" tabindex="0">极简</div>',
+      '  </div>',
       '</div>'
     ].join('');
 
-    nameEl = shadow.getElementById('name');
-    menuEl = shadow.getElementById('menu');
+    wrapEl = shadow.getElementById('wrap');
+    segEl = shadow.getElementById('seg');
 
-    var wrap = shadow.getElementById('wrap');
-    var pill = shadow.getElementById('pill');
-    wrapEl = wrap;   // 文档级「点外面收起」要靠它摘 open 类，少了这行菜单收不回去
-
-    function toggle(e) {
-      e.stopPropagation();
-      opened = !opened;
-      wrap.classList.toggle('open', opened);
-    }
-
-    pill.addEventListener('click', toggle);
-    pill.addEventListener('keydown', function (e) {
-      if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); toggle(e); }
-    });
-    pill.setAttribute('tabindex', '0');
-
-    menuEl.addEventListener('click', function (e) {
-      var it = e.target && e.target.closest ? e.target.closest('.it') : null;
-      if (!it) return;
-      var k = it.getAttribute('data-k');
-      if (!LABEL[k]) return;
+    /* —— 点哪个档立刻切哪个档（写存储，重启/切页都记得住）—— */
+    function setPreset(k) {
+      if (!LABEL[k] || k === preset) return;
       applyPreset(k);
       writePreset(k);
-      say('已切到「' + LABEL[k] + '」', 'success', { source: '中控台布局' });
-      opened = false;
-      wrap.classList.remove('open');
-    });
+      say(k === 'A' ? '已还原原生布局' : '已切到「' + SHORT[k] + '」');
+    }
 
-    bindGlobalOnce();
+    segEl.addEventListener('click', function (e) {
+      var it = e.target && e.target.closest ? e.target.closest('.it') : null;
+      if (it) setPreset(it.getAttribute('data-k'));
+    });
+    segEl.addEventListener('keydown', function (e) {
+      if (e.key !== 'Enter' && e.key !== ' ') return;
+      var it = e.target && e.target.closest ? e.target.closest('.it') : null;
+      if (!it) return;
+      e.preventDefault();
+      setPreset(it.getAttribute('data-k'));
+    });
 
     document.body.appendChild(host);
     refreshUI();
   }
 
   function refreshUI() {
-    if (!nameEl) return;
-    var title = colMid ? LABEL[preset] : (preset === 'A' ? LABEL.A : '未就绪');
-    nameEl.textContent = '布局设置 · ' + title;
-    if (menuEl) {
-      var list = menuEl.querySelectorAll('.it');
-      for (var i = 0; i < list.length; i++) {
-        var on = list[i].getAttribute('data-k') === preset;
-        list[i].classList.toggle('on', on);
-        var tick = list[i].querySelector('.tick');
-        if (tick) tick.textContent = on ? '✓' : '';
-      }
+    if (!segEl) return;
+    var its = segEl.querySelectorAll('.it');
+    for (var i = 0; i < its.length; i++) {
+      var it = its[i];
+      var k = it.getAttribute('data-k');
+      var on = active && k === preset;
+      it.classList.toggle('on', on);
+      try { it.setAttribute('aria-checked', on ? 'true' : 'false'); } catch (e) { /* ignore */ }
     }
   }
 
   function removeUI() {
     try { if (host && host.parentNode) host.parentNode.removeChild(host); } catch (e) { /* ignore */ }
-    host = null; shadow = null; wrapEl = null; nameEl = null; menuEl = null; opened = false;
+    host = null; shadow = null; wrapEl = null; segEl = null;
   }
 
   /* ---------- 观察与路由 ---------- */
@@ -814,28 +1229,43 @@
       if (preset === 'A') return;
       if (!row || !row.isConnected) { applyPreset(preset); return; }
       if (!presetApplied()) { ensureStylesForMarks(); setPresetAttr(preset); }
+      ensureRowFlex();  // 平台重渲染可能抹掉属性，顺手补挂强转标记
       ensureSwap();
     }, 300);
   }
 
-  function watch() {
-    if (obs) return;
-    var target = cartDoc && (cartDoc.body || cartDoc.documentElement);
-    if (!target) return;
+  var watchedNodes = [];       // 已经挂上观察器的节点（顶层 document / 车所在文档 / 各影子根）
+
+  function watchNode(node) {
+    if (!node || !obs) return;
+    for (var i = 0; i < watchedNodes.length; i++) if (watchedNodes[i] === node) return;
     try {
-      obs = new MutationObserver(onChurn);
-      obs.observe(target, { childList: true, subtree: true });
-      // 三列在 shadow 里：影子树的变动 document 观察器看不到，得单独盯
-      styleRefs.forEach(function (s) {
-        if (!s.root || !s.root.host) return;
-        try { obs.observe(s.root, { childList: true, subtree: true }); } catch (e) { /* ignore */ }
-      });
-    } catch (e) { obs = null; }
+      obs.observe(node, { childList: true, subtree: true });
+      watchedNodes.push(node);
+    } catch (e) { /* 挂不上就算了 */ }
+  }
+
+  function watch() {
+    /* 第十三轮：小黄车还没渲染出来时 cartDoc 是 null，以前这里直接 return ——
+     * 观察器根本没挂上，页面后来把三列渲出来也没人叫醒，布局就永远停在原生
+     * （真机报告 16:31:39 进页面、三次重试都在 6 秒内打完，页面 20 秒后才出三列）。
+     * 现在：先看着顶层 document，车所在文档认出来以后再补挂一份，永不放弃。 */
+    if (!obs) {
+      try { obs = new MutationObserver(onChurn); } catch (e) { obs = null; return; }
+      watchedNodes = [];
+    }
+    watchNode(document.body || document.documentElement);
+    if (cartDoc) watchNode(cartDoc.body || cartDoc.documentElement);
+    // 三列在 shadow 里：影子树的变动 document 观察器看不到，得单独盯
+    styleRefs.forEach(function (s) {
+      if (s.root && s.root.host) watchNode(s.root);
+    });
   }
 
   function unwatch() {
     if (obs) { try { obs.disconnect(); } catch (e) { /* ignore */ } }
     obs = null;
+    watchedNodes = [];
     if (churnTimer) { clearTimeout(churnTimer); churnTimer = 0; }
   }
 
@@ -865,6 +1295,42 @@
 
   /* ---------- 生命周期 ---------- */
 
+  /* 进页面时三列还没渲出来怎么办（第十三轮）：真机报告里 16:31:39 进页面，
+   * 原先只在 1.2/3/6 秒各重试一次就放弃，而这页 20 秒后三列才出来 ——
+   * 用户看到的就是「刷新进去不会自动应用」。现在改成一直等：1.5 秒一拍，
+   * 最长 3 分钟，认出来立刻套上保存的档位；用户中途切回原生就停。 */
+  var bootTimer = 0, bootWaited = 0;
+
+  function stopBootWait() {
+    if (bootTimer) { clearInterval(bootTimer); bootTimer = 0; }
+  }
+
+  function armBootWait() {
+    if (bootTimer) return;
+    bootWaited = 0;
+    bootTimer = setInterval(function () {
+      if (!active || preset === 'A') { stopBootWait(); return; }
+      bootWaited += 1500;
+      if (row && row.isConnected) { stopBootWait(); return; }
+      if (ensureLayout()) {
+        if (!midBase) midBase = measureMid();
+        applyPreset(preset);
+        watch();          // 车所在文档这时才知道，补挂观察器（重复挂会被去重）
+        stopBootWait();
+        return;
+      }
+      if (bootWaited >= 180000) {
+        stopBootWait();
+        note('等了三分钟还没出三列结构，先保持原生', 'restore');
+      }
+    }, 1500);
+  }
+
+  function srcName() {
+    return storeSrc === 'page' ? '本机记忆'
+      : (storeSrc === 'chrome' ? '扩展存储' : '没有记忆');
+  }
+
   function start() {
     if (active || !isPage()) return;
 
@@ -874,26 +1340,21 @@
       active = true;
       buildUI();
       lastHref = location.href;
-      if (!ensureLayout()) {
-        // 结构还没渲染好：给三次延迟重试，仍失败就保持原样
-        var tries = [1200, 3000, 6000];
-        tries.forEach(function (ms) {
-          setTimeout(function () {
-            if (!active) return;
-            if (ensureLayout()) {
-              if (!midBase) midBase = measureMid();
-              applyPreset(preset);
-            }
-          }, ms);
-        });
-      } else {
-        // 什么都没改之前的自然宽度，作为「有没有真的变宽」的基准
-        midBase = measureMid();
+      var ready = ensureLayout();
+      if (ready) midBase = measureMid();   // 什么都没改之前的自然宽度，作为「有没有真的变宽」的基准
+      if (preset !== 'A') {
+        if (ready) applyPreset(preset);
+        else armBootWait();               // 三列还没出来：一直等，出来就套上保存的档位
       }
-      if (preset !== 'A') applyPreset(preset);
       watch();
       routeTimer = setInterval(routeTick, 400);
-      note('已接管（预设 ' + preset + ' · 中列基准 ' + midBase + '）', 'ok');
+      /* 2026-12-11：以前不管认没认出都报「已接管 · 中列基准 0」，读报告的人
+       * 会以为接管成功了。现在如实分开写：认不出就报「等三列结构」，
+       * 并写明这一拍档位是从哪儿读回来的（诊断报告据此判断记忆是否生效）。 */
+      note(ready
+        ? ('已接管（预设 ' + preset + ' · 中列基准 ' + midBase + ' · 记忆来源 ' + srcName() + '）')
+        : ('已就位，等三列结构（预设 ' + preset + ' · 记忆来源 ' + srcName() + '）'),
+        ready ? 'ok' : 'restore');
     });
   }
 
@@ -901,6 +1362,7 @@
     if (!active) return;
     active = false;
     unwatch();
+    stopBootWait();
     if (routeTimer) { clearInterval(routeTimer); routeTimer = 0; }
     if (widthTimer) { clearTimeout(widthTimer); widthTimer = 0; }
     setPresetAttr(null);
@@ -916,7 +1378,7 @@
   function sync() {
     var on = !!flags && flags[FLAG] !== false;
     if (wasOn !== null && wasOn !== on) {
-      say(on ? '已开启' : '已关闭', on ? 'success' : 'info', { source: '中控台布局' });
+      say(on ? '已开启' : '已关闭');
     }
     wasOn = on;
 
@@ -946,6 +1408,75 @@
   // 前进/后退、地址里只换 hash 的跳转，立刻跟一拍，不必等轮询
   window.addEventListener('popstate', function () { routeTick(); });
   window.addEventListener('hashchange', function () { routeTick(); });
+
+  /* 窗口缩放：行高锁的是 px，视口一变就要重钉，否则页面底下空一截或被裁一截。
+   * 防抖 250ms —— 拖窗口时别每帧重刷样式表。 */
+  var resizeTimer = 0;
+  window.addEventListener('resize', function () {
+    if (resizeTimer) clearTimeout(resizeTimer);
+    resizeTimer = setTimeout(function () {
+      resizeTimer = 0;
+      repinRowHeight();
+    }, 250);
+  });
+
+  /* ---------- 诊断（2026-12-11） ----------
+   * 诊断报告「六·七、中控台布局自查」读这个函数。只报现状、不做任何改动：
+   * 认没认出三列（gate 写原因）、四块各自的尺寸/display/class、基准宽度、
+   * 行高、页面高 —— 下次一看就知道是「没认出」还是「认错了列」。 */
+  function boxOf(el) {
+    if (!el) return null;
+    var r = rectOf(el) || { width: 0, height: 0, left: 0, top: 0 };
+    var cs = null;
+    try {
+      var win = (el.ownerDocument && el.ownerDocument.defaultView) || window;
+      cs = win.getComputedStyle(el);
+    } catch (e) { cs = null; }
+    var cls = (el.className && String(el.className)) || '';
+    return {
+      tag: String(el.tagName || '').toLowerCase(),
+      id: el.id || '',
+      cls: cls.split(/\s+/).filter(Boolean).slice(0, 3).join(' ').slice(0, 48),
+      rect: [Math.round(r.width), Math.round(r.height), Math.round(r.left), Math.round(r.top)],
+      disp: cs ? cs.display : '',
+      pos: cs ? cs.position : '',
+      ov: cs ? (cs.overflowY || '') : ''
+    };
+  }
+
+  window.dycWxLayoutDiag = function () {
+    try {
+      return {
+        on: !!(flags && flags[FLAG] !== false),
+        preset: preset,
+        store: lsGet() || '(空)',        // 本机记忆里存着的档位
+        storeSrc: storeSrc,              // 这拍档位是从哪儿读回来的
+        storeEcho: storeEcho,            // 上次写完后从扩展存储回读到的值
+        storeErr: storeErr,              // 读写时抛的错（有值就是持久化出过问题）
+        active: active,
+        midBase: midBase,
+        mid: measureMid(),
+        rowH: row ? Math.round((rectOf(row) || {}).height || 0) : 0,
+        rowPin: rowH || 0,          // 钉死的行高（px）；rowH 是现在量到的
+        colW: [colLeftW || 0, colRightW || 0],
+        probe: lastProbe,           // 复查那一拍的样式现场（第八轮：不回滚，靠它留证）
+        vw: window.innerWidth || 0,
+        vh: window.innerHeight || 0,
+        docH: (document.documentElement && document.documentElement.scrollHeight) || 0,
+        gate: lastGate || '',
+        trace: (lastTrace || []).slice(-12),
+        swapped: !!(commentEl && colLeft && commentEl.parentElement === colLeft),
+        mark: {
+          row: boxOf(row), left: boxOf(colLeft), mid: boxOf(colMid), right: boxOf(colRight),
+          cart: boxOf(cartEl), cartwrap: boxOf(cartWrap), chain: chainEls.length, core: boxOf(coreEl),
+          gift: boxOf(giftEl), side: boxOf(sideEl),
+          audience: boxOf(audienceEl), comment: boxOf(commentEl)
+        }
+      };
+    } catch (e) {
+      return { error: String((e && e.message) || e) };
+    }
+  };
 
   // 页面被切到后台再切回来（有的内嵌页切走会把控件连根清掉），回来补一次
   document.addEventListener('visibilitychange', function () {

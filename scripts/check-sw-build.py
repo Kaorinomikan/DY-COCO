@@ -49,10 +49,13 @@ import sys
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 SW_REL = "src/background/service-worker.js"
+FLAGS_REL = "src/content/flags.js"
 MANIFEST_REL = "manifest.json"
 
 BUILD_RE = re.compile(r"^var\s+DYC_BUILD\s*=\s*'([^']*)'\s*;", re.M)
+TAG_RE = re.compile(r"^var\s+DYC_BUILD_TAG\s*=\s*'([^']*)'\s*;", re.M)
 BUILD_SHAPE = re.compile(r"^(\d{1,2}\.\d{1,2}\.\d{1,2}\.\d{1,3})\+sw(\d+)$")
+TAG_SHAPE = re.compile(r"^(\d{1,2}\.\d{1,2}\.\d{1,2}\.\d{1,3})\+r(\d+)$")
 IMPORT_RE = re.compile(r"importScripts\s*\(([^)]*)\)")
 QUOTED = re.compile(r"'([^']+)'|\"([^\"]+)\"")
 
@@ -156,6 +159,29 @@ def do_fix(new_value):
     return True, "%s  %s → %s" % (SW_REL, old, new_value)
 
 
+def tag_value():
+    """内容脚本构建号（src/content/flags.js 的 DYC_BUILD_TAG）。
+
+    2026-12-11 起纳入本闸门：旧口径要求「改功能时手工递增尾号」，实际没人记得改，
+    一路停在 26.12.01.1+r25，诊断报告就天天报「构建号与版本号不同源，可能加载了
+    旧包」——用户和助手都会被这句假警报带偏。现在发布期由 --fix 一并改写。
+    """
+    text = read_text(FLAGS_REL)
+    m = TAG_RE.search(text)
+    return m.group(1) if m else None
+
+
+def do_fix_tag(new_value):
+    text = read_text(FLAGS_REL)
+    m = TAG_RE.search(text)
+    if not m:
+        return False, "在 %s 里找不到形如 var DYC_BUILD_TAG = '...'; 的一行" % FLAGS_REL
+    old = m.group(1)
+    text = text[:m.start(1)] + new_value + text[m.end(1):]
+    write_text(FLAGS_REL, text)
+    return True, "%s  %s → %s" % (FLAGS_REL, old, new_value)
+
+
 def main():
     parser = argparse.ArgumentParser(add_help=True, description="Service Worker 构建标记闸门")
     parser.add_argument("--prev-tag", default="", help="上一发布标签，如 v26.11.04.1")
@@ -179,6 +205,9 @@ def main():
             print("[中止] " + msg)
             return 1
         print("[已写入] " + msg)
+        # 内容脚本构建号跟着同一个序号走，报告里的「不同源」假警报就不会再出现
+        ok2, msg2 = do_fix_tag("%s+r%d" % (version, seq))
+        print(("[已写入] " if ok2 else "[警告] ") + msg2)
         print("        importScripts 依赖共 %d 个：%s" % (len(deps), "、".join(deps) or "（无）"))
         current = new_value
 
@@ -206,6 +235,19 @@ def main():
         print("")
         print("[提示] 构建号的版本段（%s）与 manifest（%s）不一致。" % (shape.group(1), version))
         print("       不阻断，但建议发布前跑一次 --fix 对齐，方便排查后台跑的是哪一版。")
+
+    tag = tag_value()
+    print("  DYC_BUILD_TAG : %s" % (tag or "（读不到）"))
+    tag_shape = TAG_SHAPE.match(tag or "")
+    if not tag_shape:
+        print("")
+        print("[提示] %s 里的内容脚本构建号缺失或格式不对（应形如 26.11.05.1+r25）。" % FLAGS_REL)
+        print("       诊断报告靠它判断「新代码加载了没」，建议跑一次 --fix。")
+    elif tag_shape.group(1) != version:
+        print("")
+        print("[提示] 内容脚本构建号（%s）与 manifest（%s）不一致 —— 诊断报告会因此报"
+              % (tag, version))
+        print("       「构建号与版本号不同源，可能加载了旧包」这条假警报，建议 --fix 对齐。")
 
     if args.prev_tag:
         git = find_git()

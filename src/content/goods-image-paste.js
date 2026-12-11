@@ -66,6 +66,7 @@
   var busyTile = null;
   var roots = [document];
   var rootTimer = 0;
+  var layerTimer = 0;
   var lastHref = '';
   var SHADOW_STYLE = 'data-dyc-imgpaste-style';
   /* 按钮层级（2026-11-24 二修，见 syncPreviewLayer）：
@@ -81,7 +82,14 @@
    *
    * 2026-12-05 扩到「任何平台浮层」：用户报「按钮覆盖在抽屉」。判据从
    * 「预览关闭按钮在不在」改成问 overlay-guard 的 covering()，抽屉 / 弹窗 /
-   * 下拉 / 大图预览一次覆盖；按钮自己就在那层里（照挂）时不降。 */
+   * 下拉 / 大图预览一次覆盖；按钮自己就在那层里（照挂）时不降。
+   *
+   * 2026-12-11 用户报「粘贴图片压我的对话框」（微信小店「商品信息检查中」弹窗）：
+   * weui 那套弹窗类名一个词根都不在 overlay-guard 的表里，且命中栈里按钮下方
+   * 第一项是弹窗内部的 static 容器 —— 旧兜底「不是浮起就 return false」正好短路。
+   * 现在改为沿命中栈向下找最近一个浮起层（fixed，或 absolute 且 z-index ≥ 1），
+   * 层面积 ≥ 视口 1%、盖住按钮一半以上才降；另把 class / style 纳入观察，
+   * 平台只切属性开关弹窗时也能在 200ms 内重判（不再只靠结构变更触发）。 */
   var shadowCss = '.dyc-imgpaste-btn{all:initial;position:absolute;left:6px;right:6px;bottom:6px;box-sizing:border-box;height:24px;margin:0;padding:0 4px;border:1px solid #d6e2ff;border-radius:6px;background:#eef3ff;color:#1664ff;font:12px/22px "Microsoft YaHei",sans-serif;text-align:center;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;cursor:pointer;z-index:2147483000}'
     + '.dyc-imgpaste-btn:hover{background:#1664ff;border-color:#1664ff;color:#fff}'
     + '.dyc-imgpaste-btn:disabled{opacity:.6;cursor:default}'
@@ -131,12 +139,23 @@
     if (observer) observer.disconnect();
     roots = next;
     observer = new MutationObserver(function (records) {
+      /* class / style 变化单独走「只重判降层」这条路（2026-12-11）：
+         平台开关弹窗、切遮罩多半只改这两个属性，全量重扫既慢又没必要；
+         结构变化（childList / src / accept / disabled）仍按老路就地挂 + 重扫。 */
+      var onlySkin = records.length > 0;
+      for (var i = 0; i < records.length; i++) {
+        var rec = records[i];
+        if (rec.type !== 'attributes') { onlySkin = false; break; }
+        var an = rec.attributeName;
+        if (an !== 'class' && an !== 'style') { onlySkin = false; break; }
+      }
+      if (onlySkin) { scheduleLayerCheck(200); return; }
       quickMount(records);     // 新格子就地挂,不等防抖(见下)
       scheduleScan(400);
     });
     roots.forEach(function (root) {
       observer.observe(root, { childList: true, subtree: true, attributes: true,
-        attributeFilter: ['src', 'accept', 'disabled'] });
+        attributeFilter: ['src', 'accept', 'disabled', 'class', 'style'] });
     });
     return true;
   }
@@ -866,6 +885,26 @@
     return r;
   }
 
+  /** 从命中栈里的一项向上找最近一个「浮起来的平台层」（≤12 层，z-index ≥ 1） */
+  function floatingLayerOf(el) {
+    var node = el;
+    for (var i = 0; node && node.nodeType === 1 && i < 12; i++, node = node.parentElement) {
+      var id = node.id ? String(node.id) : '';
+      if (/^(dyc|dyb)[-_]/.test(id)) return null;            // 我们自己的层
+      var cls = node.className;
+      if (typeof cls === 'string' && /(^|\s)(dyc|dyb)[-_]/.test(cls)) return null;
+      var cs = null;
+      try { cs = window.getComputedStyle ? window.getComputedStyle(node) : null; } catch (e) { return null; }
+      if (!cs) return null;
+      if (cs.display === 'none' || cs.visibility === 'hidden') return null;
+      if (parseFloat(cs.opacity || '1') < 0.05) return null;
+      if (cs.position === 'fixed') return node;   // fixed 本身就是浮层，不强制 z-index
+      if (cs.position === 'absolute' && parseInt(cs.zIndex, 10) >= 1) return node;
+      if (node === document.body || node === document.documentElement) break;
+    }
+    return null;
+  }
+
   function bigLayerCovers(btn) {
     var efp = document.elementsFromPoint;
     if (typeof efp !== 'function') return false;
@@ -873,26 +912,39 @@
     if (!r) return false;
     var vw = window.innerWidth || 1600;
     var vh = window.innerHeight || 900;
-    var minArea = vw * vh * 0.3;
-    var stack = null;
-    try { stack = efp.call(document, r.left + r.width / 2, r.top + r.height / 2); } catch (e) { return false; }
-    if (!stack || !stack.length) return false;
-    for (var i = 0; i < stack.length; i++) {
-      var el = stack[i];
-      if (!el || el.nodeType !== 1) continue;
-      if (el === btn) continue;
-      try { if (el.contains && el.contains(btn)) continue; } catch (e) { /* 跨 shadow 读不到就按「不是祖先」处理 */ }
-      var id = el.id ? String(el.id) : '';
-      if (/^(dyc|dyb)[-_]/.test(id)) continue;    // 自己的面板（调试面板/状态条）不算
-      var cs = null;
-      try { cs = window.getComputedStyle ? window.getComputedStyle(el) : null; } catch (e) { return false; }
-      if (!cs) return false;
-      // 命中到正文层 ⇒ 按钮上面没有浮层，到此为止
-      if (cs.position !== 'fixed' && cs.position !== 'absolute') return false;
-      var b = null;
-      try { b = el.getBoundingClientRect(); } catch (e) { return false; }
-      if (!b || b.width * b.height < minArea) return false;
-      return b.left <= r.left && b.right >= r.right && b.top <= r.top && b.bottom >= r.bottom;
+    var btnArea = r.width * r.height;
+    /* 浮层面积下限：比按钮本身大出一截、且至少占视口 1% ——
+       挡掉图格里的「+」图标、悬停 tooltip 尾巴这类绝对定位的小件。 */
+    var minArea = Math.max(btnArea * 4, vw * vh * 0.01);
+    var cx = r.left + r.width / 2;
+    var cy = r.top + r.height / 2;
+    var xs = [r.left + r.width * 0.2, cx, r.left + r.width * 0.8];
+    for (var s = 0; s < xs.length; s++) {
+      var stack = null;
+      try { stack = efp.call(document, xs[s], cy); } catch (e) { return false; }
+      if (!stack || !stack.length) continue;
+      for (var i = 0; i < stack.length; i++) {
+        var el = stack[i];
+        if (!el || el.nodeType !== 1) continue;
+        if (el === btn || (btn.contains && btn.contains(el))) continue;
+        try { if (el.contains && el.contains(btn)) continue; } catch (e) { /* 跨 shadow 读不到当不是祖先 */ }
+        var id = el.id ? String(el.id) : '';
+        if (/^(dyc|dyb)[-_]/.test(id)) continue;             // 自己的面板/状态条
+        var layer = floatingLayerOf(el);
+        if (!layer) continue;
+        /* 按钮自己就在这层里（图格挂在抽屉/弹窗中）⇒ 不算「压住」，不降层。
+           这是 2026-11-23「浮动框里也要能粘贴图片」的前提，2026-12-11 保留。 */
+        try { if (layer.contains && layer.contains(btn)) continue; } catch (e) { /* 跨 shadow */ }
+        var b = null;
+        try { b = layer.getBoundingClientRect(); } catch (e) { continue; }
+        if (!b || !(b.width > 0) || !(b.height > 0)) continue;
+        if (b.width * b.height < minArea) continue;
+        if (!(b.left <= cx && b.right >= cx && b.top <= cy && b.bottom >= cy)) continue;
+        var w = (r.right < b.right ? r.right : b.right) - (r.left > b.left ? r.left : b.left);
+        var h = (r.bottom < b.bottom ? r.bottom : b.bottom) - (r.top > b.top ? r.top : b.top);
+        if (w <= 0 || h <= 0) continue;
+        if (w * h >= btnArea * 0.5) return true;
+      }
     }
     return false;
   }
@@ -919,6 +971,27 @@
   function syncPreviewLayer() {
     var list = queryRoots('.' + BTN_CLASS);
     for (var i = 0; i < list.length; i++) setPreviewZ(list[i], shouldDropZ(list[i]));
+  }
+
+  /**
+   * 降层重判（2026-12-11）。
+   *
+   * 平台把「商品信息检查中」这类弹窗打开时，往往只是给现成节点切 class / display：
+   * 没有 childList 变更、也不在原先监听的那三个属性里 ⇒ 全量重扫不触发，
+   * 按钮的 21 亿层就一直穿透遮罩，浮在对话框上面。
+   * 所以把 class / style 也纳入观察，但**不走全量重扫**：只安排一次轻量的
+   * syncPreviewLayer（每枚按钮 3 个命中点），150ms 合批。
+   * 纯事件驱动、页面静止时零定时器，不做常驻轮询。
+   */
+  function scheduleLayerCheck(ms) {
+    if (layerTimer) return;
+    layerTimer = setTimeout(function () {
+      layerTimer = 0;
+      if (!on && !sizeOn) return;
+      if (!inScope()) return;
+      if (!queryRoots('.' + BTN_CLASS).length) return;
+      syncPreviewLayer();
+    }, ms || 200);
   }
 
   function scan() {
@@ -2122,6 +2195,7 @@
     } else {
       if (observer) { observer.disconnect(); observer = null; }
       clearInterval(rootTimer); rootTimer = 0;
+      clearTimeout(layerTimer); layerTimer = 0;
       clearTimeout(scanTimer); scanTimer = 0;
       clearTimeout(scrollTimer); scrollTimer = 0;
       window.removeEventListener('scroll', onScroll, true);
@@ -2144,7 +2218,7 @@
     on = !f || f.goodsImagePaste !== false;
     sizeOn = !f || f.sizeChartPaste !== false;
     /* 运行指纹:报告里这一行就能判定跑到的是哪一版判据(否则改了没生效都看不出来) */
-    if (on) log('图片粘贴:已启用 · 判据 r11(滚动就地挂/挂后不重判/浮层内照挂)');
+    if (on) log('图片粘贴:已启用 · 判据 r12(滚动就地挂/挂后不重判/浮层内照挂/弹窗压住即降层)');
     if (sizeOn) log('尺码图粘贴:已启用');
     boot();
   });

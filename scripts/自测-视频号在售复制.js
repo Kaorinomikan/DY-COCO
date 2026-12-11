@@ -30,6 +30,7 @@ const read = (p) => fs.readFileSync(path.join(ROOT, p), 'utf8');
 const SRC = read('src/content/item-code.js') + '\n' + read('src/content/wx-onsale-copy.js');
 
 const PAGE_URL = 'https://channels.weixin.qq.com/platform/live/commodity/onsale/index';
+const LIVE_URL = 'https://channels.weixin.qq.com/platform/live/liveBuild';
 const OTHER_URL = 'https://channels.weixin.qq.com/platform/live/commodity/offline/index';
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
@@ -332,6 +333,22 @@ async function main() {
     win.close();
   });
 
+  await check('中控台 liveBuild 同样挂按钮（2026-12-11 兼容）', async () => {
+    const { win, sr } = await boot({ url: LIVE_URL });
+    assert.equal(win.dycWxOnsaleDiag().page, true, '中控台要认成作用页');
+    assert.equal(groups(sr).length, 7, '中控台 7 行都要挂上');
+    groups(sr).forEach((g) => assert.equal(btns(g).length, 2, '每组仍是「商品ID → 货号」两枚'));
+
+    // 窄卡里没有 .commodity-interact-line 时不许硬塞：退到信息块末尾补一行
+    const noInteract = await boot({ url: LIVE_URL, rows: [
+      { idx: 1, name: 'PM 针织开衫 米白 均码', meta: '商品ID：10001816220148 · 库存 5', noInteract: true }
+    ] });
+    assert.equal(groups(noInteract.sr).length, 1, '没有互动行也要挂上');
+    assert.equal(groups(noInteract.sr)[0].parentNode.className, 'commodity-abstract', '退到信息块末尾');
+    noInteract.win.close();
+    win.close();
+  });
+
   await check('平台重渲染后再扫一遍：按钮组和按钮都不重复', async () => {
     const { win, sr } = await boot({});
     const list = sr.querySelector('.table-body');
@@ -353,6 +370,68 @@ async function main() {
     btn.click();
     await sleep(20);
     assert.equal(win.__copied[win.__copied.length - 1], 'A2311', '名字里混入按钮文字也必须仍取 A2311');
+    win.close();
+  });
+
+  await check('行整层不可见（切到数据页那种）→ 按钮摘掉；恢复可见 → 补挂回来', async () => {
+    const { win, sr } = await boot({});
+    assert.equal(groups(sr).length, 7, '先正常挂上');
+    // 组和按钮都必须 inherit 可见性：all:initial 会把 visibility 复位成 visible，
+    // 平台把商品列表整层隐藏时按钮就会浮在别的页面上（2026-12-11 事故）
+    groups(sr).forEach((g) => {
+      assert.match(g.getAttribute('style') || '', /visibility:\s*inherit/, '按钮组要继承可见性');
+      btns(g).forEach((b) => assert.match(b.getAttribute('style') || '', /visibility:\s*inherit/, '按钮也要继承可见性'));
+    });
+
+    const rows = Array.from(sr.querySelectorAll('.table-row-wrap'));
+    rows.forEach((r) => { r.style.visibility = 'hidden'; });   // 平台切页的隐藏形态
+    sr.querySelector('.table-body').appendChild(win.document.createElement('div'));
+    await sleep(400);
+    assert.equal(groups(sr).length, 0, '行不可见时不许留着按钮');
+
+    rows.forEach((r) => { r.style.visibility = ''; });
+    sr.querySelector('.table-body').appendChild(win.document.createElement('div'));
+    await sleep(400);
+    assert.equal(groups(sr).length, 7, '恢复可见后要补挂回来');
+    win.close();
+  });
+
+  await check('行没隐藏但被上层卡片盖住（中控台「数据」那种）→ 按钮藏；卡片撤掉 → 露出', async () => {
+    const { win, sr } = await boot({ url: LIVE_URL });
+    assert.equal(groups(sr).length, 7, '先正常挂上');
+    // 不许抬层：抬了 z-index 就会穿到上层卡片之上（2026-12-11 第二次事故）
+    groups(sr).forEach((g) => assert.doesNotMatch(g.getAttribute('style') || '', /z-index/, '按钮组不许抬 z-index'));
+
+    // jsdom 没有排版：给每行一个固定盒子（按顺序往下排），命中测试才跑得起来
+    const rows = Array.from(sr.querySelectorAll('.table-row-wrap'));
+    rows.forEach((r, i) => {
+      const b = { left: 360, top: 300 + i * 160, width: 681, height: 137 };
+      b.right = b.left + b.width; b.bottom = b.top + b.height;
+      r.getBoundingClientRect = () => b;
+    });
+
+    const overlay = win.document.createElement('div');
+    overlay.className = 'lc-core-data';
+    win.document.body.appendChild(overlay);
+    win.document.elementFromPoint = () => overlay;          // 行还在原位，但最上面是数据卡片
+
+    sr.querySelector('.table-body').appendChild(win.document.createElement('div'));
+    await sleep(500);
+    assert.equal(groups(sr).length, 7, '被盖住不等于换行，组不能删');
+    groups(sr).forEach((g) => {
+      assert.equal(g.style.visibility, 'hidden', '被盖住时按钮组要藏起来');
+    });
+    assert.equal(win.dycWxOnsaleDiag().hidden, 7, '自查要能报出藏了几组');
+
+    // 卡片撤掉：落点回到对应行自己身上
+    win.document.elementFromPoint = (x, y) => rows.find((r) => {
+      const b = r.getBoundingClientRect();
+      return y >= b.top && y < b.bottom;
+    }) || overlay;
+    sr.querySelector('.table-body').appendChild(win.document.createElement('div'));
+    await sleep(500);
+    groups(sr).forEach((g) => assert.equal(g.style.visibility, 'inherit', '揭开后要露回来'));
+    assert.equal(win.dycWxOnsaleDiag().hidden, 0);
     win.close();
   });
 

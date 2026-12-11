@@ -34,7 +34,7 @@
  *   的价格都捞出来）。库存 / 销量这类数字**不进**匹配范围。
  *
  * 【交互（2026-12-10 第四轮定形态，第六轮改内嵌）】
- *   ① 常驻条【输入框】【清空】【全能搜索】：**内嵌**进平台工具栏，紧跟
+ *   ① 常驻条【输入框(内含清空)】【全能搜索】：**内嵌**进平台工具栏，紧跟
  *      搜索框那一格之后（同容器、同排），随页面滚动由浏览器排版接管；
  *      **加载即显示、永不收拢**（没有 ×，不自动隐藏）。Esc 只清词与
  *      高亮，条本身留着。第七轮用户报「滚动出残影」→ 这里从 fixed 跟随
@@ -69,8 +69,13 @@
  *   不冒充「0 个」；没命中 ⇒ 报 0 个并写明扫了多少行；
  *   内核无 CSS.highlights ⇒ 只跳 + 闪，并在消息里注明涂色不支持。
  *
- * 【开关】wxOmniSearch（视频号助手组，默认开，只作用
- *   /platform/live/commodity/onsale）。★ dycReadFlags() 返回 Promise。
+ * 【开关】wxOmniSearch（视频号助手组，默认开，作用
+ *   /platform/live/commodity/onsale 与 /platform/live/liveBuild）。
+ *   ★ dycReadFlags() 返回 Promise。
+ *
+ * 2026-12-11 兼容 liveBuild 中控台：该页没有原生搜索输入框，常驻条改挂
+ *   三布局恒定的顶部信息栏，插到「结束直播」按钮左边；浮岛（圆钮/胶囊）
+ *   落点常量不变。行识别与匹配口径和在售页一致。
  * ============================================================
  */
 (function dycWxOmniSearch() {
@@ -97,6 +102,32 @@
   var HL_NAME = 'dyc-wx-omni-kw';
   var GLOW_ID = 'dyc-wx-omni-glow';
   var SKIP = 'data-dyc-skip';
+  /* 中控台顶栏模式标记：紧凑尺寸 + 垂直居中（在售页不挂这个类，保持原样） */
+  var TB_CLASS = 'dyc-wx-tb';
+  /* 顶栏兄弟控件 id：集群顺序 搜索条 → 定位盒 → 粘贴加车 → 结束直播 */
+  var PASTE_BTN_ID = 'dyc-wxcartpaste-btn';
+  /* 三控件共享的顶栏集群容器（靠左排，结束直播按钮留在最右） */
+  var CLUSTER_ID = 'dyc-wx-tb-cluster';
+
+  function ensureCluster(host, danger) {
+    var w = null;
+    try { w = host.querySelector('#' + CLUSTER_ID); } catch (e) { w = null; }
+    if (!w) {
+      w = document.createElement('div');
+      w.id = CLUSTER_ID;
+      w.className = 'dyc-wx-tb-cluster';
+      try { host.insertBefore(w, danger); } catch (e0) { return null; }
+    }
+    return w;
+  }
+
+  function dropClusterIfEmpty(w) {
+    if (w && w.parentNode && (!w.children || !w.children.length)) {
+      try { w.parentNode.removeChild(w); } catch (e) { /* 忽略 */ }
+    }
+  }
+  var BAR_PLACEHOLDER = '款号片段 / 多个关键词 / 价格';
+  var TB_PLACEHOLDER = '款号 / 价格 / 关键词';
 
   var ROW_SEL = '.table-row-wrap';
   var TITLE_SEL = '.textoverflow-popover-wrap';
@@ -163,16 +194,25 @@
 
   var missCount = 0;
   var warned = false;
-  var anchorEl = null;        // 平台搜索框（按钮的锚点）
+  var anchorEl = null;        // 平台搜索框 / 顶栏容器（条的锚点）
   var anchorInput = null;     // 同一个元素的缓存，避开每拍重扫
+  var anchorBtn = null;       // 中控台顶栏里的参照按钮（结束直播）；在售页为 null
+  var anchorChain = null;      // 顶栏祖先链（诊断出口用）
+  var lastHow = null;         // 最近一次落点结论（诊断出口用）
   var lastShot = 0;           // 按钮点击去抖（双击 = 一次动作）
   var styledRoots = [];
   var barStyledRoots = [];    // 注入过条样式的树（条内嵌进 shadow 时是那棵树）
 
   /* ---------- 页面判定 ---------- */
+  var ONSALE_RE = /^\/platform\/live\/commodity\/onsale(?:\/|[?#]|$)/;
+  var LIVE_BUILD_RE = /^\/platform\/live\/liveBuild(?:\/|[?#]|$)/;
+  function isLiveBuild() {
+    try { return LIVE_BUILD_RE.test(location.pathname); } catch (e) { return false; }
+  }
   function onPage() {
     try {
-      return /^\/platform\/live\/commodity\/onsale(?:\/|[?#]|$)/.test(location.pathname);
+      var p = location.pathname;
+      return ONSALE_RE.test(p) || LIVE_BUILD_RE.test(p);
     } catch (e) { return false; }
   }
 
@@ -385,30 +425,58 @@
       '  margin: 0 0 0 10px;',
       '  font: 12px/1 "PingFang SC","Microsoft YaHei",sans-serif;',
       '}',
+      /* 输入框 + 清空包一层圆框（2026-12-11 用户定：清空放进输入框内部右侧，
+       * 与浮岛同款包装；不再像旧版那样摆在框外侧兄弟节点） */
+      '.' + 'dyc-wx-omni-strip-wrap{',
+      '  flex: 0 0 auto; height: 40px; box-sizing: border-box;',
+      '  display: flex; align-items: center; gap: 2px;',
+      '  padding: 0 10px 0 12px;',
+      '  border: 1px solid rgba(47,107,255,.55); border-radius: 8px; background: #fff;',
+      /* 自建框的描边：浅蓝但够亮（2026-12-10 用户：「边框的蓝色太淡了，
+       * 要亮一点」）。2px 外发光 + 半透明蓝边，不抢眼又能一眼认出是自己的框。 */
+      '  box-shadow: 0 0 0 2px rgba(47,107,255,.30);',
+      '}',
+      '.' + 'dyc-wx-omni-strip-wrap:focus-within{',
+      '  border-color: #2f6bff; box-shadow: 0 0 0 2px rgba(47,107,255,.45);',
+      '}',
+      /* 放大镜图标挂在包装层左侧 12px（输入本体左对齐在图标右侧，
+       * 若把 background 写在 input 上，输入伸缩时图标会跟着字走） */
+      '.' + 'dyc-wx-omni-strip-wrap::before{',
+      '  content: ""; flex: 0 0 16px; width: 16px; height: 16px; align-self: center;',
+      '  background-image: url("data:image/svg+xml;charset=utf8,'
+        + "%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 16 16'%3E"
+        + "%3Ccircle cx='7' cy='7' r='4.6' fill='none' stroke='%239aa1ab' stroke-width='1.6'/%3E"
+        + "%3Cpath d='M10.4 10.4 14 14' stroke='%239aa1ab' stroke-width='1.6' stroke-linecap='round'/%3E"
+        + '%3C/svg%3E");',
+      '  background-repeat: no-repeat; background-position: 0 center;',
+      '}',
       '#' + INP_ID + '{',
       /* 2026-12-11 用户：「这个输入框再长一些吧，里面的字我都看不全」——
        * 200px 时占位那句「款号片段 / 多个关键词 / 价格」被切到「/ 刀」。
        * 占位整句约 240px（13.5px 字号 + 左右内边距），故放到 280px。
        * 窄窗口按 32vw 退让（不放宽就会把后面的序号定位挤掉），
        * 大屏（1707 CSS px 实测）一律取满 280。 */
-      '  width: 280px; max-width: 32vw; height: 40px; box-sizing: border-box;',
-      '  padding: 0 12px 0 34px; border: 1px solid rgba(47,107,255,.55); border-radius: 8px;',
+      '  flex: 1 1 auto; min-width: 0; width: 280px; max-width: 32vw; height: 38px;',
+      '  box-sizing: border-box; padding: 0; border: 0; outline: none; margin: 0;',
       '  font: 13.5px/1 "PingFang SC","Microsoft YaHei",sans-serif;',
-      '  color: #1f2329; background-color: #fff; outline: none; margin: 0;',
-      /* 自建框的描边：浅蓝但够亮（2026-12-10 用户：「边框的蓝色太淡了，
-       * 要亮一点」）。2px 外发光 + 半透明蓝边，不抢眼又能一眼认出是自己的框。 */
-      '  box-shadow: 0 0 0 2px rgba(47,107,255,.30);',
-      '  background-image: url("data:image/svg+xml;charset=utf8,'
-        + "%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 16 16'%3E"
-        + "%3Ccircle cx='7' cy='7' r='4.6' fill='none' stroke='%239aa1ab' stroke-width='1.6'/%3E"
-        + "%3Cpath d='M10.4 10.4 14 14' stroke='%239aa1ab' stroke-width='1.6' stroke-linecap='round'/%3E"
-        + '%3C/svg%3E");',
-      '  background-repeat: no-repeat; background-position: 12px center;',
-      '}',
-      '#' + INP_ID + ':focus{',
-      '  border-color: #2f6bff; box-shadow: 0 0 0 2px rgba(47,107,255,.45);',
+      '  color: #1f2329; background-color: transparent;',
       '}',
       '#' + INP_ID + '::placeholder{ color: #9aa1ab; }',
+      /* 三控件共享集群：靠左排，结束直播按钮留在最右 */
+      '#' + CLUSTER_ID + '{',
+      '  display: inline-flex; align-items: center; gap: 8px; margin-right: auto; flex: 0 0 auto;',
+      '}',
+      /* 中控台顶栏模式：收窄输入框与按钮高度，跟结束直播按钮同一行居中 */
+      '#' + BAR_ID + '.' + TB_CLASS + '{',
+      '  height: 36px; gap: 6px; margin: 0; align-self: center;',
+      '}',
+      '#' + BAR_ID + ' .dyc-wx-omni-strip-wrap{ height: 36px; }',
+      '.' + TB_CLASS + ' #' + INP_ID + '{',
+      '  width: 160px; height: 34px; font-size: 13px;',
+      '}',
+      '.' + TB_CLASS + ' #' + BTN_ID + '{',
+      '  height: 36px; padding: 0 12px; font-size: 13px;',
+      '}',
       /* ---------- 浮岛圆钮（抖店同款 52.8px） ----------
        * 2026-12-10 用户定：浮岛与页面右侧「下滑到底」圆钮同一水平线，
        * 横向水平居中（不贴钮）。
@@ -1058,11 +1126,16 @@
     el.id = BAR_ID;
     el.setAttribute(SKIP, '1');
 
+    /* 输入框 + 清空包一层圆框，清空在框内靠右（2026-12-11 用户定入框） */
+    var wrap = document.createElement('div');
+    wrap.className = 'dyc-wx-omni-strip-wrap';
+    wrap.setAttribute(SKIP, '1');
+
     var inp = document.createElement('input');
     inp.id = INP_ID;
     inp.type = 'text';
     inp.setAttribute(SKIP, '1');
-    inp.setAttribute('placeholder', '款号片段 / 多个关键词 / 价格');
+    inp.setAttribute('placeholder', BAR_PLACEHOLDER);
     inp.setAttribute('autocomplete', 'off');
     inp.addEventListener('input', function () { onTyping(inp); });
     inp.addEventListener('keydown', function (e) {
@@ -1082,8 +1155,9 @@
 
     var go = buildButton();
     var clr = buildClearKey(CLR_ID, '清空常驻条的关键词（不清涂色以外的任何东西）');
-    el.appendChild(inp);
-    el.appendChild(clr);
+    wrap.appendChild(inp);
+    wrap.appendChild(clr);
+    el.appendChild(wrap);
     el.appendChild(go);
     /* 内嵌进平台工具栏后，点击会冒泡进平台的 React：
        那一行挂着平台自己的行内点击/排序/拖拽，别让它把我们的操作当页面操作 */
@@ -1402,6 +1476,15 @@
     return br.left >= sr.right - 1;                          // 压在外壳上 / 跑到左边都不算
   }
 
+  /** 顶栏落点合格判据：跟「结束直播」按钮同一横排、高度没被裁 */
+  function inlineBarOk() {
+    if (!bar || !bar.isConnected || !anchorBtn || !anchorBtn.isConnected) return false;
+    if (!sameRow(anchorBtn, bar)) return false;
+    var br;
+    try { br = bar.getBoundingClientRect(); } catch (e) { return false; }
+    return !!br.height && br.height >= 22;
+  }
+
   /* ---------- 把空白挂到「我们这条链之后」的左边 ----------
    * 这一行是 justify-content: space-between。只给条自己 margin-right:auto 时，
    * 空白全堆在条右边，**后面插进来的序号定位会被一路推到行尾**
@@ -1442,6 +1525,8 @@
 
   function settleRow() {
     if (!bar || !bar.isConnected) return false;
+    /* 顶栏落点：右边那颗是平台「结束直播」按钮，不许把 margin-left:auto 推到它身上 */
+    if (anchorBtn && anchorBtn.isConnected) { releaseNeighbor(); return true; }
     var tail = chainTail() || bar;
     var next = tail.nextElementSibling;
     if (!next) { releaseNeighbor(); return true; }     // 我们已在行尾，天然靠左
@@ -1457,6 +1542,59 @@
 
   function placeInline() {
     if (!bar || !anchorEl || !anchorEl.isConnected) return false;
+
+    /* 顶栏模式标记：紧凑尺寸 + 短占位；在售页摘掉标记、恢复原占位 */
+    var tbMode = !!(anchorBtn && anchorBtn.isConnected);
+    bar.classList.toggle(TB_CLASS, tbMode);
+    if (inputEl) inputEl.placeholder = tbMode ? TB_PLACEHOLDER : BAR_PLACEHOLDER;
+
+    /* 顶栏落点：插到「结束直播」按钮左边，同横排即可（没有外壳右缘那道判据）。
+       顶栏分组不一定是 flex，插入前先把条固定为 inline-flex 并备好条样式，
+       免得 unstyled 块级盒子掉到按钮下一行；排不下就撤出等下一拍。 */
+    if (anchorBtn && anchorBtn.isConnected) {
+      var host = anchorBtn.parentElement;
+      if (!host || !host.contains(anchorBtn)) {
+        lastHow = 'none';
+        noteDiag('顶栏排不下｜搜索条暂不显示', '未内嵌');
+        return false;
+      }
+      var cluster = ensureCluster(host, anchorBtn);
+      if (!cluster) {
+        lastHow = 'none';
+        noteDiag('顶栏排不下｜搜索条暂不显示', '未内嵌');
+        return false;
+      }
+      /* 旧版可能还直接挂在 host 上：已在集群里且同行才跳过重排 */
+      var inCluster = bar.parentNode === cluster;
+      if (inlineBarOk() && inCluster) { lastHow = 'basic-bar'; settleRow(); return true; }
+      /* 顺序：搜索条排最左，依次插在定位盒 / 粘贴加车之前 */
+      var ref = null;
+      var locate = null, paste = null;
+      try { locate = cluster.querySelector('#' + LOCATE_ID); } catch (e0) { locate = null; }
+      try { paste = cluster.querySelector('#' + PASTE_BTN_ID); } catch (e1) { paste = null; }
+      if (locate && cluster.contains(locate)) ref = locate;
+      else if (paste && cluster.contains(paste)) ref = paste;
+      bar.style.display = 'inline-flex';
+      bar.style.verticalAlign = 'middle';
+      ensureBarStyle(rootOf(anchorEl));
+      try { cluster.insertBefore(bar, ref); } catch (e) {
+        dropClusterIfEmpty(cluster);
+        lastHow = 'none';
+        noteDiag('顶栏排不下｜搜索条暂不显示', '未内嵌');
+        return false;
+      }
+      if (inlineBarOk()) {
+        lastHow = 'basic-bar';
+        settleRow();
+        return true;
+      }
+      try { cluster.removeChild(bar); } catch (e2) { /* 忽略 */ }
+      dropClusterIfEmpty(cluster);
+      lastHow = 'none';
+      noteDiag('顶栏排不下｜搜索条暂不显示', '未内嵌');
+      return false;
+    }
+
     var shell = shellOf(anchorEl);
     if (!shell || !shell.parentElement) return false;
     if (inlineOk(anchorEl, shell)) { settleRow(); return true; }   // 已就位，只顺手拉紧
@@ -1594,6 +1732,49 @@
     } catch (e) { mutObs = null; }
   }
 
+  function rectOf(el) {
+    try {
+      var r = el.getBoundingClientRect();
+      return [Math.round(r.left), Math.round(r.top), Math.round(r.width), Math.round(r.height)];
+    } catch (e) { return null; }
+  }
+
+  /* 顶栏祖先链：BEM 块本体（lc-basic-info）优先于元素包装层
+     （lc-basic-info__xxx）；链上各层随诊断上报，便于核对锚点落在哪一层。 */
+  function infoChain(btn) {
+    var chain = [], node = btn.parentElement, guard = 0;
+    while (node && guard++ < 5) {
+      var tokens = String(node.className || '').split(/\s+/).filter(Boolean);
+      var block = tokens.indexOf('lc-basic-info') > -1;
+      var elem = !block && tokens.some(function (t) { return /^lc-basic-info__/.test(t); });
+      if (block || elem) chain.push({ el: node, kind: block ? 'block' : 'elem' });
+      node = node.parentElement;
+    }
+    return chain;
+  }
+
+  function topBarBar(btn, chain) {
+    for (var i = 0; i < chain.length; i++) if (chain[i].kind === 'block') return chain[i].el;
+    if (chain.length) return chain[0].el;
+    return btn.parentElement;
+  }
+
+  /* 中控台顶部信息栏锚点（2026-12-11 诊断实测）：
+   * 「结束直播」按钮 = button.lc-basic-info__btn.lc-basic-info__btn--danger；
+   * 这条横栏在 A/B/C 三套布局里都不变，常驻条插到这颗按钮左边。 */
+  function findTopBar() {
+    var btns = deepQueryAll('button[class*="lc-basic-info__btn"]');
+    for (var i = 0; i < btns.length; i++) {
+      var btn = btns[i];
+      if (!visible(btn) || inOverlay(btn) || isOwn(btn)) continue;
+      var chain = infoChain(btn);
+      var bar = topBarBar(btn, chain);
+      if (!bar) continue;
+      return { el: bar, btn: btn, via: 'basic-bar', chain: chain };
+    }
+    return null;
+  }
+
   /* ==========================================================
    * 找搜索框（锚点）：占位文案 → aria/title → 独立占位元素后的输入框
    * ========================================================== */
@@ -1603,6 +1784,8 @@
       return { el: anchorInput, via: 'cache' };
     }
     anchorInput = null;
+    anchorBtn = null;
+    anchorChain = null;
 
     var i, el, w;
     var ins = deepQueryAll('input[placeholder]');
@@ -1670,6 +1853,16 @@
       }
       continue;   // 附近没有输入框的纯文本不认锚，换下一个候选
     }
+
+    /* liveBuild 中控台没有原生搜索框：退到顶部信息栏（结束直播按钮左边） */
+    if (isLiveBuild()) {
+      var tb = findTopBar();
+      if (tb) {
+        anchorBtn = tb.btn;
+        anchorChain = tb.chain;
+        return { el: tb.el, btn: tb.btn, via: 'basic-bar', chain: tb.chain };
+      }
+    }
     return null;
   }
 
@@ -1721,7 +1914,11 @@
     releaseNeighbor();        // 把给平台兄弟加的 margin-left 还回去
     if (typingTimer) { clearTimeout(typingTimer); typingTimer = 0; }
     if (mutObs) { try { mutObs.disconnect(); } catch (e) { /* 忽略 */ } mutObs = null; }
-    if (bar && bar.parentNode) bar.parentNode.removeChild(bar);
+    if (bar && bar.parentNode) {
+      var cluster = bar.parentNode;
+      try { bar.parentNode.removeChild(bar); } catch (e) { /* 忽略 */ }
+      dropClusterIfEmpty(cluster);
+    }
     bar = null; inputEl = null;
     if (pill && pill.parentNode) pill.parentNode.removeChild(pill);
     pill = null; pillInput = null;
@@ -1730,6 +1927,8 @@
     countEl = null; prevEl = null; nextEl = null;
     btn = null;
     anchorEl = null;
+    anchorBtn = null;
+    anchorChain = null;
     for (var i = 0; i < styledRoots.length; i++) {
       try {
         var st = styledRoots[i].root.querySelector('style#' + STYLE_ID);
@@ -1762,6 +1961,8 @@
 
     if (!anchorEl || !anchorEl.isConnected) {
       anchorEl = null;
+      anchorBtn = null;
+      anchorChain = null;
       var found = findAnchor();
       if (found) {
         anchorEl = found.el;
@@ -1828,6 +2029,30 @@
     }
     window.addEventListener('dyc:pagechange', apply);
   }
+
+  /* 自查出口：诊断报告读它，回答「搜索条挂上没 / 锚点认到哪一层」 */
+  window.dycWxOmniDiag = function () {
+    var info = { at: Date.now(), mounted: !!(bar && bar.isConnected) };
+    try {
+      var a = (anchorEl && anchorEl.isConnected)
+        ? { el: anchorEl, btn: anchorBtn, via: anchorBtn ? 'basic-bar' : 'input' }
+        : findAnchor();
+      info.anchor = a ? a.via : null;
+      info.how = lastHow;
+      info.barRect = bar && bar.isConnected ? rectOf(bar) : null;
+      if (a && a.btn) info.btnRect = rectOf(a.btn);
+      var chain = (a && a.chain) || anchorChain;
+      if (chain) {
+        info.chain = chain.map(function (c) {
+          return { tag: c.el.tagName.toLowerCase(), cls: String(c.el.className || '').trim(), kind: c.kind, rect: rectOf(c.el) };
+        });
+      }
+      info.rows = rows().length;
+    } catch (e) {
+      info.err = (e && e.message ? e.message : String(e));
+    }
+    return info;
+  };
 
   (function waitForFlags() {
     var waited = 0;
