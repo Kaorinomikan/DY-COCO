@@ -490,6 +490,7 @@
       host.appendChild(btnUp);
       host.appendChild(btnDown);
       (document.body || document.documentElement).appendChild(host);
+      if (typeof dycOverlayGuard !== 'undefined' && dycOverlayGuard) dycOverlayGuard.bind(host);
     } else {
       btnUp = host.querySelector('[data-dir="up"]');
       btnDown = host.querySelector('[data-dir="down"]');
@@ -694,6 +695,7 @@
 
   function removeHost() {
     cancelAnims();
+    if (host && typeof dycOverlayGuard !== 'undefined' && dycOverlayGuard) dycOverlayGuard.unbind(host);
     if (host && host.parentNode) host.parentNode.removeChild(host);
     host = null; btnUp = null; btnDown = null;
     chainCache = null;
@@ -748,11 +750,22 @@
   window.dycWxScrollChain = function () { return getChain(); };
   window.dycWxScrollableOf = function (el) { return nearestScroller(el); };
 
-  /* 自查出口：诊断报告会读它，回答「深查到底看到了什么 / 哪一步炸了」。
+  /* 自查出口：诊断报告会读它，回答「深查到底看到了什么 / 哪一步炸了 / 谁把它藏了」。
    * 真机只报现象（钮隐身、控件挂右上角）时，这里能把原因一次说清。 */
   window.dycWxScrollDiag = function () {
     var info = { at: Date.now(), err: lastErr || '', tick: !!tickTimer, watch: watching };
     try {
+      /* 钮「明明挂了却看不见」的两种身份：display 状态机说该露（flex），
+       * 但浮层让位把 visibility 压成 hidden —— 分开报，别让人再猜一轮。 */
+      info.guardHidden = !!(host && host.getAttribute && host.getAttribute('data-dyc-overlay-hidden') === '1');
+      if (info.guardHidden) {
+        var gd = null;
+        try {
+          gd = (window.dycOverlayGuard && window.dycOverlayGuard.diag) ? window.dycOverlayGuard.diag() : null;
+        } catch (e4) { gd = null; }
+        var c = gd && gd.cover;
+        info.cover = c ? (String(c.tag || '?') + (c.cls ? '.' + c.cls : '') + (c.id ? '#' + c.id : '')) : '';
+      }
       info.roots = allRoots().length;
       info.rows = listRows().length;
       info.scrollables = collectScrollables().length;

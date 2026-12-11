@@ -480,6 +480,7 @@
       host.appendChild(btnUp);
       host.appendChild(btnDown);
       (document.body || document.documentElement).appendChild(host);
+      if (typeof dycOverlayGuard !== 'undefined' && dycOverlayGuard) dycOverlayGuard.bind(host);
       applyRightBottom(DEF_RIGHT, DEF_BOTTOM);
     } else {
       btnUp = host.querySelector('[data-role="up"]');
@@ -561,6 +562,7 @@
 
   function removeHost() {
     cancelAnims();
+    if (host && typeof dycOverlayGuard !== 'undefined' && dycOverlayGuard) dycOverlayGuard.unbind(host);
     if (host && host.parentNode) host.parentNode.removeChild(host);
     host = null; btnUp = null; btnDown = null;
     scrollers = [];

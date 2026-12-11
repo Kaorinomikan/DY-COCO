@@ -81,6 +81,6 @@ function boot(legacy = false) {
     }
     assert.ok(state.probes > 0);
     }
-    console.log('PASS: all 8 starting groups, cross-group reuse and return, ' + (legacy ? 'legacy callback API' : 'MV3 API with CSP'));
+    console.log('PASS: all ' + groups.length + ' starting groups, cross-group reuse and return, ' + (legacy ? 'legacy callback API' : 'MV3 API with CSP'));
   }
 })().catch(error => { console.error(error); process.exitCode = 1; });

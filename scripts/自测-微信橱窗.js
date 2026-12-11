@@ -38,7 +38,8 @@ catch (_) { ({ JSDOM } = require('C:/Users/79412/.workbuddy/binaries/node/worksp
 
 const ROOT = path.join(__dirname, '..');
 const read = (p) => fs.readFileSync(path.join(ROOT, p), 'utf8');
-const CODE = read('src/content/item-code.js') + '\n' + read('src/content/wx-window.js');
+const CODE = read('src/content/item-code.js') + '\n' +
+  read('src/content/overlay-guard.js') + '\n' + read('src/content/wx-window.js');
 
 let pass = 0;
 let fail = 0;
@@ -306,15 +307,18 @@ const click = (win, el) => el.dispatchEvent(new win.MouseEvent('click', { bubble
   /* ========== 二·一之二、浮层打开时让位（穿透 shadow 的影子根判据） ========== */
   console.log('\n【二·一·二】平台浮层压过来就让位');
   const K0 = await boot({ rows: 2 });
+  K0.groups.forEach((g, i) => K0.putRect(g, 100, 100 + i * 50, 104, 20));
   const mask = K0.doc.createElement('div');
   mask.className = 'weui-desktop-mask';
   mask.style.cssText = 'position:fixed;left:0;top:0;width:1700px;height:900px;z-index:1000';
   K0.putRect(mask, 0, 0, 1700, 900);
   K0.doc.body.appendChild(mask);
   await sleep(120);
-  check('全屏遮罩打开：两行的按钮都让位（不再压在弹窗上）', () => {
+  check('全屏遮罩打开：两行的按钮都让位（共享层用 visibility，不破坏布局）', () => {
     K0.groups.forEach((g, i) => {
-      assert.equal(g.style.display, 'none', '第 ' + i + ' 行没让位：' + g.style.display);
+      assert.equal(g.style.visibility, 'hidden', '第 ' + i + ' 行没让位：' + g.style.visibility);
+      assert.equal(g.getAttribute('data-dyc-overlay-hidden'), '1', '第 ' + i + ' 行缺共享让位标记');
+      assert.equal(g.style.display, 'inline-flex', '第 ' + i + ' 行布局被改写');
     });
   });
   mask.remove();
@@ -322,6 +326,8 @@ const click = (win, el) => el.dispatchEvent(new win.MouseEvent('click', { bubble
   check('遮罩关掉：按钮自己回来（位置照旧）', () => {
     K0.groups.forEach((g, i) => {
       assert.equal(g.style.display, 'inline-flex', '第 ' + i + ' 行没回来');
+      assert.notEqual(g.style.visibility, 'hidden', '第 ' + i + ' 行仍不可见');
+      assert.equal(g.hasAttribute('data-dyc-overlay-hidden'), false, '第 ' + i + ' 行让位标记没撤');
     });
   });
 

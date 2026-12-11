@@ -126,8 +126,8 @@
       try { w.parentNode.removeChild(w); } catch (e) { /* 忽略 */ }
     }
   }
-  var BAR_PLACEHOLDER = '款号片段 / 多个关键词 / 价格';
-  var TB_PLACEHOLDER = '款号 / 价格 / 关键词';
+  var BAR_PLACEHOLDER = '款号/商品ID/关键词/价格';
+  var TB_PLACEHOLDER = '款号/商品ID/关键词/价格';
 
   var ROW_SEL = '.table-row-wrap';
   var TITLE_SEL = '.textoverflow-popover-wrap';
@@ -428,7 +428,10 @@
       /* 输入框 + 清空包一层圆框（2026-12-11 用户定：清空放进输入框内部右侧，
        * 与浮岛同款包装；不再像旧版那样摆在框外侧兄弟节点） */
       '.' + 'dyc-wx-omni-strip-wrap{',
-      '  flex: 0 0 auto; height: 40px; box-sizing: border-box;',
+      '  position: relative; flex: 0 0 auto; height: 40px; box-sizing: border-box;',
+      /* 宽度写死不随内容收缩：外层条是内嵌随内容收缩的格子，wrap 若按 max-content
+       * 反推，输入/清空切换清空键时会被顶宽又缩回（2026-12-12 用户报 bug）。 */
+      '  width: 320px; max-width: 32vw;',
       '  display: flex; align-items: center; gap: 2px;',
       '  padding: 0 10px 0 12px;',
       '  border: 1px solid rgba(47,107,255,.55); border-radius: 8px; background: #fff;',
@@ -451,13 +454,10 @@
       '  background-repeat: no-repeat; background-position: 0 center;',
       '}',
       '#' + INP_ID + '{',
-      /* 2026-12-11 用户：「这个输入框再长一些吧，里面的字我都看不全」——
-       * 200px 时占位那句「款号片段 / 多个关键词 / 价格」被切到「/ 刀」。
-       * 占位整句约 240px（13.5px 字号 + 左右内边距），故放到 280px。
-       * 窄窗口按 32vw 退让（不放宽就会把后面的序号定位挤掉），
-       * 大屏（1707 CSS px 实测）一律取满 280。 */
-      '  flex: 1 1 auto; min-width: 0; width: 280px; max-width: 32vw; height: 38px;',
-      '  box-sizing: border-box; padding: 0; border: 0; outline: none; margin: 0;',
+      /* 2026-12-12：宽度由外层 wrap 固定，输入框只在盒内自适应（flex:1、min-width:0），
+       * 不再自己锁 basis 宽度；右侧留 38px 给悬浮的清空键，文字不压到按钮上。 */
+      '  flex: 1 1 auto; min-width: 0; width: auto; height: 38px;',
+      '  box-sizing: border-box; padding: 0 38px 0 0; border: 0; outline: none; margin: 0;',
       '  font: 13.5px/1 "PingFang SC","Microsoft YaHei",sans-serif;',
       '  color: #1f2329; background-color: transparent;',
       '}',
@@ -470,9 +470,9 @@
       '#' + BAR_ID + '.' + TB_CLASS + '{',
       '  height: 36px; gap: 6px; margin: 0; align-self: center;',
       '}',
-      '#' + BAR_ID + ' .dyc-wx-omni-strip-wrap{ height: 36px; }',
+      '#' + BAR_ID + ' .dyc-wx-omni-strip-wrap{ height: 36px; width: 200px; }',
       '.' + TB_CLASS + ' #' + INP_ID + '{',
-      '  width: 160px; height: 34px; font-size: 13px;',
+      '  flex: 1 1 auto; width: auto; height: 34px; font-size: 13px;',
       '}',
       '.' + TB_CLASS + ' #' + BTN_ID + '{',
       '  height: 36px; padding: 0 12px; font-size: 13px;',
@@ -589,16 +589,24 @@
       /* ---------- 清空（抖店口径：两个框都有，有词时才出现） ----------
        * 2026-12-10 用户报「清空按钮是歪的」：按钮被设成 inline-flex 后，
        * 里面的文字成了 flex 项、默认拉伸到 24px 高，字就顶在框上方。
-       * 这里补 align-items / justify-content 居中，字才落在行中线上。 */
+       * 这里补 align-items / justify-content 居中，字才落在行中线上。
+       * 2026-12-12 用户：裸灰字透明底不显眼 —— 加白底 + 浅灰细边框做成小钮，
+       * 文字用深灰（不上彩色），只 hover 时边框与字转蓝。 */
       '.' + 'dyc-wx-omni-clear{',
-      '  height: 24px; padding: 0 6px; margin: 0; border: 0; border-radius: 5px;',
-      '  background: transparent; color: #4e5969; cursor: pointer;',
+      '  height: 24px; padding: 0 8px; margin: 0;',
+      '  border: 0.5px solid rgba(0,0,0,.20); border-radius: 5px;',
+      '  background: #fff; color: #1f2329; cursor: pointer;',
       '  font: 12px/1 "PingFang SC","Microsoft YaHei",sans-serif;',
       '  display: none; align-items: center; justify-content: center;',
       '  white-space: nowrap; flex: 0 0 auto; align-self: center;',
       '  vertical-align: middle; line-height: 1;',
       '}',
-      '.' + 'dyc-wx-omni-clear:hover{ color: #2f6bff; background: #f2f6ff; }',
+      '.' + 'dyc-wx-omni-clear:hover{ color: #2f6bff; border-color: #2f6bff; background: #f2f6ff; }',
+      /* 常驻条清空键：脱离 flex 流、悬浮在包装层右侧——出现/消失都不占布局位，
+       * 条宽不随有无关键词变化。胶囊那颗仍是流内兄弟，保持上面的通用规则。 */
+      '#' + CLR_ID + '{',
+      '  position: absolute; right: 6px; top: 50%; transform: translateY(-50%);',
+      '}',
       /* 平台弹二次窗（确认框 / 编辑抽屉）时浮岛让位，别压在人家身上 */
       '#' + FAB_ID + '.dyc-wx-omni-muted,',
       '#' + PILL_ID + '.dyc-wx-omni-muted{ display: none !important; }'
@@ -1266,7 +1274,7 @@
     inp.id = PILL_INP_ID;
     inp.type = 'text';
     inp.setAttribute(SKIP, '1');
-    inp.setAttribute('placeholder', '款号 / 商品名 / 价格，支持多关键词');
+    inp.setAttribute('placeholder', '款号/商品ID/关键词/价格');
     inp.setAttribute('autocomplete', 'off');
     inp.addEventListener('input', function () { onTyping(inp); });
     inp.addEventListener('keydown', function (e) {

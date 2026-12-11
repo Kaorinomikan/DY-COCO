@@ -52,6 +52,10 @@
   var COL_W = 420;
   /* 伪全屏左侧留白：给抽屉自己的关闭「X」留可点的位置（用户点名要的） */
   var DRAWER_GAP = 64;
+  var DRAWER_MARK = 'data-dyc-qc-wide';
+  var WRAP_MARK = 'data-dyc-qc-wide-wrap';
+  var CONTENT_MARK = 'data-dyc-qc-wide-content';
+  var CHILD_MARK = 'data-dyc-qc-child';
 
   var flags = null;
   var lastStat = '';
@@ -118,27 +122,19 @@
     'table.ovui-table td:has(.product-info-cell) .product-info-cell * { min-width: 0 !important; }'
   ].join('\n');
 
-  /* 抽屉：宽度直接写在样式表里，不依赖「认得出抽屉节点」。
-     .ovui-drawer 是面板本体（static），.ovui-drawer__wrap 是 fixed 定位容器，
-     两个都要放开，否则面板宽了也会被外层夹住。 */
+  /* 只放宽「拥有商品内容的最外层抽屉」。
+     旧版命中所有 --right / __wrap，二三级抽屉也被拉满，父层全屏 wrap 又会盖住子层。
+     现在由 syncDrawers() 给父层、父 wrap、父层自己的内容分别打标；后代/portal 子层不继承这些标记。 */
   var DRAWER_CSS = [
-    '.ovui-drawer--right {',
+    '.ovui-drawer--right[' + DRAWER_MARK + '="1"] {',
     '  width: calc(100vw - ' + DRAWER_GAP + 'px) !important;',
     '  max-width: none !important;',
     '}',
-    '.ovui-drawer__wrap {',
+    '.ovui-drawer__wrap[' + WRAP_MARK + '="1"] {',
     '  width: 100vw !important;',
     '  max-width: 100vw !important;',
     '}',
-    '.ovui-drawer__body, .oc-drawer-body-wrap {',
-    '  width: 100% !important;',
-    '  max-width: none !important;',
-    '}',
-    /* 抽屉内部可能自带固定宽度（480 的内容列），一并放开，否则外壳宽了内容还是挤在左边 */
-    '.ovui-drawer--right .ad-detail-wrapper,',
-    '.ovui-drawer--right .detail-tabs-wrapper,',
-    '.ovui-drawer--right .detail-tabs-content,',
-    '.ovui-drawer--right .product-table-box {',
+    '[' + CONTENT_MARK + '="1"] {',
     '  width: 100% !important;',
     '  max-width: none !important;',
     '}'
@@ -160,6 +156,195 @@
     }
     var css = buildCss();
     if (st.textContent !== css) st.textContent = css;
+  }
+
+  /* ---------------- 父子抽屉：只宽父层，后开子层置顶 ---------------- */
+
+  var PRODUCT_OWN = '.product-table-box, .detail-product-tab, .ad-detail-wrapper, ' +
+    '.detail-tabs-wrapper, .detail-tabs-content, .product-info-cell';
+  var WIDE_CONTENT = '.ovui-drawer__body, .oc-drawer-body-wrap, .ad-detail-wrapper, ' +
+    '.detail-tabs-wrapper, .detail-tabs-content, .product-table-box';
+  var layerStates = [];
+  var drawerTimer = 0;
+
+  function ownNodes(drawer, selector) {
+    var out = [];
+    if (!drawer || !drawer.querySelectorAll) return out;
+    var list;
+    try { list = drawer.querySelectorAll(selector); } catch (e) { return out; }
+    for (var i = 0; i < list.length; i++) {
+      var owner = null;
+      try { owner = list[i].closest('.ovui-drawer'); } catch (e2) { /* 忽略 */ }
+      if (owner === drawer) out.push(list[i]);
+    }
+    return out;
+  }
+
+  function drawerForWrap(wrap) {
+    var list = wrap.querySelectorAll('.ovui-drawer--right');
+    for (var i = 0; i < list.length; i++) {
+      try {
+        if (list[i].closest('.ovui-drawer__wrap') === wrap) return list[i];
+      } catch (e) { /* 忽略 */ }
+    }
+    return null;
+  }
+
+  function clearDrawerMarks() {
+    var selector = '[' + DRAWER_MARK + '], [' + WRAP_MARK + '], [' +
+      CONTENT_MARK + '], [' + CHILD_MARK + ']';
+    var list = document.querySelectorAll(selector);
+    for (var i = 0; i < list.length; i++) {
+      list[i].removeAttribute(DRAWER_MARK);
+      list[i].removeAttribute(WRAP_MARK);
+      list[i].removeAttribute(CONTENT_MARK);
+      list[i].removeAttribute(CHILD_MARK);
+    }
+  }
+
+  function numericZ(el) {
+    try {
+      var n = parseInt(window.getComputedStyle(el).zIndex, 10);
+      return isNaN(n) ? 0 : n;
+    } catch (e) { return 0; }
+  }
+
+  function findState(el) {
+    for (var i = 0; i < layerStates.length; i++) {
+      if (layerStates[i].el === el) return layerStates[i];
+    }
+    return null;
+  }
+
+  function stateFor(el) {
+    var found = findState(el);
+    if (found) return found;
+    var st = {
+      el: el,
+      z: el.style.getPropertyValue('z-index'),
+      zp: el.style.getPropertyPriority('z-index'),
+      position: el.style.getPropertyValue('position'),
+      pp: el.style.getPropertyPriority('position'),
+      baseZ: numericZ(el)
+    };
+    layerStates.push(st);
+    return st;
+  }
+
+  function restoreProp(el, name, value, priority) {
+    try {
+      if (value) el.style.setProperty(name, value, priority || '');
+      else el.style.removeProperty(name);
+    } catch (e) { /* 尽力而为 */ }
+  }
+
+  function restoreLayer(st) {
+    if (!st || !st.el) return;
+    restoreProp(st.el, 'z-index', st.z, st.zp);
+    restoreProp(st.el, 'position', st.position, st.pp);
+    try { st.el.removeAttribute(CHILD_MARK); } catch (e) { /* 忽略 */ }
+  }
+
+  function follows(parent, child) {
+    var a = parent.wrap || parent.drawer;
+    var b = child.wrap || child.drawer;
+    if (!a || !b || a === b) return a === b && parent.drawer !== child.drawer;
+    try {
+      if (a.contains(b) || parent.drawer.contains(child.drawer)) return true;
+      return !!(a.compareDocumentPosition(b) & 4); // DOCUMENT_POSITION_FOLLOWING
+    } catch (e) { return false; }
+  }
+
+  function syncDrawers() {
+    clearDrawerMarks();
+    if (!flags || flags.qcDrawerWide === false) {
+      for (var x = layerStates.length - 1; x >= 0; x--) restoreLayer(layerStates[x]);
+      layerStates = [];
+      return;
+    }
+
+    var records = [];
+    var wraps = document.querySelectorAll('.ovui-drawer__wrap');
+    var i, drawer, wrap;
+    for (i = 0; i < wraps.length; i++) {
+      drawer = drawerForWrap(wraps[i]);
+      if (drawer) records.push({ wrap: wraps[i], drawer: drawer, outer: false, parent: null });
+    }
+    /* 同一 wrap 里叠多个抽屉时，也要为每个抽屉各建一条记录。 */
+    var drawers = document.querySelectorAll('.ovui-drawer--right');
+    for (i = 0; i < drawers.length; i++) {
+      var found = false;
+      for (var j = 0; j < records.length; j++) if (records[j].drawer === drawers[i]) { found = true; break; }
+      if (found) continue;
+      try { wrap = drawers[i].closest('.ovui-drawer__wrap'); } catch (e) { wrap = null; }
+      records.push({ wrap: wrap, drawer: drawers[i], outer: false, parent: null });
+    }
+
+    /* 第一遍只认最外层商品抽屉；后出现的商品抽屉即使也有商品内容，也只能当子层。 */
+    for (i = 0; i < records.length; i++) {
+      var r = records[i];
+      var prior = null;
+      for (var p = 0; p < i; p++) {
+        if (records[p].outer && follows(records[p], r)) { prior = records[p]; break; }
+      }
+      if (prior || r.drawer.__dycQcWasChild || !ownNodes(r.drawer, PRODUCT_OWN).length) continue;
+      r.outer = true;
+      r.drawer.setAttribute(DRAWER_MARK, '1');
+      if (r.wrap) r.wrap.setAttribute(WRAP_MARK, '1');
+      var contents = ownNodes(r.drawer, WIDE_CONTENT);
+      for (var c = 0; c < contents.length; c++) contents[c].setAttribute(CONTENT_MARK, '1');
+    }
+
+    /* 第二遍协调子层。独立 portal 调 wrap；同 wrap 嵌套只调 drawer，绝不动父 wrap。 */
+    var desired = [];
+    var top = 0;
+    for (i = 0; i < records.length; i++) {
+      var child = records[i];
+      if (child.outer) { top = Math.max(top, numericZ(child.wrap || child.drawer)); continue; }
+      var parent = null;
+      for (var q = i - 1; q >= 0; q--) {
+        if (records[q].outer && follows(records[q], child)) { parent = records[q]; break; }
+      }
+      if (!parent) continue;
+      child.drawer.__dycQcWasChild = true;
+      var separate = child.wrap && child.wrap !== parent.wrap;
+      var target = separate ? child.wrap : child.drawer;
+      var parentLayer = separate ? (parent.wrap || parent.drawer) : parent.drawer;
+      var parentZ = numericZ(parentLayer);
+      var old = findState(target);
+      var platformZ = old ? old.baseZ : numericZ(target);
+      var need = Math.max(parentZ + 1, top + 1);
+      var z = Math.max(platformZ, need);
+      target.setAttribute(CHILD_MARK, '1');
+      if (z > platformZ) {
+        old = old || stateFor(target);
+        if (String(z) !== target.style.getPropertyValue('z-index') || !target.style.getPropertyPriority('z-index')) {
+          target.style.setProperty('z-index', String(z), 'important');
+        }
+        var position = '';
+        try { position = window.getComputedStyle(target).position; } catch (e4) { /* 忽略 */ }
+        if (!separate && position === 'static') target.style.setProperty('position', 'relative', 'important');
+        desired.push(old);
+      } else if (old) {
+        /* 平台已经把子层放对：撤掉扩展旧写入，不覆盖平台自己的层级。 */
+        restoreLayer(old);
+      }
+      top = Math.max(top, parentZ, z);
+    }
+    for (i = layerStates.length - 1; i >= 0; i--) {
+      if (desired.indexOf(layerStates[i]) < 0) {
+        restoreLayer(layerStates[i]);
+        layerStates.splice(i, 1);
+      }
+    }
+  }
+
+  function scheduleDrawers() {
+    clearTimeout(drawerTimer);
+    drawerTimer = setTimeout(function () {
+      drawerTimer = 0;
+      try { syncDrawers(); } catch (e) { /* 下轮变化时重试 */ }
+    }, 40);
   }
 
   /* ---------------- 文本工具（认属性、不认文案） ---------------- */
@@ -379,6 +564,7 @@
   function apply() {
     if (!flags) return;
     applyStyle();
+    syncDrawers();
 
     var rows = document.querySelectorAll('tr');
     var total = 0;
@@ -439,6 +625,12 @@
   try {
     var mo = new MutationObserver(schedule);
     mo.observe(document.body, { childList: true, subtree: true });
+    /* 平台有时只切 class/style 来关二三级抽屉，不增删节点；单独观察，避免重扫商品表。 */
+    var drawerMo = new MutationObserver(scheduleDrawers);
+    drawerMo.observe(document.body, {
+      subtree: true, attributes: true,
+      attributeFilter: ['class', 'style', 'open', 'aria-hidden']
+    });
   } catch (e3) { /* 老内核没有 MutationObserver 时靠下面的兜底定时器 */ }
 
   setInterval(schedule, 2500);

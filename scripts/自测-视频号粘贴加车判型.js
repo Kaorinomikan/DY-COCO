@@ -364,6 +364,152 @@ check('非数字 / 0 起步照常放行', () => {
   assert.equal(T.searchAddAllowed(0, 2), true);
 });
 
+/* ---------- 六·五、点一下直读剪贴板：清单规划与整批闸门（2026-12-12 用户纠正） ---------- */
+
+console.log('六·五、剪贴板直提的清单规划');
+
+check('入口是「点一下读剪贴板」，不许再长出输入面板 / 「开始添加」二次确认', () => {
+  assert.equal(/dyc-wxcartpaste-panel/.test(SRC), false, '面板又回来了：用户明确要读剪贴板直提');
+  assert.equal(/dyc-wxcartpaste-go/.test(SRC), false, '「开始添加」按钮又回来了：点按钮就应该直接跑');
+  assert.ok(/dyc:readClipboard/.test(SRC), '必须走后台离屏文档代读剪贴板');
+});
+
+check('planFromText：混着粘也照行判型，空行跳过、完全重复只留一次', () => {
+  const plan = T.planFromText([
+    'https://store.weixin.qq.com/shop/a/AbCdEfGh1',
+    '',
+    'V609Y0673',
+    'V609Y0673',
+    'https://v.douyin.com/iRxKmp/',
+    '14000919857241'
+  ].join('\n'));
+  assert.equal(JSON.stringify(plan.items.map((q) => q.type)), JSON.stringify(['link', 'code', 'no', 'id']));
+  assert.equal(JSON.stringify(plan.items.map((q) => q.index)), JSON.stringify([0, 1, 2, 3]));
+  assert.equal(plan.linkCount, 1);
+  assert.equal(plan.overLines, false);
+  assert.equal(plan.overLinks, false);
+});
+
+check('planFromText：剪贴板空 / 全空白 → 空清单（run 据此报「剪贴板 空」）', () => {
+  assert.equal(T.planFromText('').items.length, 0);
+  assert.equal(T.planFromText(null).items.length, 0);
+  assert.equal(T.planFromText('  \n\n\t ').items.length, 0);
+});
+
+const mkIds = (n) => Array.from({ length: n }, (_, i) => '140009198572' + String(10 + i));
+const mkLinks = (n) => Array.from({ length: n }, (_, i) => 'https://store.weixin.qq.com/shop/a/Link' + i);
+
+check('行数闸门：40 行放行，41 行整批拦下（防整段文档被复制进来）', () => {
+  assert.equal(T.MAX_LINES, 40);
+  assert.equal(T.planFromText(mkIds(40).join('\n')).overLines, false);
+  const over = T.planFromText(mkIds(41).join('\n'));
+  assert.equal(over.overLines, true);
+  assert.equal(over.items.length, 41);
+});
+
+check('链接闸门：30 条放行，31 条整批拦下', () => {
+  assert.equal(T.MAX_LINKS, 30);
+  assert.equal(T.planFromText(mkLinks(30).join('\n')).overLinks, false);
+  const over = T.planFromText(mkLinks(31).join('\n'));
+  assert.equal(over.overLinks, true);
+  assert.equal(over.linkCount, 31);
+});
+
+/* ---------- 六·六、一次加车只留一条结论（2026-12-12 用户：一个车弹好几条太吵） ---------- */
+
+console.log('六·六、一次加车只留一条结论');
+
+check('过程不占消息盒：源码不再发进度 / running 消息', () => {
+  assert.equal(/updateProgress\(/.test(SRC), false, 'updateProgress 又回来了：过程会多挂一条');
+  assert.equal(/[^A-Za-z]progress\(/.test(SRC), false, '进度函数又回来了：过程会多挂一条');
+  assert.equal(/'(读剪贴板)', 'running'/.test(SRC), false, '点击回声又回来了：点一下就该只出一条结果');
+});
+
+check('结果只报一条：带 dropRunning，值段是商品名不是条数', () => {
+  assert.ok(/dropRunning: true/.test(SRC), '结果消息必须顺手收掉过程条');
+  assert.equal(/total \+ ' 条'/.test(SRC), false, '值段又退回「N 条」了：用户要的是商品名');
+  assert.equal(/' 条输入'/.test(SRC), false, '「N 条输入」旧口径又回来了');
+  assert.ok(/say\(copy\.message/.test(SRC), '结论必须走 buildResultCopy 的 message 与结果词');
+});
+
+/* ---------- 六·七、结果文案：值段写商品名，右段写结果词（学抖店，2026-12-12 用户定稿） ---------- */
+
+console.log('六·七、结果文案（值段=商品名，右段=结果词）');
+
+check('单个加成功：中间写商品名，右段「已加入购物车」', () => {
+  const c = T.buildResultCopy({ okNames: ['2024新款羽绒服'], inNames: [], failNames: [] });
+  assert.equal(c.message, '2024新款羽绒服');
+  assert.equal(c.count, '已加入购物车');
+  assert.equal(c.type, 'success');
+  assert.equal(c.ok, true);
+});
+
+check('已在车：值段写商品名，橙色「已在车」，按钮仍算成功', () => {
+  const c = T.buildResultCopy({ okNames: [], inNames: ['加绒卫衣'], failNames: [] });
+  assert.equal(c.message, '加绒卫衣');
+  assert.equal(c.count, '已在车');
+  assert.equal(c.type, 'warning');
+  assert.equal(c.ok, true);
+});
+
+check('加进去 1 个 + 另 1 个已在车 → 右段补「另 1 个已在车」', () => {
+  const c = T.buildResultCopy({ okNames: ['羽绒服'], inNames: ['卫衣'], failNames: [] });
+  assert.equal(c.message, '羽绒服');
+  assert.equal(c.count, '已加入购物车 · 另 1 个已在车');
+});
+
+check('搜不到：值段写用户输入的款号，右段「失败」', () => {
+  const c = T.buildResultCopy({ okNames: [], inNames: [], failNames: ['款号 V609Y0673'] });
+  assert.equal(c.message, '款号 V609Y0673');
+  assert.equal(c.count, '失败 1 个');
+  assert.equal(c.type, 'error');
+  assert.equal(c.ok, false);
+});
+
+check('多命中 / 超限：右段说清是哪种异常，值段仍是主体', () => {
+  const c = T.buildResultCopy({ okNames: [], inNames: [], failNames: ['款号 V609Y0673'], multi: 1 });
+  assert.equal(c.message, '款号 V609Y0673');
+  assert.ok(c.count.indexOf('多命中 1 个未加入') > -1, c.count);
+  assert.equal(c.type, 'alert');
+});
+
+check('joinNames：≤2 个全列，3 个起「等 N 个」', () => {
+  assert.equal(T.joinNames(['a', 'b']), 'a、b');
+  assert.equal(T.joinNames(['a', 'b', 'c', 'd']), 'a、b 等 4 个');
+  assert.equal(T.joinNames([]), '');
+});
+
+check('shortName：60 字真名收成 14 字 + 省略号，去【店铺】前缀（条上不许占满屏）', () => {
+  const long = '【COCOZONE】2024冬季新款女装加厚白鸭绒中长款连帽羽绒服外套保暖显瘦XL码';
+  const s = T.shortName(long);
+  assert.ok(s.length <= 15, 'shortName 长度必须 ≤15，实际 ' + s.length);
+  assert.ok(s.endsWith('…'), s);
+  assert.equal(T.shortName('【COCOZONE】加绒卫衣'), '加绒卫衣');
+  assert.equal(T.shortName(''), '（无标题）');
+});
+
+check('长商品名的成功提示：值段被收短，右段结果词仍在（不会被省略号挤掉）', () => {
+  const c = T.buildResultCopy({
+    okNames: ['【COCOZONE】2024冬季新款女装加厚白鸭绒中长款连帽羽绒服外套'], inNames: [], failNames: []
+  });
+  assert.ok(c.message.length <= 15, c.message);
+  assert.equal(c.count, '已加入购物车');
+});
+
+check('findRowByTitle：按标题栏文本认行（定位滚错行等于没定位）', () => {
+  const wrap = win.document.createElement('div');
+  wrap.className = 'table-row-wrap';
+  const cell = win.document.createElement('span');
+  cell.className = 'textoverflow-popover-wrap';
+  cell.textContent = '2024 新款加厚羽绒服（黑）';
+  wrap.appendChild(cell);
+  win.document.body.appendChild(wrap);
+  try {
+    assert.equal(T.findRowByTitle('2024 新款加厚羽绒服'), wrap);
+    assert.equal(T.findRowByTitle('不存在的商品名'), null);
+  } finally { wrap.remove(); }
+});
+
 /* ---------- 七、挂点（2026-12-11 用户报「没看到按钮」的回归） ---------- */
 
 console.log('七、挂点：只在车卡工具栏里挂');

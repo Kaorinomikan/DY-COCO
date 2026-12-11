@@ -130,6 +130,7 @@ var DYC_INJECT_GROUPS = {
       'src/content/diag.js',
       'src/content/anchor.js',
       'src/content/dialog.js',
+      'src/content/overlay-guard.js',
       'src/content/goods-image-paste.js',
       'src/content/fabric-smart-fill.js',
       'src/live/hide-elements.js',
@@ -174,6 +175,28 @@ var DYC_INJECT_GROUPS = {
     js: [
       'src/content/flags.js',
       'src/content/creative-flag.js',
+      'src/content/diag.js',
+      'src/content/anchor.js',
+      'src/content/dialog.js',
+      'src/content/item-code.js',
+      'src/content/return-goods-name.js',
+      'src/live/hide-elements.js',
+      'src/content/stock-net-probe.js',
+      'src/content/debug-panel.js'
+    ],
+    css: [
+      'src/content/style.css',
+      'src/content/msgbox.css'
+    ]
+  },
+
+  /* ---- 抖店多地址退货：从其它后台分页进入时补齐商品卡功能 ---- */
+  returnGoods: {
+    label: '退货地址商品卡',
+    marker: '__DYC_RETURN_GOODS_LOADED__',
+    js: [
+      'src/content/flags.js',
+      'src/content/return-goods-flag.js',
       'src/content/diag.js',
       'src/content/anchor.js',
       'src/content/dialog.js',

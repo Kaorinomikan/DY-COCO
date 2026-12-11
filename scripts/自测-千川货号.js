@@ -198,15 +198,18 @@ async function boot() {
     assert.equal(bubbled, false, '点击冒泡到了行上，会连带打开抽屉');
   });
 
-  console.log('\nC. 抽屉伪全屏（宽度写在样式表里，不靠识别节点）');
+  console.log('\nC. 抽屉伪全屏（只标最外层商品抽屉）');
 
-  await check('命中 .ovui-drawer--right，宽 = 视口 - 64（左侧留 X 的位置）', () => {
-    assert.ok(/\.ovui-drawer--right \{/.test(a.css()), '没有抽屉选择器');
+  await check('只有带扩展标记的商品父抽屉宽 = 视口 - 64（左侧留 X）', () => {
+    assert.ok(/\.ovui-drawer--right\[data-dyc-qc-wide="1"\] \{/.test(a.css()), '没有父抽屉选择器');
     assert.ok(/width: calc\(100vw - 64px\) !important/.test(a.css()), '抽屉宽度不对');
+    assert.equal(/\n\.ovui-drawer--right \{/.test(a.css()), false, '仍存在命中所有右抽屉的旧规则');
+    assert.equal(a.drawer.getAttribute('data-dyc-qc-wide'), '1', '商品父抽屉没打标');
   });
-  await check('外层 .ovui-drawer__wrap 一并放开（否则面板宽了也被夹住）', () => {
-    assert.ok(/\.ovui-drawer__wrap \{/.test(a.css()), '外层容器没放开');
+  await check('只有父抽屉的外层 wrap 放开，不命中所有 wrap', () => {
+    assert.ok(/\.ovui-drawer__wrap\[data-dyc-qc-wide-wrap="1"\] \{/.test(a.css()), '父 wrap 选择器缺失');
     assert.ok(/width: 100vw !important/.test(a.css()), '外层容器没给 100vw');
+    assert.equal(a.doc.querySelector('#wrap').getAttribute('data-dyc-qc-wide-wrap'), '1');
   });
   await check('只认 --right 变体，非商品抽屉（帮助中心）不受影响', () => {
     assert.equal(/\n\.ovui-drawer \{/.test(a.css()), false, '有一条命中了所有抽屉的宽度规则');
@@ -214,6 +217,85 @@ async function boot() {
   });
   await check('抽屉内的商品名也有货号按钮', () => {
     assert.ok(a.drawer.querySelector('[' + BTN_ATTR + '="1"]'), '抽屉里没有货号按钮');
+  });
+
+  console.log('\nC2. 二三级抽屉：子层保持平台宽度，后开者在上，逐层关闭可恢复');
+
+  const parentWrap = a.doc.querySelector('#wrap');
+  parentWrap.style.zIndex = '2000';
+  const makePortal = (id, z) => {
+    const w = a.doc.createElement('div');
+    w.id = id + '-wrap';
+    w.className = 'ovui-drawer__wrap';
+    w.style.zIndex = String(z);
+    w.innerHTML = '<div class="ovui-drawer ovui-drawer--right" id="' + id + '">' +
+      '<div class="ovui-drawer__body"><div class="child-detail">子级商品详情</div></div></div>';
+    a.doc.body.appendChild(w);
+    return w;
+  };
+  const childWrap = makePortal('child', 1000);
+  const childDrawer = childWrap.querySelector('.ovui-drawer');
+  await sleep(300);
+
+  await check('二级 portal 不继承父层全屏标记，z-index 只升到父层之上', () => {
+    assert.equal(childDrawer.hasAttribute('data-dyc-qc-wide'), false, '子抽屉被拉全屏');
+    assert.equal(childWrap.hasAttribute('data-dyc-qc-wide-wrap'), false, '子 wrap 被拉全屏');
+    assert.equal(childWrap.getAttribute('data-dyc-qc-child'), '1', '子 wrap 没登记');
+    assert.ok(Number(childWrap.style.zIndex) > Number(parentWrap.style.zIndex), '子层仍被父层压住');
+    assert.equal(parentWrap.style.getPropertyPriority('z-index'), '', '父层 z-index 被扩展改写');
+  });
+
+  const grandWrap = makePortal('grand', 900);
+  await sleep(300);
+  await check('三级 portal 继续高于二级，且不被任何全屏规则命中', () => {
+    assert.ok(Number(grandWrap.style.zIndex) > Number(childWrap.style.zIndex), '三级没有高于二级');
+    assert.equal(grandWrap.hasAttribute('data-dyc-qc-wide-wrap'), false);
+    assert.equal(grandWrap.querySelector('.ovui-drawer').hasAttribute('data-dyc-qc-wide'), false);
+  });
+
+  await check('只关二级：三级重新贴着父层计算，父层仍全屏', async () => {
+    childWrap.remove();
+    await sleep(300);
+    assert.ok(Number(grandWrap.style.zIndex) > Number(parentWrap.style.zIndex));
+    assert.equal(parentWrap.getAttribute('data-dyc-qc-wide-wrap'), '1');
+    assert.equal(childWrap.style.zIndex, '1000', '已关闭二级的原 z-index 没恢复');
+    assert.equal(childWrap.style.getPropertyPriority('z-index'), '', '关闭后留下 important');
+  });
+
+  await check('三级也关闭：扩展层级属性与原内联值全部还原', async () => {
+    grandWrap.remove();
+    await sleep(300);
+    assert.equal(grandWrap.style.zIndex, '900');
+    assert.equal(grandWrap.style.getPropertyPriority('z-index'), '');
+    assert.equal(grandWrap.hasAttribute('data-dyc-qc-child'), false);
+  });
+
+  await check('同 wrap 的嵌套子抽屉只调整自己，不动父 wrap', async () => {
+    const nested = a.doc.createElement('div');
+    nested.id = 'nested-child';
+    nested.className = 'ovui-drawer ovui-drawer--right';
+    nested.innerHTML = '<div class="product-table-box"><div>嵌套子层商品</div></div>';
+    a.drawer.appendChild(nested);
+    await sleep(300);
+    assert.equal(nested.hasAttribute('data-dyc-qc-wide'), false, '同 wrap 子层被加宽');
+    assert.equal(nested.getAttribute('data-dyc-qc-child'), '1');
+    assert.ok(Number(nested.style.zIndex) > 0, '同 wrap 子层没有置顶');
+    assert.equal(nested.style.position, 'relative', 'static 子抽屉缺少可生效的定位');
+    assert.equal(parentWrap.style.zIndex, '2000', '父 wrap 被改写');
+    nested.remove();
+    await sleep(300);
+    assert.equal(nested.style.zIndex, '', '嵌套子层 z-index 未还原');
+    assert.equal(nested.style.position, '', '嵌套子层 position 未还原');
+  });
+
+  await check('平台原本已把子层置顶时，不抢写 z-index / important', async () => {
+    const high = makePortal('native-high', 5000);
+    await sleep(300);
+    assert.equal(high.style.zIndex, '5000');
+    assert.equal(high.style.getPropertyPriority('z-index'), '', '平台正确的值被扩展改成 important');
+    assert.equal(high.getAttribute('data-dyc-qc-child'), '1');
+    high.remove();
+    await sleep(120);
   });
 
   console.log('\nD. 开关与还原');

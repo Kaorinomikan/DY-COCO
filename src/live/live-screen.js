@@ -133,9 +133,13 @@
   var observer = null;
   var pending = false;
   var tailTimer = null;
+  var active = false;
 
   function enabled() {
     return !!flags && flags.liveScreenPolish !== false;
+  }
+  function isPage() {
+    return /^https:\/\/compass\.jinritemai\.com\/screen\/live\//.test(location.href);
   }
 
   /* ==========================================================
@@ -1427,7 +1431,7 @@
   var sampleCount = 0;
 
   function applyAll() {
-    if (!enabled()) return 0;
+    if (!enabled() || !isPage()) return 0;
     var rows;
     try {
       rows = getRows();
@@ -1596,7 +1600,7 @@
    * 留一层不依赖任何类名的兜底，代价只是 pointerdown 时多一次判断。
    */
   function onDocPointerDown(e) {
-    if (!enabled()) return;
+    if (!enabled() || !isPage()) return;
     var t = e && e.target;
     if (!t || t.nodeType !== 1) return;
     try { if (t.closest('.' + BTN_CLASS)) return; } catch (e0) { return; }   // 正常点在按钮上
@@ -1664,7 +1668,7 @@
    * ========================================================== */
 
   function scheduleApply() {
-    if (!enabled()) return;
+    if (!enabled() || !isPage()) return;
     if (!pending) {
       pending = true;
       var raf = window.requestAnimationFrame || function (fn) { return setTimeout(fn, 16); };
@@ -1698,13 +1702,19 @@
     removeStyle();
   }
 
-  /* ---------- 开关联动 ---------- */
+  /* ---------- 开关与页面联动 ---------- */
 
   var prevOn = null;
+  function sync() {
+    var shouldRun = enabled() && isPage();
+    if (shouldRun && !active) { active = true; start(); }
+    else if (!shouldRun && active) { active = false; stop(); }
+  }
+
   dycReadFlags().then(function (f) {
     flags = f;
     prevOn = enabled();
-    if (enabled()) start();
+    sync();
   });
 
   dycWatchFlags(function (f) {
@@ -1714,12 +1724,14 @@
       toast(now ? '已开启' : '已关闭', 'info', { source: '大屏货号' });
     }
     prevOn = now;
-    if (now) start();
-    else stop();
+    sync();
   });
+  if (typeof dycWatchPageScope === 'function') {
+    dycWatchPageScope(isPage, function () { sync(); });
+  }
 
   // 大屏是微前端，表格渲染得晚 —— 首屏补扫三次兜底
   [1500, 4000, 8000].forEach(function (ms) {
-    setTimeout(function () { if (enabled()) applyAll(); }, ms);
+    setTimeout(function () { if (active) applyAll(); }, ms);
   });
 })();

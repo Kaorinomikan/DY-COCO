@@ -441,6 +441,7 @@
     try { boxes = document.querySelectorAll('[' + BOX_ATTR + ']'); } catch (e) { return; }
     for (var i = 0; i < boxes.length; i++) {
       if (!inFormArea(boxes[i])) {
+        if (typeof dycOverlayGuard !== 'undefined' && dycOverlayGuard) dycOverlayGuard.unbind(boxes[i]);
         var p = boxes[i].parentNode;
         if (p) p.removeChild(boxes[i]);
         if (hintNode && !document.contains(hintNode)) hintNode = null;
@@ -509,6 +510,7 @@
     box.appendChild(guide);
 
     control.parentNode.insertBefore(box, control.nextSibling);
+    if (typeof dycOverlayGuard !== 'undefined' && dycOverlayGuard) dycOverlayGuard.bind(box);
     place(box, control);
 
     input.addEventListener('focus', function () { guide.classList.add('is-open'); });
@@ -558,6 +560,7 @@
   function unmount() {
     var boxes = document.querySelectorAll('[' + BOX_ATTR + ']');
     for (var i = 0; i < boxes.length; i++) {
+      if (typeof dycOverlayGuard !== 'undefined' && dycOverlayGuard) dycOverlayGuard.unbind(boxes[i]);
       if (boxes[i].parentNode) boxes[i].parentNode.removeChild(boxes[i]);
     }
     hintNode = null;
@@ -1698,7 +1701,7 @@
   }
 
   function boot() {
-    if (on) {
+    if (on && inScope()) {
       /* 观察器先于挂载建立:挂载抛错也不会让后续变更无人处理 */
       if (!observer) {
         observer = new MutationObserver(function () { scheduleScan(500); });
@@ -1726,6 +1729,9 @@
     log('智能填写:' + (on ? '已启用' : '已停用'));
     boot();
   });
+  if (typeof dycWatchPageScope === 'function') {
+    dycWatchPageScope(inScope, function () { boot(); });
+  }
 
   /* 自测用:解析器单独暴露,断言不必造 DOM */
   window.__dycParseFabric = parseMaterials;

@@ -170,6 +170,7 @@
   var tailTimer = null;
   var lastHref = '';
   var prevOn = null;
+  var active = false;
   var busy = false;          // 读面板期间上锁,防连点
   var activeLinkCancel = null;
   var codeCache = {};        // 商品 ID → { h: 货号, t: 时间戳 }
@@ -1775,30 +1776,34 @@
   // 窗口尺寸变化可能让行重建,补一次
   window.addEventListener('resize', scheduleApply);
 
-  // 2 秒兜底:SPA 路由变化、微前端重建、tbody 被换掉
+  function syncPageAndFlag() {
+    var shouldRun = enabled() && isGoodsListPage();
+    if (shouldRun && !active) { active = true; start(); }
+    else if (!shouldRun && active) { active = false; stop(); }
+  }
+
+  // 2 秒兜底只处理微前端重建；离页清理由统一路由订阅负责。
   setInterval(function () {
-    if (!enabled()) return;
     var href = '';
     try { href = location.href; } catch (e) { return; }
     if (href !== lastHref) {
       if (activeLinkCancel) activeLinkCancel();
       lastHref = href;
       tbody = null;
-      if (isGoodsListPage()) start();
-      return;
+      syncPageAndFlag();
     }
-    if (isGoodsListPage() && (!tbody || !tbody.isConnected)) {
+    if (active && (!tbody || !tbody.isConnected)) {
       watchRoot(document.body);
       applyAll();
     }
   }, 2000);
 
-  /* ---------- 开关订阅 ---------- */
+  /* ---------- 开关与页面订阅 ---------- */
 
   dycReadFlags().then(function (f) {
     flags = f;
     prevOn = enabled();
-    if (enabled()) start();
+    syncPageAndFlag();
   });
 
   if (typeof dycWatchFlags === 'function') {
@@ -1809,14 +1814,19 @@
         toast(now ? '已开启' : '已关闭', 'info', { source: '行内复制' });
       }
       prevOn = now;
-      if (now) start();
-      else stop();
+      syncPageAndFlag();
+    });
+  }
+  if (typeof dycWatchPageScope === 'function') {
+    dycWatchPageScope(isGoodsListPage, function () {
+      tbody = null;
+      syncPageAndFlag();
     });
   }
 
   [1500, 4000, 8000].forEach(function (ms) {
     setTimeout(function () {
-      if (enabled()) applyAll();
+      if (active) applyAll();
     }, ms);
   });
 })();

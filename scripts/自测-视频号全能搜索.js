@@ -249,8 +249,8 @@ async function testPlacement() {
     assert.ok(/margin:\s*0 0 0 10px/.test(barRule),
       '左边要留 10px，不能跟平台原生搜索框贴成一个盒子（右外边距改为交给垫片），实际：' + barRule);
     assert.ok(!bar.classList.contains('dyc-wx-tb'), '在售页不挂顶栏紧凑标记');
-    assert.equal(doc.getElementById('dyc-wx-omni-input').placeholder, '款号片段 / 多个关键词 / 价格',
-      '在售页保留原占位文案');
+    assert.equal(doc.getElementById('dyc-wx-omni-input').placeholder, '款号/商品ID/关键词/价格',
+      '在售页占位文案');
     win.close();
   });
 
@@ -272,8 +272,8 @@ async function testPlacement() {
     assert.equal(cluster.parentElement, barEl, '集群要进顶部信息栏');
     assert.equal(cluster.nextElementSibling, btn, '集群要插在结束直播按钮左边');
     assert.ok(bar.classList.contains('dyc-wx-tb'), '顶栏模式要挂紧凑标记');
-    assert.equal(doc.getElementById('dyc-wx-omni-input').placeholder, '款号 / 价格 / 关键词',
-      '顶栏模式用短占位文案');
+    assert.equal(doc.getElementById('dyc-wx-omni-input').placeholder, '款号/商品ID/关键词/价格',
+      '顶栏模式占位文案');
     const diag = win.dycWxOmniDiag ? win.dycWxOmniDiag() : null;
     assert.ok(diag && diag.anchor === 'basic-bar', '诊断要认到顶栏锚点');
     assert.ok(diag.chain && diag.chain.length >= 1, '诊断要带出顶栏祖先链');
@@ -501,13 +501,12 @@ async function testPlacement() {
     assert.ok(/border-radius:\s*8px/.test(wrapRule), '圆角应与周边一致（8px）');
     assert.ok(/13\.5px/.test(css.split('#dyc-wx-omni-input{')[1].split('}')[0]),
       '字号应与周边一致');
-    /* 2026-12-11 用户：占位整句看不全 → 200 → 280，窄窗口按 32vw 退让 */
-    const inputRule = css.split('#dyc-wx-omni-input{')[1].split('}')[0];
-    const w = inputRule.match(/width:\s*(\d+)px/);
+    /* 2026-12-12：宽度锁定在包装层（输入框在盒内自适应，不被内容撑宽），窄窗口按 32vw 退让 */
+    const w = wrapRule.match(/width:\s*(\d+)px/);
     assert.ok(w && parseInt(w[1], 10) >= 260,
-      '输入框要加宽到 260px 以上（整句占位放得下），实际：' + inputRule);
-    assert.ok(/max-width:\s*32vw/.test(inputRule),
-      '窄窗口要有 32vw 上限，别把序号定位挤走，实际：' + inputRule);
+      '包装要加宽到 260px 以上（整句占位放得下），实际：' + wrapRule);
+    assert.ok(/max-width:\s*32vw/.test(wrapRule),
+      '窄窗口要有 32vw 上限，别把序号定位挤走，实际：' + wrapRule);
     /* 2026-12-10 用户：「边框的蓝色太淡了，要亮一点」 —— 边框本身要带蓝，
      * 外发光比原来的 .18 更实（≥ .28） */
     assert.ok(/border:\s*1px solid rgba\(47,107,255,\.5/.test(wrapRule),

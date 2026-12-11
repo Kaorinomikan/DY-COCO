@@ -834,21 +834,18 @@
   }
 
   function start() {
-    if (started) return;
+    if (started || !onCtrlPage()) return;
     started = true;
     applyAll();
     if (typeof MutationObserver === 'function') {
       mo = new MutationObserver(schedule);
       try { mo.observe(document.body, { childList: true, subtree: true }); } catch (e) { mo = null; }
     }
-    window.addEventListener('dyc:pagechange', function () {
-      fontCache = null;          // 换页可能换主题，字体参数重新读一次
-      schedule();
-    });
   }
 
   function stop() {
     if (mo) { try { mo.disconnect(); } catch (e) { /* 尽力而为 */ } mo = null; }
+    if (timer) { clearTimeout(timer); timer = null; }
     started = false;
     removeCode();
     removeId();
@@ -866,6 +863,7 @@
     var wantId = flags.xhsCopyId !== false;
     if (!wantCode) removeCode();
     if (!wantId) removeId();
+    if (!onCtrlPage()) { stop(); return; }
     if (wantCode || wantId) {
       start();
       // 摘除货号按钮会连带删掉它所在的自建行（ID 按钮就排在它左边）
@@ -888,6 +886,12 @@
       dycWatchFlags(function (f) {
         flags = f || {};
         flagsReady = true;
+        sync();
+      });
+    }
+    if (typeof dycWatchPageScope === 'function') {
+      dycWatchPageScope(onCtrlPage, function () {
+        fontCache = null;
         sync();
       });
     }

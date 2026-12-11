@@ -8,6 +8,15 @@
  *   只做平台「添加商品」三路径中的 ①从橱窗添加 + ②从商品链接导入；
  *   链接通道 ≤30 条；③去选品中心不做。
  *
+ * 【入口】2026-12-12 用户纠正：跟抖店 / 小红书母版一致 ——
+ *   点一下按钮就**自己读剪贴板 → 判型 → 两条通道直提**，不弹输入面板、
+ *   不要「开始添加」再确认一次。第一版按评审稿做了「弹面板 + 手贴 + 点确认」，
+ *   是入口交互跑偏（母版从来是读剪贴板直提），此版改回直读：
+ *     · 剪贴板读不到 / 空 → 消息盒如实报，不弹面板、不静默失效；
+ *     · 剪贴板行数、链接条数超限 → 整批拦下先报数，绝不半批乱加。
+ *   剪贴板走后台离屏文档代读（扩展 clipboardRead 权限）；页面直读只作兜底，
+ *   因为内容脚本直读受页面 clipboard-read 约束，常拒绝或一直悬着。
+ *
  * 【接口】四轮沙箱取样定稿（2026-12-12，评审稿接口附页）：
  *   公共：POST https://channels.weixin.qq.com/shop-faas/mmecfinderassistantnode/live/cgi/<接口>
  *         信封照抄平台当轮请求（wx-cart-paste-main.js 学，不写死）：
@@ -65,13 +74,10 @@
   var BTN_ID = 'dyc-wxcartpaste-btn';
   /* 三控件共享的顶栏集群容器（靠左排，结束直播按钮留在最右） */
   var CLUSTER_ID = 'dyc-wx-tb-cluster';
-  var PANEL_ID = 'dyc-wxcartpaste-panel';
-  var TA_ID = 'dyc-wxcartpaste-ta';
-  var LIST_ID = 'dyc-wxcartpaste-list';
-  var CNT_ID = 'dyc-wxcartpaste-cnt';
 
   var MAX_LINKS = 30;                    // 用户定稿：链接最多 30 条
   var MAX_SEARCH_ADDS = 2;               // 用户 2026-12-12 补充定稿：搜索通道一次最多加 2 个
+  var MAX_LINES = 40;                    // 直读剪贴板自带的防误触：整张文档被复制进来时整批拦下
   var ENV_WAIT = 2500;                   // 等中继报到的耐心
   var SEND_TIMEOUT = 15000;              // 单次接口超时（链接批量 30 条也够）
 
@@ -118,6 +124,13 @@
 
   var ALREADY_IN_CART = '已加入直播';    // 平台原话（取样实证）
 
+  /* 定位 + 闪烁（抖店 paste 同款：加完/已在车都滚到眼前闪一下，别让人自己找） */
+  var ROW_SEL = '.table-row-wrap';
+  var ROW_TITLE_SEL = '.textoverflow-popover-wrap';
+  var GLOW_ID = 'dyc-wxcartpaste-glow';
+  var GLOW_STYLE_ID = 'dyc-wxcartpaste-glow-style';
+  var GLOW_MS = 2600;
+
   /* ---------- 小工具 ---------- */
 
   function clean(s) {
@@ -138,7 +151,7 @@
       if (n.nodeType === 1) {
         var id = '';
         try { id = n.id || ''; } catch (e0) { /* 跨文档访问可能炸 */ }
-        if (id === BTN_ID || id === PANEL_ID) return true;
+        if (id === BTN_ID || id === GLOW_ID) return true;
         try {
           if (n.hasAttribute && n.hasAttribute('data-dyc-wxcartpaste')) return true;
         } catch (e1) { /* 同上 */ }
@@ -481,7 +494,14 @@
       rowSetButton: rowSetButton,
       describe: describe,
       cardOf: cardOf,
+      planFromText: planFromText,
+      buildResultCopy: buildResultCopy,
+      joinNames: joinNames,
+      shortName: shortName,
+      findRowByTitle: findRowByTitle,
       MAX_SEARCH_ADDS: MAX_SEARCH_ADDS,
+      MAX_LINES: MAX_LINES,
+      MAX_LINKS: MAX_LINKS,
       newRid: newRid,
       PAGE_RE: PAGE_RE
     };
@@ -703,22 +723,13 @@
     try { console.log('[粘贴加车]', type || '', message); } catch (e2) { /* 最后一道 */ }
   }
 
-  function progress(cur, total, msg) {
-    try {
-      if (typeof updateProgress === 'function') { updateProgress(cur, total, msg, { source: '粘贴加车' }); return; }
-    } catch (e) { /* 同上 */ }
-    say(msg, 'running', { source: '粘贴加车', count: total > 0 ? (cur + '/' + total) : '' });
-  }
+  /* 过程不占消息盒（用户 2026-12-12：一次加车只留一条结论）——
+     进度只写在按钮上：转圈「读剪贴板」→「添加中 n/m」→ ✓ / ✗。 */
 
-  /* ---------- 按钮 + 面板 UI ---------- */
+  /* ---------- 按钮 UI（无面板：点一下就直读剪贴板直提） ---------- */
 
   var btn = null;
-  var panel = null;
-  var taEl = null;
-  var listEl = null;
-  var cntEl = null;
   var busy = false;
-  var panelOpen = false;
   var resultTimer = null;
 
   var ICON_CLIP = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"/><rect x="8" y="2" width="8" height="4" rx="1"/></svg>';
@@ -758,50 +769,6 @@
     '@media (prefers-reduced-motion: reduce){',
     '  #' + BTN_ID + ' .dyc-wxcartpaste-spin{ animation: none; }',
     '  .dyc-wxcartpaste-result path{ animation: none; }',
-    '}',
-    /* ---------- 输入面板 ---------- */
-    '#' + PANEL_ID + '{',
-    '  position: fixed; z-index: 2147482000; width: 460px; box-sizing: border-box;',
-    '  background: #fff; border: 1px solid #e5e6eb; border-radius: 8px;',
-    '  box-shadow: 0 6px 24px rgba(0,0,0,.12); padding: 12px;',
-    '  font-family: "PingFang SC","Microsoft YaHei",sans-serif;',
-    '}',
-    '#' + TA_ID + '{',
-    '  width: 100%; height: 110px; box-sizing: border-box;',
-    '  border: 1px solid #d9dce1; border-radius: 6px; padding: 8px 10px;',
-    '  font: 12.5px/1.7 Consolas,"Microsoft YaHei",monospace; color: #1f2329;',
-    '  resize: vertical; background: #fff; outline: none;',
-    '}',
-    '#' + TA_ID + ':focus{ border-color: #07c160; }',
-    '#' + LIST_ID + '{ margin-top: 8px; max-height: 130px; overflow: auto; }',
-    '#' + LIST_ID + ' .dyc-wxcartpaste-row{',
-    '  display: flex; align-items: center; gap: 6px;',
-    '  font-size: 12px; color: #4e5969; padding: 2px 0;',
-    '}',
-    '#' + LIST_ID + ' .dyc-wxcartpaste-tag{',
-    '  flex: 0 0 auto; min-width: 40px; text-align: center;',
-    '  font-size: 11px; line-height: 18px; border-radius: 3px; padding: 0 5px;',
-    '  background: #f2f3f5; color: #4e5969;',
-    '}',
-    '#' + LIST_ID + ' .dyc-wxcartpaste-tag.link{ background: #e8f7ee; color: #07c160; }',
-    '#' + LIST_ID + ' .dyc-wxcartpaste-tag.id{ background: #eef4ff; color: #2f6bff; }',
-    '#' + LIST_ID + ' .dyc-wxcartpaste-tag.code{ background: #fff7e8; color: #b26b00; }',
-    '#' + LIST_ID + ' .dyc-wxcartpaste-tag.kw{ background: #f2f3f5; color: #4e5969; }',
-    '#' + LIST_ID + ' .dyc-wxcartpaste-tag.no{ background: #fdeeee; color: #f54a45; }',
-    '#' + LIST_ID + ' .dyc-wxcartpaste-txt{ flex: 1 1 auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }',
-    '#' + PANEL_ID + ' .dyc-wxcartpaste-btns{ margin-top: 10px; display: flex; align-items: center; gap: 8px; }',
-    '#' + PANEL_ID + ' .dyc-wxcartpaste-go{',
-    '  height: 30px; padding: 0 14px; border: 0; border-radius: 4px; cursor: pointer;',
-    '  background: #07c160; color: #fff; font-size: 12.5px;',
-    '}',
-    '#' + PANEL_ID + ' .dyc-wxcartpaste-go[disabled]{ opacity: .55; cursor: default; }',
-    '#' + PANEL_ID + ' .dyc-wxcartpaste-rst{',
-    '  height: 30px; padding: 0 12px; border: 1px solid #e5e6eb; border-radius: 4px;',
-    '  background: #fff; color: #4e5969; font-size: 12.5px; cursor: pointer;',
-    '}',
-    '#' + CNT_ID + '{ font-size: 12px; color: #86909c; margin-left: auto; }',
-    '#' + PANEL_ID + ' .dyc-wxcartpaste-pt{',
-    '  font-size: 12.5px; color: #1f2329; margin-bottom: 8px;',
     '}'
   ].join('\n');
 
@@ -1025,164 +992,29 @@
     b.type = 'button';
     b.id = BTN_ID;
     b.setAttribute('data-dyc-wxcartpaste', '1');
-    b.title = '粘贴加车：粘贴链接 / 商品ID / 货号 / 关键词，自动分流直接加入购物车（不打开平台弹窗）';
+    b.title = '粘贴加车：先复制链接 / 商品ID / 货号 / 关键词，点一下自动读剪贴板分流加入购物车（不打开平台弹窗）';
     b.innerHTML = ICON_CLIP + '<span>粘贴加车</span>';
     b.addEventListener('mousedown', function (e) { if (e) e.preventDefault(); });
     b.addEventListener('dblclick', function (e) { if (e) { e.preventDefault(); e.stopPropagation(); } });
     b.addEventListener('click', function (e) {
       if (e) { e.preventDefault(); e.stopPropagation(); }
-      if (busy) return;
-      if (panelOpen) closePanel();
-      else openPanel();
+      run();          // 点了就读剪贴板直提：不弹面板、不要二次确认（母版同款）
     });
     return b;
   }
 
-  function buildPanel() {
-    var p = document.createElement('div');
-    p.id = PANEL_ID;
-    p.setAttribute('data-dyc-wxcartpaste', '1');
 
-    var pt = document.createElement('div');
-    pt.className = 'dyc-wxcartpaste-pt';
-    pt.textContent = '粘贴加车 · 一行一个目标（链接 / 商品ID / 货号 / 关键词 混着粘也行）';
-    p.appendChild(pt);
-
-    taEl = document.createElement('textarea');
-    taEl.id = TA_ID;
-    taEl.setAttribute('placeholder', 'https://store.weixin.qq.com/shop/a/…（或 #微信小店://…）\nV609Y0673\n14000919857241\n羽绒服女冬季');
-    taEl.addEventListener('input', renderPreview);
-    p.appendChild(taEl);
-
-    listEl = document.createElement('div');
-    listEl.id = LIST_ID;
-    p.appendChild(listEl);
-
-    var btns = document.createElement('div');
-    btns.className = 'dyc-wxcartpaste-btns';
-
-    var go = document.createElement('button');
-    go.type = 'button';
-    go.className = 'dyc-wxcartpaste-go';
-    go.textContent = '开始添加';
-    go.addEventListener('click', function (e) {
-      if (e) { e.preventDefault(); e.stopPropagation(); }
-      run();
-    });
-    btns.appendChild(go);
-    goBtn = go;
-
-    var rst = document.createElement('button');
-    rst.type = 'button';
-    rst.className = 'dyc-wxcartpaste-rst';
-    rst.textContent = '清空';
-    rst.title = '清空输入框（输入面板自己的按钮，不碰平台）';
-    rst.addEventListener('click', function (e) {
-      if (e) { e.preventDefault(); e.stopPropagation(); }
-      taEl.value = '';
-      renderPreview();
-    });
-    btns.appendChild(rst);
-
-    cntEl = document.createElement('span');
-    cntEl.id = CNT_ID;
-    btns.appendChild(cntEl);
-
-    p.appendChild(btns);
-
-    // 面板里的点击别冒泡进平台 React
-    ['click', 'mousedown', 'pointerdown', 'dblclick', 'keyup', 'keydown'].forEach(function (t) {
-      p.addEventListener(t, function (e) { e.stopPropagation(); });
-    });
-    return p;
-  }
-
-  var goBtn = null;
-
-  /** 逐行判型实时预览（评审稿：粘完就能看出来会走哪条道） */
-  function renderPreview() {
-    if (!listEl || !cntEl) return;
-    var lines = String(taEl.value || '').split(/\r?\n/);
-    var html = [];
-    var n = 0;
-    var seen = {};
-    var links = 0;
-    for (var i = 0; i < lines.length; i++) {
-      var q = classifyLine(lines[i]);
-      if (q.type === 'skip') continue;
-      if (seen[q.raw]) continue;
-      seen[q.raw] = true;
-      n++;
-      if (q.type === 'link') links++;
-      var label = q.type === 'link' ? '链接' : q.type === 'id' ? '商品ID'
-        : q.type === 'code' ? '货号' : q.type === 'kw' ? '关键词' : '不支持';
-      html.push('<div class="dyc-wxcartpaste-row"><span class="dyc-wxcartpaste-tag ' + q.type + '">'
-        + label + '</span><span class="dyc-wxcartpaste-txt">' + escHtml(q.raw) + '</span></div>');
-    }
-    listEl.innerHTML = html.join('');
-    cntEl.textContent = (n ? ('共 ' + n + ' 行' + (links ? ' · 链接 ' + links + ' 条' : '')) : '');
-    if (links > MAX_LINKS) cntEl.textContent += '（链接超 ' + MAX_LINKS + ' 条，整批不执行）';
-  }
-
-  function escHtml(s) {
-    return String(s).replace(/[&<>"]/g, function (c) {
-      return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c];
-    });
-  }
-
-  function placePanel() {
-    if (!panel || !btn) return;
-    try {
-      var r = btn.getBoundingClientRect();
-      var pw = 460;
-      var left = r.right - pw;
-      if (left < 8) left = 8;
-      panel.style.left = Math.round(left) + 'px';
-      panel.style.top = Math.round(r.bottom + 6) + 'px';
-    } catch (e) { /* 定位失败就让它停在原地 */ }
-  }
-
-  function openPanel() {
-    if (panelOpen) return;
-    if (!panel) {
-      panel = buildPanel();
-      var root = buttonHostRoot();
-      ensureStyle(root);
-      try { (root.body || root.documentElement || root).appendChild(panel); }
-      catch (e) { document.body.appendChild(panel); }
-    }
-    renderPreview();
-    panel.style.display = 'block';
-    placePanel();
-    panelOpen = true;
-    try { taEl.focus(); } catch (e2) { /* 聚焦失败无所谓 */ }
-    // 点面板外收起（capture 才能穿过 shadow DOM 边界）
-    setTimeout(function () {
-      document.addEventListener('mousedown', outsideClose, true);
-      window.addEventListener('resize', placePanel, true);
-      window.addEventListener('scroll', placePanel, true);
-    }, 0);
-  }
-
-  function outsideClose(e) {
-    if (!panelOpen) return;
-    var t = e.target;
-    if (panel && (panel === t || panel.contains(t))) return;
-    if (btn && (btn === t || btn.contains(t))) return;
-    closePanel();
-  }
-
-  function closePanel() {
-    if (!panelOpen) return;
-    panelOpen = false;
-    try { panel.style.display = 'none'; } catch (e) { /* 收起失败忽略 */ }
-    document.removeEventListener('mousedown', outsideClose, true);
-    window.removeEventListener('resize', placePanel, true);
-    window.removeEventListener('scroll', placePanel, true);
+  /** 读剪贴板阶段的状态：图标转起来、文案说清在干什么 */
+  function setBtnReading() {
+    if (!btn) return;
+    if (resultTimer) { clearTimeout(resultTimer); resultTimer = null; }   // 上一轮的结果还原定时器别来抢按钮
+    btn.disabled = true;
+    btn.innerHTML = ICON_SPIN + '<span>读剪贴板</span>';
   }
 
   function setBtnRunning(cur, total) {
     if (!btn) return;
+    if (resultTimer) { clearTimeout(resultTimer); resultTimer = null; }
     btn.disabled = true;
     btn.innerHTML = ICON_SPIN + '<span>添加中 ' + (total > 0 ? cur + '/' + total : '') + '</span>';
   }
@@ -1198,97 +1030,377 @@
     }, 2500);
   }
 
-  /* ---------- 执行器 ---------- */
+  /* ---------- 剪贴板（后台离屏文档代读，页面直读兜底） ---------- */
 
-  function run() {
-    if (busy) return;
-    var raw = String((taEl && taEl.value) || '');
-    var lines = raw.split(/\r?\n/);
+  /**
+   * 读剪贴板：内容脚本直读受页面 clipboard-read 约束（多数页面拒绝或一直悬着），
+   * 走后台离屏文档代读（扩展 clipboardRead 权限，shop-paste 同款）；失败退回直读；
+   * 3 秒兜底，绝不挂死（按钮卡在「读剪贴板」比报错更难查）。
+   */
+  function readClipboardText() {
+    return new Promise(function (resolve, reject) {
+      var done = false;
+      var timer = setTimeout(function () {
+        if (done) return;
+        done = true;
+        reject(new Error('读取超时'));
+      }, 3000);
 
-    // 判型 + 批内去重（评审稿：完全相同的行只处理一次）
+      function finish(ok, text, why) {
+        if (done) return;
+        done = true;
+        clearTimeout(timer);
+        if (ok) resolve(text);
+        else reject(new Error(why || '读取失败'));
+      }
+
+      function directFallback(whyFirst) {
+        if (navigator.clipboard && typeof navigator.clipboard.readText === 'function') {
+          navigator.clipboard.readText().then(function (t) {
+            finish(true, t);
+          }, function (e) {
+            finish(false, '', (e && e.message) || whyFirst);
+          });
+          return;
+        }
+        finish(false, '', whyFirst);
+      }
+
+      try {
+        chrome.runtime.sendMessage({ type: 'dyc:readClipboard' }, function (r) {
+          var err = chrome.runtime.lastError;
+          if (err) { directFallback(err.message); return; }
+          if (r && r.ok) { finish(true, r.text || ''); return; }
+          directFallback((r && r.error) || '后台读取失败');
+        });
+      } catch (e) {
+        directFallback(e && e.message);
+      }
+    });
+  }
+
+  /**
+   * 剪贴板文本 → 待执行清单（纯函数，自测直接调用）。
+   * 逐行判型 + 批内去重（完全相同的行只处理一次），顺带给出链接条数、行数是否超限 ——
+   * 超限在 run() 里整批拦下先报数，绝不半批乱加。
+   */
+  function planFromText(text) {
+    var lines = String(text == null ? '' : text).split(/\r?\n/);
     var items = [];
     var seen = {};
+    var linkCount = 0;
     for (var i = 0; i < lines.length; i++) {
       var q = classifyLine(lines[i]);
       if (q.type === 'skip' || seen[q.raw]) continue;
       seen[q.raw] = true;
       q.index = items.length;
+      if (q.type === 'link') linkCount++;
       items.push(q);
     }
+    return {
+      items: items,
+      linkCount: linkCount,
+      overLines: items.length > MAX_LINES,
+      overLinks: linkCount > MAX_LINKS
+    };
+  }
 
-    if (!items.length) {
-      say('请先粘贴内容', 'warning', { source: '粘贴加车' });
-      return;
+  /* ---------- 结果文案（纯函数，自测直接调用） ----------
+   * 2026-12-12 用户定稿：学抖店粘贴加车 ——
+   *   值段写**商品名**（人一眼认得出的主体），右段写结果词（'已加入购物车' / '已在车' /
+   *   '失败'，不堆数字），逐条明细进 full。不再是「N 条 ｜ 成功 N」那种只剩数字的口径。 */
+
+  function joinNames(list) {
+    if (!list || !list.length) return '';
+    if (list.length <= 2) return list.join('、');
+    return list.slice(0, 2).join('、') + ' 等 ' + list.length + ' 个';
+  }
+
+  /**
+   * 消息里露脸的商品名（用户 2026-12-12：真名能有 60 字，全塞进去一条就占满屏）。
+   * 状态条本身是单行 + 省略号（.dyb-status 的 nowrap/ellipsis），但省略号会把
+   * 右段的「结果词」挤出去，所以这里先自己收短：去【店铺】前缀，超过 14 字截断。
+   * 完整名字仍然进 full（盒子里点开能看全，还能按它定位）。
+   */
+  function shortName(title) {
+    var n = clean(title || '').replace(/^【[^】]*】/, '').replace(/^\[[^\]]*\]/, '').trim();
+    if (!n) return '（无标题）';
+    return n.length > 14 ? (n.slice(0, 14) + '…') : n;
+  }
+
+  function buildResultCopy(o) {
+    var okNames = o.okNames || [];
+    var inNames = o.inNames || [];
+    var failNames = o.failNames || [];
+    var nameList = function (list) {
+      return joinNames(list.map(shortName));   // 条上只留识别用的短名，全名进 full
+    };
+
+    var extra = [];
+    if (o.multi) extra.push('多命中 ' + o.multi + ' 个未加入');
+    if (o.over) extra.push('超限 ' + o.over + ' 个未加入');
+    if (o.no) extra.push('不支持 ' + o.no + ' 个');
+    if (failNames.length) extra.push('失败 ' + failNames.length + ' 个');
+
+    if (okNames.length) {
+      var t1 = '已加入购物车';
+      if (inNames.length) t1 += ' · 另 ' + inNames.length + ' 个已在车';
+      if (extra.length) t1 += ' · ' + extra.join(' · ');
+      return { message: nameList(okNames), count: t1, type: 'success', ok: extra.length === 0 };
     }
-
-    // 链接上限（评审稿：超出整批拦下不执行、先报数）
-    var linkCount = 0;
-    for (var a = 0; a < items.length; a++) if (items[a].type === 'link') linkCount++;
-    if (linkCount > MAX_LINKS) {
-      say('链接超限', 'alert', {
-        source: '粘贴加车', count: linkCount + ' 条',
-        full: '链接最多 ' + MAX_LINKS + ' 条（你的定稿），这次粘了 ' + linkCount
-          + ' 条 —— 整批拦下不执行。删掉几条再点「开始添加」。'
-      });
-      setBtnResult(false);
-      return;
+    if (inNames.length) {
+      var t2 = '已在车';
+      if (extra.length) t2 += ' · ' + extra.join(' · ');
+      return {
+        message: nameList(inNames), count: t2,
+        type: extra.length ? 'alert' : 'warning', ok: extra.length === 0
+      };
     }
+    var why = extra.length ? extra.join(' · ') : '失败';
+    return {
+      message: nameList(failNames) || shortName(o.firstRaw || '本次输入'),
+      count: why,
+      type: (o.multi || o.over || o.no) ? 'alert' : 'error',
+      ok: false
+    };
+  }
 
+  /* ---------- 定位 + 闪烁（抖店 paste 的 ④：刷新后滚到眼前闪一下） ---------- */
+
+  var glowEl = null;
+  var glowTimer = null;
+  var glowPatched = null;
+  var glowBackup = '';
+
+  var GLOW_CSS = [
+    '#' + GLOW_ID + '{',
+    '  position: absolute; inset: 0; pointer-events: none; border-radius: 10px;',
+    '  border: 2px solid #07c160;',
+    '  box-shadow: 0 0 0 3px rgba(7,193,96,.22), 0 0 18px rgba(7,193,96,.5);',
+    '  animation: dyc-wxcartpaste-breathe 1.1s ease-in-out infinite;',
+    '}',
+    '@keyframes dyc-wxcartpaste-breathe{ 0%,100%{ opacity: .2; } 50%{ opacity: 1; } }',
+    '@media (prefers-reduced-motion: reduce){ #' + GLOW_ID + '{ animation: none; opacity: 1; } }'
+  ].join('\n');
+
+  function ensureGlowStyle(root) {
+    var holder = (root && root.nodeType === 9) ? (root.head || root.documentElement) : (root || document);
+    if (!holder) return;
+    try {
+      if (holder.querySelector('style#' + GLOW_STYLE_ID)) return;
+    } catch (e) { /* 跨文档读不到就当没有 */ }
+    var st = document.createElement('style');
+    st.id = GLOW_STYLE_ID;
+    st.setAttribute('data-dyc-wxcartpaste', '1');
+    st.textContent = GLOW_CSS;
+    try { holder.appendChild(st); } catch (e2) { /* 注入失败就不闪，功能照走 */ }
+  }
+
+  function rootOfEl(el) {
+    try { return el.getRootNode ? el.getRootNode() : document; } catch (e) { return document; }
+  }
+
+  function rowTextOf(row) {
+    var t = '';
+    try { t = row.innerText || row.textContent || ''; } catch (e) { t = ''; }
+    return clean(t);
+  }
+
+  function findRowByTitle(title) {
+    var want = clean(title || '').slice(0, 14);
+    if (!want) return null;
+    var list;
+    try { list = deepQueryAll(ROW_SEL); } catch (e) { return null; }
+    for (var i = 0; i < list.length; i++) {
+      if (isOwn(list[i])) continue;
+      var cell = null;
+      try { cell = list[i].querySelector(ROW_TITLE_SEL); } catch (e2) { cell = null; }
+      var text = cell ? rowTextOf(cell) : rowTextOf(list[i]);
+      if (text.indexOf(want) > -1) return list[i];
+    }
+    return null;
+  }
+
+  function revealRow(row) {
+    if (typeof window.dycWxRevealRow === 'function') {
+      try { window.dycWxRevealRow(row, function () {}); return; } catch (e) { /* 退到自己滚 */ }
+    }
+    try {
+      var r = row.getBoundingClientRect();
+      if (r.top < 0 || r.bottom > window.innerHeight) row.scrollIntoView({ block: 'center', behavior: 'smooth' });
+    } catch (e2) { /* 滚不动就算了，别拦结果 */ }
+  }
+
+  function glowOff() {
+    if (glowTimer) { try { clearTimeout(glowTimer); } catch (e) { /* 忽略 */ } glowTimer = null; }
+    if (glowEl && glowEl.parentNode) {
+      try { glowEl.parentNode.removeChild(glowEl); } catch (e2) { /* 忽略 */ }
+    }
+    glowEl = null;
+    if (glowPatched) {
+      try {
+        if (glowBackup) glowPatched.style.position = glowBackup;
+        else glowPatched.style.removeProperty('position');
+      } catch (e3) { /* 节点已被换掉 */ }
+      glowPatched = null;
+      glowBackup = '';
+    }
+  }
+
+  function glowOn(row) {
+    glowOff();
+    if (!row || !row.isConnected) return;
+    var root = rootOfEl(row);
+    ensureGlowStyle(root);
+    var g = document.createElement('div');
+    g.id = GLOW_ID;
+    g.setAttribute('data-dyc-wxcartpaste', '1');
+    try {
+      var radius = getComputedStyle(row).borderRadius;
+      g.style.borderRadius = (radius && radius !== '0px') ? radius : '10px';
+    } catch (e) { g.style.borderRadius = '10px'; }
+    try {
+      if (getComputedStyle(row).position === 'static') {
+        glowBackup = row.style.position || '';
+        row.style.position = 'relative';
+        glowPatched = row;
+      }
+    } catch (e2) { /* 读不到就赌 inset:0 */ }
+    try { row.appendChild(g); } catch (e3) { return; }
+    glowEl = g;
+    glowTimer = setTimeout(glowOff, GLOW_MS);
+  }
+
+  /** 逐个滚到眼前闪一下（多个商品相隔 700ms，别抢同一帧） */
+  function locateAndFlash(names) {
+    var list = (names || []).filter(function (t) { return !!clean(t); });
+    if (!list.length) return;
+    var i = 0;
+    function step() {
+      if (i >= list.length) return;
+      var row = findRowByTitle(list[i]);
+      i++;
+      if (row) { revealRow(row); glowOn(row); }
+      if (i < list.length) setTimeout(step, 700);
+    }
+    step();
+  }
+
+  /* ---------- 执行器 ---------- */
+
+  /** 点一下就走这里：读剪贴板 → 判型 → 两通道直提（无面板、无二次确认） */
+  function run() {
+    if (busy) return;
     busy = true;
-    if (goBtn) goBtn.disabled = true;
-    closePanel();
+    setBtnReading();          // 回音只在按钮上，消息盒留给最后那一条结论
 
+    readClipboardText().then(function (text) {
+      var plan = planFromText(text);
+
+      if (!plan.items.length) {
+        finishEarly('剪贴板 空', 'warning', '0 条',
+          '剪贴板里没有可用内容（空行不算）。先复制商品链接 / 商品ID / 货号 / 关键词，再点一次「粘贴加车」。');
+        return;
+      }
+      if (plan.overLines) {
+        finishEarly('剪贴板 超行', 'alert', plan.items.length + ' 行',
+          '剪贴板有 ' + plan.items.length + ' 行，超过一次 ' + MAX_LINES + ' 行的上限 —— 整批不执行。'
+          + '多半是把整段文档复制进来了：只留要加的那几行，再点一次。');
+        return;
+      }
+      if (plan.overLinks) {
+        finishEarly('链接超限', 'alert', plan.linkCount + ' 条',
+          '链接最多 ' + MAX_LINKS + ' 条（你的定稿），这次剪贴板里有 ' + plan.linkCount
+          + ' 条 —— 整批拦下不执行。删掉几条再点一次。');
+        return;
+      }
+      executeItems(plan.items);
+    }).catch(function (e) {
+      finishEarly('读不到剪贴板', 'warning', '0 条',
+        '剪贴板读不出来：' + String((e && e.message) || e)
+        + '。确认已经复制了内容（Ctrl+C）再点一次；一直这样就看一眼浏览器是否把剪贴板权限挡了。');
+    });
+
+    /** 前置就没过：一句话说清，按钮还原成 ✗，一个请求都不发 */
+    function finishEarly(msg, type, count, full) {
+      busy = false;
+      say(msg, type, { source: '粘贴加车', count: count, full: full });
+      setBtnResult(false);
+    }
+  }
+
+  /** 真正的执行：判型结果分两通道，各自一次批量提交 */
+  function executeItems(items) {
     var stats = { ok: 0, inCart: 0, no: 0, fail: 0, multi: 0, over: 0 };
     var detail = [];            // full 文案逐行
     var searchIds = [];         // 通道一提交批次（平台 productId）
-    var linkPairs = [];         // 通道二提交批次 {spuId, link}
-    var searchTotal = 0;
-    for (var b = 0; b < items.length; b++) if (items[b].type !== 'link' && items[b].type !== 'no') searchTotal++;
-    var searchDone = 0;
+    var linkPairs = [];         // 通道二提交批次 {spuId, link, title}
+    // 消息值段用：真商品名 / 已在这几个 / 没加上的（款号、链接这类人写的主体）
+    var okNames = [];
+    var inNames = [];
+    var failNames = [];
+
+    /* 过程不进消息盒，全写在按钮上：读剪贴板 → 添加中 n/m → ✓ / ✗ */
+    var doneCount = 0;
+    function tick(n) {
+      doneCount += (n || 1);
+      if (doneCount > items.length) doneCount = items.length;
+      try { setBtnRunning(doneCount, items.length); } catch (e) { /* 按钮异常不拦功能 */ }
+    }
+    setBtnRunning(0, items.length);
 
     function itemDetail(tag, raw, msg) {
       detail.push('[' + tag + '] ' + raw + ' —— ' + msg);
     }
 
+    function titleOf(p) {
+      return clean(String((p && (p.title || p.spuName)) || ''));
+    }
+
+    /** 搜不到 / 解析不了时，值段写人输入的那个主体（款号 / 商品ID / 关键词 / 链接） */
+    function subjectOf(q) {
+      if (!q) return '';
+      var label = q.type === 'code' ? '款号' : q.type === 'id' ? '商品ID' : q.type === 'kw' ? '关键词' : '链接';
+      return label + ' ' + clean(q.raw);
+    }
+
     /** 通道二批次入列：同商品（两条链接、短链+商店链接）只提一次，计入成功 */
-    function pushLinkPair(spuId, link, note) {
+    function pushLinkPair(spuId, link, note, title) {
       for (var i = 0; i < linkPairs.length; i++) {
         if (linkPairs[i].spuId === spuId) {
           itemDetail('重复', link, '解析到与前面重复的商品（' + spuId + '），本批只提交一次');
           return;
         }
       }
-      linkPairs.push({ spuId: spuId, link: link });
+      var name = clean(title || '') || ('商品 ' + spuId);
+      linkPairs.push({ spuId: spuId, link: link, title: name });
       stats.ok++;   // 乐观记成功，提交失败时在提交环节统一修正
+      okNames.push(name);
       itemDetail('待提交', link, note);
     }
 
+    /**
+     * 一次点击 = 一条消息（用户 2026-12-12：一个车弹好几条太吵；同日再定稿：
+     * 值段必须是**商品名**，学抖店那套，不是只剩数字）。
+     * 过程只体现在按钮上；结论一条说完，逐条明细全进 full。
+     * dropRunning：顺手收掉可能残存的过程条，不跟结果同列挂着。
+     */
     function finishRun() {
       busy = false;
-      if (goBtn) goBtn.disabled = false;
-      var total = items.length;
-      var bad = stats.no + stats.fail + stats.multi + stats.over;
-      var count = '成功 ' + stats.ok + ' · 已在车 ' + stats.inCart
-        + (stats.multi ? ' · 多命中 ' + stats.multi : '')
-        + (stats.over ? ' · 超限 ' + stats.over : '')
-        + (stats.no ? ' · 不支持 ' + stats.no : '')
-        + (stats.fail ? ' · 失败 ' + stats.fail : '');
-      var full = detail.join('\n');
-      if (bad === 0 && stats.ok + stats.inCart > 0) {
-        say(total + ' 条输入', 'success', { source: '粘贴加车', count: count, full: full });
-        setBtnResult(true);
-      } else if (stats.ok + stats.inCart > 0) {
-        say(total + ' 条输入', 'alert', { source: '粘贴加车', count: count, full: full });
-        setBtnResult(false);
-      } else {
-        say(total + ' 条输入', 'error', { source: '粘贴加车', count: count, full: full });
-        setBtnResult(false);
-      }
-    }
-
-    function bumpSearch() {
-      searchDone++;
-      progress(searchDone, searchTotal, '正在添加');
+      var copy = buildResultCopy({
+        okNames: okNames,
+        inNames: inNames,
+        failNames: failNames,
+        multi: stats.multi,
+        over: stats.over,
+        no: stats.no,
+        firstRaw: items.length ? subjectOf(items[0]) : ''
+      });
+      say(copy.message, copy.type, {
+        source: '粘贴加车', count: copy.count,
+        full: detail.join('\n'), keepHistory: true, dropRunning: true
+      });
+      setBtnResult(copy.ok);
     }
 
     // 先把「不支持」记掉（不发任何请求）
@@ -1307,7 +1419,6 @@
         items.forEach(function (q) {
           if (q.type !== 'id' && q.type !== 'code' && q.type !== 'kw') return;
           chain = chain.then(function () {
-            progress(searchDone, searchTotal, '正在添加');
             return callApi(envInfo, 'search_products', {
               queryWords: q.raw,
               status: 1,
@@ -1321,9 +1432,10 @@
               previewProductFilterStatus: 0,
               fromScene: 1
             }).then(function (r) {
-              bumpSearch();
+              tick();
               if (!r.ok) {
                 stats.fail++;
+                failNames.push(subjectOf(q));
                 itemDetail('失败', q.raw, '搜索接口 ' + explainFail(r.json, r.status, r.text));
                 return;
               }
@@ -1331,23 +1443,27 @@
               var m = matchProducts(q, products);
               if (!m.hits.length) {
                 stats.fail++;
+                failNames.push(subjectOf(q));
                 itemDetail('搜不到', q.raw, '平台没搜到这个' + (q.type === 'id' ? '商品ID' : q.type === 'code' ? '货号' : '关键词'));
                 return;
               }
               if (q.type === 'code' && m.hits.length > 1) {
                 stats.multi++;
+                failNames.push('款号 ' + clean(q.raw));
                 itemDetail('多命中', q.raw, '命中 ' + m.hits.length + ' 个 · 未添加：' + m.titles.join(' / '));
                 return;
               }
               var p = m.hits[0];
               if (isAlreadyInCart(p)) {
                 stats.inCart++;
-                itemDetail('已在车', q.raw, String(p.title || p.spuName || '（无标题）').slice(0, 40));
+                inNames.push(titleOf(p) || subjectOf(q));
+                itemDetail('已在车', q.raw, titleOf(p) || '（无标题）');
                 return;
               }
               var pid = String(p.productId || '');
               if (!pid) {
                 stats.fail++;
+                failNames.push(subjectOf(q));
                 itemDetail('失败', q.raw, '命中商品没有 productId 字段，接口形态变了');
                 return;
               }
@@ -1364,7 +1480,8 @@
               }
               searchIds.push(pid);
               stats.ok++;   // 乐观记成功，提交失败时在提交环节统一修正
-              itemDetail('待提交', q.raw, String(p.title || p.spuName || '（无标题）').slice(0, 40));
+              okNames.push(titleOf(p) || subjectOf(q));
+              itemDetail('待提交', q.raw, titleOf(p) || '（无标题）');
             });
           });
         });
@@ -1376,6 +1493,7 @@
             return callApi(envInfo, 'ec_batch_search_url', {
               urls: links, reqCnt: 0, urlType: 3, fromScene: 1
             }).then(function (r) {
+              tick(links.length);   // 链接是一次批量解析，一次把这几条都记进按钮进度
               if (!r.ok) {
                 // 解析接口整体失败：本地映射兜底，兜不住逐条记失败
                 return getLinkMaps().then(function (map) {
@@ -1385,6 +1503,7 @@
                   });
                   if (!fallback.length) {
                     stats.fail++;
+                    failNames.push('链接 ' + links[0]);
                     itemDetail('解析失败', links[0] + (links.length > 1 ? ' 等 ' + links.length + ' 条' : ''),
                       '解析接口 ' + explainFail(r.json, r.status, r.text) + '，本地映射也没有');
                     return;
@@ -1397,9 +1516,14 @@
               var rs = pickLinkResult(r.json, links);
               var needMap = [];
               rs.forEach(function (e) {
-                if (e.inCart) { stats.inCart++; itemDetail('已在车', e.link, e.name || '（无标题）'); return; }
+                if (e.inCart) {
+                  stats.inCart++;
+                  inNames.push(clean(e.name || '') || ('链接 ' + e.link));
+                  itemDetail('已在车', e.link, e.name || '（无标题）');
+                  return;
+                }
                 if (e.ok) {
-                  pushLinkPair(e.spuId, e.link, e.name || e.spuId);
+                  pushLinkPair(e.spuId, e.link, e.name || e.spuId, e.name);
                 } else {
                   needMap.push(e);
                 }
@@ -1411,6 +1535,7 @@
                       pushLinkPair(map[e.link], e.link, '解析没过（' + e.err + '），本地映射兜住 → ' + map[e.link]);
                     } else {
                       stats.fail++;
+                      failNames.push('链接 ' + e.link);
                       itemDetail('解析失败', e.link, e.err);
                     }
                   });
@@ -1436,6 +1561,9 @@
                   // 提交驳回：通道一乐观记的成功翻成失败
                   stats.ok -= searchIds.length;
                   stats.fail += searchIds.length;
+                  // 值段里这几个名字要从「已加入」挪到「没加上」
+                  var moved = okNames.splice(0, searchIds.length);
+                  for (var mi = 0; mi < moved.length; mi++) failNames.push(moved[mi]);
                   itemDetail('提交失败', searchIds[0] + (searchIds.length > 1 ? ' 等 ' + searchIds.length + ' 个' : ''),
                     '提交接口 ' + explainFail(r.json, r.status, r.text));
                 }
@@ -1455,6 +1583,8 @@
                 if (!r.ok || (r.json && !(r.json.data && r.json.data.code === 0))) {
                   stats.ok -= linkPairs.length;
                   stats.fail += linkPairs.length;
+                  var movedL = okNames.splice(okNames.length - linkPairs.length, linkPairs.length);
+                  for (var ml = 0; ml < movedL.length; ml++) failNames.push(movedL[ml]);
                   itemDetail('提交失败', linkPairs[0].link + (linkPairs.length > 1 ? ' 等 ' + linkPairs.length + ' 条' : ''),
                     '提交接口 ' + explainFail(r.json, r.status, r.text));
                 }
@@ -1463,16 +1593,22 @@
           }
           return sub.then(function () {
             // 提交成功顺手点平台的「刷新」，让列表立刻显出刚加的商品（有就点，没有不找）
+            var showed = okNames.length + inNames.length;
             if (stats.ok > 0) tryClickRefresh();
-            finishRun();
+            /* ④ 定位 + 闪烁（抖店 paste 同款）：刷新要一点时间，等 900ms 再滚过去，
+               加进去的和「已在车」的都闪；找不到行就安静跳过，不拦结果消息 */
+            if (!showed) { finishRun(); return; }
+            setTimeout(function () {
+              locateAndFlash(okNames.concat(inNames));
+              finishRun();
+            }, stats.ok > 0 ? 900 : 0);
           });
         });
       })
       .catch(function (e) {
         busy = false;
-        if (goBtn) goBtn.disabled = false;
         say('添加异常', 'error', {
-          source: '粘贴加车',
+          source: '粘贴加车', count: '失败',
           full: String(e && e.message || e) + '\n若反复出现，先手动点一次「添加商品」再试（让平台把会话参数发出来）。'
         });
         setBtnResult(false);
@@ -1496,15 +1632,13 @@
   var mountInfo = { anchor: '', placed: false, tries: 0, note: '' };
 
   function removeUi() {
-    closePanel();   // 先收面板（它要读 panelOpen / panel），再摘节点
+    if (btn && typeof dycOverlayGuard !== 'undefined' && dycOverlayGuard) dycOverlayGuard.unbind(btn);
     if (btn && btn.parentNode) {
       var gone = btn.parentNode;
       try { btn.parentNode.removeChild(btn); } catch (e0) { /* 已不在 */ }
       if (isLiveBuild()) dropClusterIfEmpty(gone);
     }
-    try { if (panel && panel.parentNode) panel.parentNode.removeChild(panel); } catch (e1) { /* 已不在 */ }
     btn = null;
-    panel = null;
     mountInfo.placed = false;
   }
 
@@ -1561,6 +1695,7 @@
     }
     mountInfo.anchor = describe(anchor);
     mountInfo.note = '';
+    if (typeof dycOverlayGuard !== 'undefined' && dycOverlayGuard) dycOverlayGuard.bind(btn);
     return true;
   }
 
@@ -1584,11 +1719,8 @@
     if (ensureTimer) return;
     ensureTimer = setInterval(function () {
       if (!flagOn) return;
-      if (!isPage()) { if (btn || panel) removeUi(); return; }
+      if (!isPage()) { if (btn) removeUi(); return; }
       ensureUi();
-      // 面板开着的话跟随按钮重定位（页面重渲染可能挤走按钮）
-      if (panelOpen && btn && btn.isConnected) placePanel();
-      else if (panelOpen && (!btn || !btn.isConnected)) closePanel();
     }, 1500);
   }
 
@@ -1621,7 +1753,8 @@
         page: isPage(),
         on: flagOn,
         button: !!(btn && btn.isConnected),
-        panel: panelOpen,
+        mode: 'clipboard',          // 点一下直读剪贴板直提，没有输入面板
+        busy: busy,
         relay: { frames: readyFrames.length, broken: relayBroken },
         anchor: mountInfo.anchor,
         placed: mountInfo.placed,

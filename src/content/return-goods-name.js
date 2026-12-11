@@ -1438,6 +1438,7 @@
   /** 按「当前页面」取该页的开关值（两页各有一个键，互不牵连） */
   function wantNow() {
     if (!lastFlags) return null;      // 还没读到，别拿猜的值去开关功能
+    if (!inScope()) return false;     // 离开作用页必须完整 stop，不靠平台替换 DOM
     return !!(lastFlags[flagKeyNow()] !== false);
   }
 
@@ -1449,7 +1450,7 @@
         prevOn = want;
         setOn(want);
       });
-    } catch (e) { setOn(true); }
+    } catch (e) { setOn(inScope()); }
 
     if (typeof dycWatchFlags === 'function') {
       try {
@@ -1464,6 +1465,18 @@
           setOn(want);
         });
       } catch (e2) { /* 订阅失败不影响首帧 */ }
+    }
+
+    /* 退货页 ↔ 素材页都是同文档切页。两路分别订阅，跨组切换时也能按新页开关重算。 */
+    if (typeof dycWatchPageScope === 'function') {
+      var syncScope = function () {
+        var want = wantNow();
+        if (want === null) return;
+        prevOn = want;
+        setOn(want);
+      };
+      dycWatchPageScope(PAGES.returnPolicy, syncScope);
+      dycWatchPageScope(PAGES.material, syncScope);
     }
   }
 

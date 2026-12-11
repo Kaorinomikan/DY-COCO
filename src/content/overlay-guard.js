@@ -67,6 +67,8 @@
   var BIG_IMG_RATIO = 0.06;
   /** 大图预览：沿控件横向中线取 5 点采样，命中这个数（含）以上才让位 */
   var BIG_IMG_HITS = 3;
+  /** 几何兜底：控件上纵向采样几点（命中点被压住的比例 ≥ COVER_RATIO 才让位） */
+  var SAMPLE_N = 5;
 
   /* ---------- 浮层候选选择器 ----------
    * 分两档，因为「认错了」的代价不对称：
@@ -81,7 +83,9 @@
   var PANEL_SEL_STRONG = [
     '.auxo-modal-root', '.auxo-modal-wrap', '.auxo-drawer',
     '.auxo-dropdown', '.auxo-popover', '.auxo-select-dropdown',
-    '[role="dialog"]', '[role="menu"]', '[role="listbox"]'
+    '[role="dialog"]', '[role="alertdialog"]', '[role="menu"]', '[role="listbox"]',
+    '[aria-modal="true"]', 'dialog[open]', '.weui-desktop-dialog',
+    '.weui-desktop-mask', '.weui-desktop-dialog__wrp'
   ];
   var PANEL_SEL_WEAK = [
     '[class*="dropdown"]', '[class*="popover"]', '[class*="popup"]',
@@ -104,6 +108,14 @@
   /* 没有开关状态(2026-11-02 撤掉 overlayYield 开关后):让位恒生效,
    * 见 flags.js 同名注释。老存档里的 overlayYield 键从此无人读取。 */
   var seenToken = 0;
+  var HIDDEN_ATTR = 'data-dyc-overlay-hidden';
+  var LOWER_ATTR = 'data-dyc-overlay-lowered';
+  var ROOT_SCAN_MS = 1000;
+  var observedRoots = [];
+  var lastRootScan = 0;
+  var evaluateTimer = null;
+  /* 最近一次「让位隐藏」是哪一层干的 —— 控制台/诊断报告排查「控件隐身」用 */
+  var lastCover = null;
 
   /** 取元素类名（兼容 SVG 的 SVGAnimatedString） */
   function classStr(el) {
@@ -118,6 +130,9 @@
     if (!el) return true;
     var id = el.id ? String(el.id) : '';
     if (/^(dyc|dyb)[-_]/.test(id)) return true;
+    try {
+      if (el.hasAttribute('data-dyc-layer-owner') || el.hasAttribute('data-dyc-ui')) return true;
+    } catch (e) { /* 老内核继续按类名判断 */ }
     return /(^|[\s])(dyc|dyb)[-_]/.test(classStr(el));
   }
 
@@ -163,31 +178,52 @@
     return { left: left, top: top, right: right, bottom: bottom };
   }
 
+  /** 顶层 document + open shadowRoot + 同源 iframe； closed 影子根不猜。 */
+  function collectRoots() {
+    var out = [document];
+    var scanned = 0;
+    for (var i = 0; i < out.length && out.length < 24; i++) {
+      var root = out[i];
+      var all;
+      try { all = root.querySelectorAll('*'); } catch (e) { continue; }
+      for (var k = 0; k < all.length && scanned < 2400; k++, scanned++) {
+        var el = all[k];
+        if (el.shadowRoot && out.indexOf(el.shadowRoot) < 0) out.push(el.shadowRoot);
+        if (String(el.tagName).toUpperCase() !== 'IFRAME') continue;
+        try {
+          var doc = el.contentDocument;
+          if (doc && doc.querySelectorAll && out.indexOf(doc) < 0) out.push(doc);
+        } catch (e2) { /* 跨源 iframe 不进入 */ }
+      }
+    }
+    return out;
+  }
+
   /** 真扫一遍：把当前所有「平台浮起来的层」量成矩形数组（不缓存） */
   function collectPanels() {
     var out = [];
     if (!document.querySelectorAll) return out;
     var token = ++seenToken;
-    scan(PANEL_SEL_STRONG, false, token, out);
-    scan(PANEL_SEL_WEAK, true, token, out);
+    var roots = collectRoots();
+    for (var i = 0; i < roots.length; i++) {
+      scan(roots[i], PANEL_SEL_STRONG, false, token, out);
+      scan(roots[i], PANEL_SEL_WEAK, true, token, out);
+    }
     return out;
   }
 
   /** 扫一组选择器并把通过的窗口量成矩形 */
-  function scan(sels, strict, token, out) {
+  function scan(root, sels, strict, token, out) {
     for (var i = 0; i < sels.length; i++) {
       var els;
-      try { els = document.querySelectorAll(sels[i]); } catch (e) { continue; }
+      try { els = root.querySelectorAll(sels[i]); } catch (e) { continue; }
       for (var k = 0; k < els.length; k++) {
         var el = els[k];
-        if (el.__dycOvSeen === token) continue;   // 同一节点被多个选择器命中时只算一次
+        if (el.__dycOvSeen === token) continue;
         el.__dycOvSeen = token;
         if (!isPanel(el, strict)) continue;
         var r = clipRect(el);
         if (!r) continue;
-        /* 矩形上挂一份元素引用：covering() 要回答「是哪一层盖住我」，
-         * 调用方靠它区分「被抽屉压住」和「自己就在抽屉里」（2026-12-05）。
-         * 引用只随 400ms 的矩形缓存一起活，不额外持有节点。 */
         r.el = el;
         out.push(r);
       }
@@ -271,6 +307,122 @@
     return false;
   }
 
+  /** 正文滚动区：滚得动的内容容器天然在控件下面，永远不算遮挡层 */
+  function isFlowScroller(el) {
+    if (!el || el.nodeType !== 1) return false;
+    try {
+      if (el.scrollHeight - el.clientHeight <= 4) return false;
+      var oy = window.getComputedStyle(el).overflowY;
+      return oy === 'auto' || oy === 'scroll' || oy === 'overlay';
+    } catch (e) { return false; }
+  }
+
+  /**
+   * 一次命中测试的结论（上层按「哪个采样点被谁压住」统计）：
+   *   'self'  —— 栈顶就是控件自己 ⇒ 这一点控件露着，下面的东西都在它后面；
+   *   Element —— 压在这一点上、且真算浮层的那个节点；
+   *   null    —— 什么都没压，或压着的东西不像浮层。
+   */
+  function hitLayerAt(stack, el, rect, need) {
+    if (!stack || !stack.length) return null;
+    var hit = null;
+    for (var i = 0; i < stack.length; i++) {
+      var s = stack[i];
+      if (!s || s.nodeType !== 1) continue;
+      if (s === el || (el.contains && el.contains(s))) return 'self';
+      if (isOursDeep(s)) continue;
+      hit = s;
+      break;
+    }
+    if (!hit) return null;
+    try { if (hit.contains && hit.contains(el)) return null; } catch (e0) { /* 跨渲染树继续 */ }
+    var node = hit;
+    for (var depth = 0; node && node.nodeType === 1 && depth < 7; depth++, node = node.parentElement) {
+      if (node === el || (el.contains && el.contains(node))) return 'self';
+      try { if (node.contains && node.contains(el)) break; } catch (e1) { break; }
+      var cs = null;
+      try { cs = window.getComputedStyle ? window.getComputedStyle(node) : null; } catch (e2) { cs = null; }
+      if (!cs || cs.display === 'none' || cs.visibility === 'hidden' || parseFloat(cs.opacity || '1') < 0.05) continue;
+      var z = parseInt(cs.zIndex, 10);
+      var modal = node.getAttribute('role') === 'dialog' || node.getAttribute('aria-modal') === 'true';
+      var floating = modal || cs.position === 'fixed' || cs.position === 'absolute' ||
+        (depth === 0 && z >= 10);
+      if (!floating) continue;
+      if (isFlowScroller(node)) continue;
+      /* 祖先兜底只认真浮层的量级：页面里 position + z-index:10 的操作列、吸顶条太常见，
+       * 拿它当遮挡层等于让控件随机消失。栈顶元素本身不受这条限制（真浮层的命中点常在它身上）。 */
+      if (depth > 0 && !modal && !(z >= 100)) continue;
+      var r = clipRect(node);
+      if (!r || (r.right - r.left) * (r.bottom - r.top) < 9000) continue;
+      var w = Math.min(rect.right, r.right) - Math.max(rect.left, r.left);
+      var h = Math.min(rect.bottom, r.bottom) - Math.max(rect.top, r.top);
+      if (w > 0 && h > 0 && w * h >= need) return node;
+    }
+    return null;
+  }
+
+  /**
+   * 无类名二、三级窗口的几何兜底：在控件上纵向取 SAMPLE_N(5) 个采样点做命中测试，不全页扫描。
+   * 让位隐藏的控件会在同一个 JS 任务里临时恢复 visibility，测完立即还原，
+   * 不会绘制中间帧，也不会出现「隐藏后被底层正文误判为仍覆盖」。
+   *
+   * ★ 2026-12-12 「只测中心一点」改「纵向 5 点、按面积口径取多数」
+   *   （视频号「上滑到顶 / 下滑到底」两枚钮永久隐身的事故）：
+   *   那两枚钮竖排、中间留 8px 缝，宿主自己 `pointer-events:none`。
+   *   只测中心 ⇒ 正好落进缝里 ⇒ 栈顶是**下面的表格正文**，沿祖先找 7 层必然撞上
+   *   某个 absolute / z-index 的页面容器 ⇒ 判成「被盖住」，两枚钮永久 visibility:hidden。
+   *   真机诊断：`#dyb-wx-scroll` 53×114、display:flex、visibility:hidden，页面 0 报错。
+   *   控件自己有地盘的地方一定不算被覆盖 ⇒ 5 点里少于 2 点被压就不让位。
+   */
+  function geometricHit(el, rect, ratio) {
+    if (!el || !rect) return null;
+    var root = null;
+    try { root = el.getRootNode ? el.getRootNode() : document; } catch (e) { root = document; }
+    var efp = root && root.elementsFromPoint;
+    var callRoot = root || document;
+    if (typeof efp !== 'function') { efp = document.elementsFromPoint; callRoot = document; }
+    if (typeof efp !== 'function') return null;
+    var w0 = rect.width != null ? rect.width : (rect.right - rect.left);
+    var h0 = rect.height != null ? rect.height : (rect.bottom - rect.top);
+    if (!(w0 > 0) || !(h0 > 0)) return null;
+    var need = Math.max(1, w0 * h0) * (typeof ratio === 'number' ? ratio : COVER_RATIO);
+    /* 采样点被压住的比例跟面积口径保持一致：5 点 × 0.35 ⇒ 至少 2 点。
+     * 竖排两枚钮中间那条 8px 缝只占 1 点（20%），压不住这条闸 —— 正是要挡的那次误判。 */
+    var needHits = Math.max(1, Math.ceil(SAMPLE_N * (typeof ratio === 'number' ? ratio : COVER_RATIO)));
+
+    var oldVis = el.style.visibility;
+    var oldPriority = el.style.getPropertyPriority ? el.style.getPropertyPriority('visibility') : '';
+    var cover = null, hits = 0;
+    try {
+      if (el.__dycGuardHidden) el.style.setProperty('visibility', 'visible', 'important');
+      if (el.__dycGuardLowered) {
+        restoreStyle(el, 'z-index', el.__dycGuardPrevZ || '', el.__dycGuardPrevZPriority || '');
+        restoreStyle(el, 'pointer-events', el.__dycGuardPrevPointer || '', el.__dycGuardPrevPointerPriority || '');
+      }
+      for (var k = 0; k < SAMPLE_N; k++) {
+        var stack = null;
+        try {
+          stack = efp.call(callRoot, rect.left + w0 / 2,
+            rect.top + h0 * ((k + 1) / (SAMPLE_N + 1)));
+        } catch (e2) { stack = null; }
+        var one = hitLayerAt(stack, el, rect, need);
+        if (!one || one === 'self') continue;
+        if (!cover) cover = one;
+        hits++;
+      }
+    } finally {
+      try {
+        if (oldVis) el.style.setProperty('visibility', oldVis, oldPriority || '');
+        else el.style.removeProperty('visibility');
+        if (el.__dycGuardLowered) {
+          setStyle(el, 'z-index', '0');
+          setStyle(el, 'pointer-events', 'none');
+        }
+      } catch (e3) { /* 节点已销毁 */ }
+    }
+    return hits >= needHits ? cover : null;
+  }
+
   /** 控件正下方压着的那张「浮起来的大图」（没有则 null） */
   function bigImageHit(rect) {
     var efp = document.elementsFromPoint;
@@ -316,7 +468,7 @@
    * @param {number} [ratio] 重叠比例门槛，缺省 COVER_RATIO(0.35)
    * @return {Element|null}
    */
-  function covering(rect, ratio) {
+  function covering(rect, ratio, host) {
     if (!rect) return null;
     var w0 = rect.width != null ? rect.width : (rect.right - rect.left);
     var h0 = rect.height != null ? rect.height : (rect.bottom - rect.top);
@@ -325,19 +477,25 @@
     var need = w0 * h0 * (typeof ratio === 'number' ? ratio : COVER_RATIO);
     for (var i = 0; i < list.length; i++) {
       var o = list[i];
+      try {
+        if (host && o.el && (o.el === host || o.el.contains(host) || host.contains(o.el))) continue;
+      } catch (e0) { /* 跨渲染树时交给下面的矩形判断 */ }
       var w = (rect.right < o.right ? rect.right : o.right) - (rect.left > o.left ? rect.left : o.left);
       if (w <= 0) continue;
       var h = (rect.bottom < o.bottom ? rect.bottom : o.bottom) - (rect.top > o.top ? rect.top : o.top);
       if (h <= 0) continue;
       if (w * h >= need) return o.el || null;
     }
-    // 浮层表认不到的「大图预览」（2026-12-05）：按几何再判一次
+    if (host) {
+      var generic = geometricHit(host, rect, ratio);
+      if (generic) return generic;
+    }
     return bigImageHit(rect);
   }
 
   /** 这块区域有没有被平台浮层**真的盖住**（covering 的布尔版） */
-  function covers(rect, ratio) {
-    return !!covering(rect, ratio);
+  function covers(rect, ratio, host) {
+    return !!covering(rect, ratio, host);
   }
 
   /* ==========================================================
@@ -350,73 +508,197 @@
    * 「现在别看」，浮层关掉再把这层揭掉，互不覆盖。
    * ========================================================== */
 
-  /** 让一枚控件进入 / 退出让位态 */
-  function applyOne(el) {
+  function setStyle(el, name, value, priority) {
+    try { el.style.setProperty(name, value, priority || 'important'); }
+    catch (e) { try { el.style[name] = value; } catch (e2) { /* 忽略 */ } }
+  }
+
+  function restoreStyle(el, name, value, priority) {
+    try {
+      if (value) el.style.setProperty(name, value, priority || '');
+      else el.style.removeProperty(name);
+    } catch (e) { /* 节点已销毁 */ }
+  }
+
+  /** 只撤销共享层自己的状态，不碰模块原有的 display / 开关 / 路由状态。 */
+  function restoreOne(el) {
     if (!el) return;
+    if (el.__dycGuardHidden) {
+      restoreStyle(el, 'visibility', el.__dycGuardPrevVis || '', el.__dycGuardPrevVisPriority || '');
+      el.__dycGuardHidden = false;
+      el.__dycGuardPrevVis = '';
+      el.__dycGuardPrevVisPriority = '';
+      try { el.removeAttribute(HIDDEN_ATTR); } catch (e) { /* 忽略 */ }
+    }
+    if (el.__dycGuardLowered) {
+      restoreStyle(el, 'z-index', el.__dycGuardPrevZ || '', el.__dycGuardPrevZPriority || '');
+      restoreStyle(el, 'pointer-events', el.__dycGuardPrevPointer || '', el.__dycGuardPrevPointerPriority || '');
+      el.__dycGuardLowered = false;
+      el.__dycGuardPrevZ = '';
+      el.__dycGuardPrevZPriority = '';
+      el.__dycGuardPrevPointer = '';
+      el.__dycGuardPrevPointerPriority = '';
+      try { el.removeAttribute(LOWER_ATTR); } catch (e2) { /* 忽略 */ }
+    }
+  }
+
+  /** 让一枚控件进入 / 退出让位态；hide 与 lower 都不会停止模块任务。 */
+  function applyOne(el) {
+    if (!el || !el.isConnected) return;
     var cs = null;
     try { cs = window.getComputedStyle ? window.getComputedStyle(el) : null; } catch (e) { cs = null; }
-    // 模块自己把它藏了（display:none）⇒ 不动它的 visibility，省得「揭开」时把
-    // 模块刚设好的显隐状态搅乱；等它重新出现，下一拍自然会重判。
     if (cs && cs.display === 'none') return;
     var r;
     try { r = el.getBoundingClientRect(); } catch (e) { return; }
-    var hide = covers(r);
-    if (hide) {
-      if (el.__dycGuardHidden) return;
-      el.__dycGuardHidden = true;
-      el.__dycGuardPrevVis = el.style.visibility;
-      el.style.visibility = 'hidden';
+    if (!r || !(r.width > 0) || !(r.height > 0)) return;
+    var opts = el.__dycGuardOpts || {};
+    var panel = covering(r, opts.ratio, el);
+    var mode = opts.mode === 'lower' ? 'lower' : 'hide';
+
+    if (panel && mode === 'lower') {
+      if (el.__dycGuardHidden) restoreOne(el);
+      if (el.__dycGuardLowered) return;
+      el.__dycGuardLowered = true;
+      el.__dycGuardPrevZ = el.style.zIndex || '';
+      el.__dycGuardPrevZPriority = el.style.getPropertyPriority ? el.style.getPropertyPriority('z-index') : '';
+      el.__dycGuardPrevPointer = el.style.pointerEvents || '';
+      el.__dycGuardPrevPointerPriority = el.style.getPropertyPriority ? el.style.getPropertyPriority('pointer-events') : '';
+      el.setAttribute(LOWER_ATTR, '1');
+      setStyle(el, 'z-index', '0');
+      setStyle(el, 'pointer-events', 'none');
       return;
     }
-    if (!el.__dycGuardHidden) return;
-    el.__dycGuardHidden = false;
-    el.style.visibility = el.__dycGuardPrevVis || '';
-    el.__dycGuardPrevVis = '';
+    if (panel) {
+      if (el.__dycGuardLowered) restoreOne(el);
+      if (el.__dycGuardHidden) return;
+      el.__dycGuardHidden = true;
+      lastCover = {
+        at: Date.now(),
+        tag: String(panel.tagName || '?').toLowerCase(),
+        cls: (classStr(panel).split(/\s+/)[0] || ''),
+        id: String(panel.id || '')
+      };
+      el.__dycGuardPrevVis = el.style.visibility || '';
+      el.__dycGuardPrevVisPriority = el.style.getPropertyPriority ? el.style.getPropertyPriority('visibility') : '';
+      el.setAttribute(HIDDEN_ATTR, '1');
+      setStyle(el, 'visibility', 'hidden');
+      return;
+    }
+    restoreOne(el);
   }
 
-  /** 心跳一拍：把所有已绑定控件重判一次 */
+  /** 心跳一拍：把所有已绑定控件重判一次。 */
   function tick() {
     if (!boundEls.length) { stopPump(); return; }
-    if (typeof document !== 'undefined' && document.hidden) return;   // 后台标签页不烧 CPU
+    if (typeof document !== 'undefined' && document.hidden) return;
+    observeRoots();
     for (var i = 0; i < boundEls.length; i++) applyOne(boundEls[i]);
   }
 
+  var observer = null;
+  var eventsBound = false;
+
+  function scheduleEvaluation() {
+    if (!boundEls.length || evaluateTimer) return;
+    evaluateTimer = setTimeout(function () {
+      evaluateTimer = null;
+      invalidate();
+      observeRoots();
+      for (var i = 0; i < boundEls.length; i++) applyOne(boundEls[i]);
+    }, 60);
+  }
+
+  function observeRoots(force) {
+    if (!observer) return;
+    var now = Date.now();
+    if (!force && now - lastRootScan < ROOT_SCAN_MS) return;
+    lastRootScan = now;
+    var roots = collectRoots();
+    if (!force && roots.length === observedRoots.length) {
+      var same = true;
+      for (var i = 0; i < roots.length; i++) if (roots[i] !== observedRoots[i]) { same = false; break; }
+      if (same) return;
+    }
+    try { observer.disconnect(); } catch (e) { /* 忽略 */ }
+    observedRoots = [];
+    for (var k = 0; k < roots.length; k++) {
+      try {
+        observer.observe(roots[k], {
+          childList: true, subtree: true, attributes: true,
+          attributeFilter: ['class', 'style', 'hidden', 'open', 'aria-hidden', 'aria-expanded', 'aria-modal']
+        });
+        observedRoots.push(roots[k]);
+      } catch (e2) { /* 不稳定 root 下拍再补 */ }
+    }
+  }
+
+  function ensureObserver() {
+    if (!observer && typeof MutationObserver === 'function') {
+      observer = new MutationObserver(function (mutations) {
+        invalidate();
+        var relevant = false;
+        for (var i = 0; i < mutations.length; i++) {
+          var m = mutations[i];
+          if (m.type === 'childList' || (!isOurNode(m.target) && !m.target.__dycGuardBound)) {
+            relevant = true;
+            if (m.type === 'childList') lastRootScan = 0;
+            break;
+          }
+        }
+        if (relevant) scheduleEvaluation();
+      });
+    }
+    observeRoots(true);
+    if (!eventsBound && window.addEventListener) {
+      eventsBound = true;
+      window.addEventListener('scroll', invalidate, true);
+      window.addEventListener('resize', scheduleEvaluation);
+      window.addEventListener('popstate', scheduleEvaluation);
+      window.addEventListener('hashchange', scheduleEvaluation);
+      window.addEventListener('dyc:pagechange', scheduleEvaluation);
+      document.addEventListener('visibilitychange', scheduleEvaluation);
+    }
+  }
+
   function stopPump() {
-    if (!pumpTimer) return;
-    clearInterval(pumpTimer);
-    pumpTimer = null;
+    if (pumpTimer) { clearInterval(pumpTimer); pumpTimer = null; }
+    if (evaluateTimer) { clearTimeout(evaluateTimer); evaluateTimer = null; }
+    if (observer) { try { observer.disconnect(); } catch (e) { /* 忽略 */ } }
+    observedRoots = [];
+    invalidate();
   }
 
   function startPump() {
-    if (pumpTimer) return;
-    pumpTimer = setInterval(tick, PUMP_MS);
+    ensureObserver();
+    if (!pumpTimer) pumpTimer = setInterval(tick, PUMP_MS);
   }
 
-  /** 把一枚浮动控件交给本模块托管（同一节点重复调用无副作用） */
-  function bind(el) {
+  /** 把一枚浮动控件交给本模块托管（同一节点重复调用无副作用）。 */
+  function bind(el, options) {
     if (!el || el.nodeType !== 1) return;
-    for (var i = 0; i < boundEls.length; i++) if (boundEls[i] === el) return;
-    boundEls.push(el);
+    el.__dycGuardOpts = options || {};
+    if (boundEls.indexOf(el) < 0) boundEls.push(el);
     el.__dycGuardBound = true;
     startPump();
+    invalidate();
     applyOne(el);
   }
 
-  /** 解除托管并立刻还原（模块自己把控件摘掉时调用，避免留下 hidden 残留） */
+  /** 解除托管并立刻还原，避免 hidden / 降层残留。 */
   function unbind(el) {
-    for (var i = 0; i < boundEls.length; i++) {
-      if (boundEls[i] !== el) continue;
-      boundEls.splice(i, 1);
-      break;
-    }
+    var at = boundEls.indexOf(el);
+    if (at >= 0) boundEls.splice(at, 1);
     if (!el) return;
-    if (el.__dycGuardHidden) {
-      el.__dycGuardHidden = false;
-      el.style.visibility = el.__dycGuardPrevVis || '';
-      el.__dycGuardPrevVis = '';
-    }
+    restoreOne(el);
     el.__dycGuardBound = false;
+    el.__dycGuardOpts = null;
     if (!boundEls.length) stopPump();
+  }
+
+  function sync() {
+    invalidate();
+    observeRoots(true);
+    for (var i = 0; i < boundEls.length; i++) applyOne(boundEls[i]);
   }
 
   /** 排查用：当前认到的浮层矩形（写进控制台或诊断备注，不弹 UI） */
@@ -431,13 +713,22 @@
     return parts.length ? parts.join(' | ') : '(none)';
   }
 
+  /** 排查用：几枚控件正被让位隐藏、最近一次是谁干的（诊断报告读它） */
+  function diag() {
+    var hidden = 0;
+    for (var i = 0; i < boundEls.length; i++) if (boundEls[i].__dycGuardHidden) hidden++;
+    return { bound: boundEls.length, hidden: hidden, cover: lastCover };
+  }
+
   window.dycOverlayGuard = {
     covers: covers,
     covering: covering,
     bind: bind,
     unbind: unbind,
+    sync: sync,
     invalidate: invalidate,
     rects: panelRects,
-    dump: dump
+    dump: dump,
+    diag: diag
   };
 })();

@@ -840,6 +840,7 @@
     el.id = BTN_ID;
     el.type = 'button';
     el.setAttribute('data-dyc-pool-btn', '1');
+    if (typeof dycOverlayGuard !== 'undefined' && dycOverlayGuard) dycOverlayGuard.bind(el);
     el.textContent = BTN_TEXT;
     el.title = '自动滚动加载全部商品，逐个加入橱窗。\n已加过的会跳过；遇到平台弹窗会停下。';
     applyBtnStyle(el);
@@ -929,6 +930,7 @@
   }
 
   function removeButton() {
+    if (btn && typeof dycOverlayGuard !== 'undefined' && dycOverlayGuard) dycOverlayGuard.unbind(btn);
     if (btn && btn.parentNode) {
       try { btn.parentNode.removeChild(btn); } catch (e) { /* 忽略 */ }
     }
@@ -978,7 +980,7 @@
   }
 
   function ensureButton(fromPoll) {
-    if (!on || !enabled()) { removeButton(); return; }
+    if (!on || !enabled() || !inScope()) { removeButton(); return; }
 
     /* 已挂着：**绝不重建、绝不每拍判存在性** —— 这是「加载时一直闪」的治法。
        加载期列表会反复重渲染，`.card-slot` 有短暂空窗；以前每拍都判一次视图，
@@ -1172,19 +1174,26 @@
    * 十、启动
    * ========================================================== */
 
-  if (!inScope()) return;
+  /* 首屏不在支持页只休眠，不能永久 return：SPA 切入后由统一作用域订阅拉起。 */
+  function syncPageAndFlag() {
+    var shouldRun = enabled() && inScope();
+    if (shouldRun && !on) start();
+    else if (!shouldRun && on) stop();
+  }
 
   dycReadFlags().then(function (f) {
     flags = f;
     prevOn = enabled();
-    if (prevOn) start();
+    syncPageAndFlag();
 
     dycWatchFlags(function (nf) {
       flags = nf;
-      var now = enabled();
-      if (now && !prevOn) start();
-      else if (!now && prevOn) stop();
-      prevOn = now;
+      prevOn = enabled();
+      syncPageAndFlag();
     });
   }).catch(function () { /* 读不到开关就不工作，绝不猜默认值 */ });
+
+  if (typeof dycWatchPageScope === 'function') {
+    dycWatchPageScope(inScope, function () { syncPageAndFlag(); });
+  }
 })();

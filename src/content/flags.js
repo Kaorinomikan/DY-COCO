@@ -45,7 +45,7 @@
  *   （格式：版本+r序号，序号 = 本版本的第几轮内容脚本改动）。
  *   自测 scripts/自测-素材页商品名与货号.js 会断言它存在且格式正确。
  * ========================================================== */
-var DYC_BUILD_TAG = '26.12.11.2+r66';
+var DYC_BUILD_TAG = '26.12.12.1+r67';
 try { window.__DYC_BUILD__ = DYC_BUILD_TAG; } catch (e) { /* 非 window 环境忽略 */ }
 
 /* ==========================================================
@@ -1683,7 +1683,8 @@ var DYC_FLAGS_META = [
   },
   {
     /* 粘贴加车（2026-12-12 用户令开工；评审稿 docs/design/视频号助手-粘贴加车-评审稿.html）。
-     * 一个入口粘贴混合内容（链接 / 商品ID / 货号 / 关键词），逐行判型分流，
+     * 入口（2026-12-12 用户纠正）：点一下就读剪贴板 → 判型分流 → 两通道直提，
+     * 不弹输入面板、不要二次确认（与抖店 / 小红书母版一致）。
      * 直接调平台接口提交（不模拟点击、不开平台弹窗）。
      * 限额（用户 12-12 补充定稿）：搜索通道一次最多加 2 个（关键词/货号/ID
      * 都可能拉错，防泛拉整店）；链接点对点不设此限，最多 30 条；
@@ -1691,7 +1692,7 @@ var DYC_FLAGS_META = [
     key: 'wxCartPaste',
     group: 'wxChannels',
     label: '粘贴加车',
-    desc: '粘贴款号/商品ID/关键词/链接，自动分流加购物车。',
+    desc: '读剪贴板，款号/商品ID/关键词/链接自动分流加车。',
     note: '搜索一次≤2个；链接≤30条；款号多命中不加。',
     default: true,
     pages: ['wxChannelsPlatform']
@@ -1709,6 +1710,23 @@ var DYC_FLAGS_META = [
     desc: '在售和中控台的商品名自动换行显示。',
     note: '名称较长时，商品行会增高。',
     default: true,
+    pages: ['wxChannelsPlatform']
+  },
+  {
+    /* 回评助手 · 视频号直播评论关键词自动回复（用户令开工）。
+     * 「实验性 · 推荐不要使用」这件事**只写进更新日志**（RELEASE_NOTES
+     *   的本版要点）；菜单、标签、页面上一律不出现「实验性」字样
+     *   —— 用户 2026-12-12 明确纠正：「不要在我的功能上面写这些东西」。
+     * 两级闸门：本开关只管「装不装」；装进来之后按钮仍是「暂停」橙灯，
+     *   要在评论卡上手动点「开启」才真的开始回。状态有记忆。
+     * 内容库一套两用：填关键词 = 自动回复，留空 = 常用语（只预填不发送）。
+     * 只存本地、绝不云同步；自动回复一律楼中楼，找不到回复入口整条放弃。 */
+    key: 'liveKeywordReply',
+    group: 'wxChannels',
+    label: '回评助手',
+    desc: '按关键词自动回复直播评论，关键词留空就是常用语。',
+    note: '15 秒内同人只回一次；留空关键词即常用语。',
+    default: false,
     pages: ['wxChannelsPlatform']
   }
 ];/* ==========================================================
@@ -1939,33 +1957,101 @@ function dycIsLiveControl(url) {
  *
  * @param {function(boolean)} cb
  */
-function dycWatchLiveScope(cb) {
-  if (typeof cb !== 'function') return;
-  var st = window.__DYC_LIVE_SCOPE__;
-  if (!st) st = window.__DYC_LIVE_SCOPE__ = { subs: [], inScope: null, timer: 0 };
-  if (st.subs.indexOf(cb) >= 0) return;
-  st.subs.push(cb);
+function dycPageScopeMatch(match, href) {
+  if (typeof match === 'function') {
+    try { return !!match(href); } catch (e) { return false; }
+  }
+  if (Object.prototype.toString.call(match) === '[object Array]') {
+    for (var i = 0; i < match.length; i++) if (dycPageScopeMatch(match[i], href)) return true;
+    return false;
+  }
+  if (match && typeof match.test === 'function') {
+    try { match.lastIndex = 0; return match.test(href); } catch (e2) { return false; }
+  }
+  return typeof match === 'string' && href.indexOf(match) >= 0;
+}
 
-  /**
-   * @param {boolean} force 越过「没翻转就不通知」
-   * @param {function} only 只通知这一个订阅（新订阅的首拍用；否则会把
-   *        已有订阅再通知一遍，某些模块会因此重建一遍 UI）
-   */
-  function evaluate(force, only) {
-    var now = dycIsLiveControl();
-    if (!force && now === st.inScope) return;
-    st.inScope = now;
-    (only ? [only] : st.subs.slice()).forEach(function (fn) {
-      try { fn(now); } catch (e) { /* 一个订阅出错不影响其它模块 */ }
+/**
+ * 全平台统一的完整 URL 作用域订阅。
+ *
+ * content script 的 isolated world 不能直接 hook 主世界 history，因此优先听
+ * Navigation API / 浏览器导航事件，并保留低频纯字符串兜底。每次只比较 href，
+ * 真假没翻转就不重建 UI；path、query、hash 任一变化都会更新页面通知。
+ */
+function dycWatchPageScope(match, cb) {
+  if (typeof cb !== 'function') return function () {};
+  var st = window.__DYC_PAGE_WATCH__;
+  if (!st) st = window.__DYC_PAGE_WATCH__ = { subs: [], href: '', timer: 0, bound: false };
+  var sub = { match: match, cb: cb, active: null };
+  st.subs.push(sub);
+
+  function hrefNow() {
+    try { return String(location.href || ''); } catch (e) { return ''; }
+  }
+  function evaluate(force, only, fromLegacyEvent) {
+    var href = hrefNow();
+    var changed = href !== st.href;
+    var previous = st.href;
+    if (changed) st.href = href;
+    if (changed && !fromLegacyEvent && previous && typeof window.CustomEvent === 'function') {
+      try {
+        window.dispatchEvent(new window.CustomEvent('dyc:pagechange', {
+          detail: { href: href, previousHref: previous }
+        }));
+      } catch (e) { /* 通知失败不影响本模块启动 */ }
+    }
+    var list = only ? [only] : st.subs.slice();
+    list.forEach(function (item) {
+      if (st.subs.indexOf(item) < 0) return;
+      var now = dycPageScopeMatch(item.match, href);
+      if (!force && now === item.active) return;
+      item.active = now;
+      try { item.cb(now, href); } catch (e) { /* 单个订阅失败不拖垮其它模块 */ }
     });
   }
+  function onNav() { evaluate(false); }
+  function onLegacy() { evaluate(false, null, true); }
 
-  if (!st.timer) {
+  if (!st.bound) {
+    st.bound = true;
+    st.onNav = onNav;
+    st.onLegacy = onLegacy;
+    window.addEventListener('popstate', onNav);
+    window.addEventListener('hashchange', onNav);
+    window.addEventListener('pageshow', onNav);
+    window.addEventListener('dyc:pagechange', onLegacy);
+    try {
+      if (window.navigation && window.navigation.addEventListener) {
+        window.navigation.addEventListener('currententrychange', onNav);
+        window.navigation.addEventListener('navigatesuccess', onNav);
+      }
+    } catch (e) { /* 老浏览器走下面的事件与字符串兜底 */ }
     st.timer = setInterval(function () { evaluate(false); }, 500);
-    window.addEventListener('popstate', function () { evaluate(false); });
-    window.addEventListener('hashchange', function () { evaluate(false); });
   }
-  evaluate(true, cb);
+  evaluate(true, sub);
+
+  return function unsubscribe() {
+    var at = st.subs.indexOf(sub);
+    if (at >= 0) st.subs.splice(at, 1);
+    if (st.subs.length || !st.bound) return;
+    if (st.timer) { clearInterval(st.timer); st.timer = 0; }
+    window.removeEventListener('popstate', onNav);
+    window.removeEventListener('hashchange', onNav);
+    window.removeEventListener('pageshow', onNav);
+    window.removeEventListener('dyc:pagechange', onLegacy);
+    try {
+      if (window.navigation && window.navigation.removeEventListener) {
+        window.navigation.removeEventListener('currententrychange', onNav);
+        window.navigation.removeEventListener('navigatesuccess', onNav);
+      }
+    } catch (e) { /* 忽略 */ }
+    st.bound = false;
+  };
+}
+
+/* 旧接口保留为兼容包装，行为与函数签名不变。 */
+function dycWatchLiveScope(cb) {
+  return dycWatchPageScope(dycIsLiveControl, cb);
 }
 
 /* ==========================================================

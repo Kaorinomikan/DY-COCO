@@ -549,7 +549,7 @@ const M = buildModule(
    'clip', 'buttonBrief', 'fallbackCopy', 'copyText', 'say',
    // 2026-10-31 平台「完整名称气泡」：藏掉 + 事件不吃 + 点击转交
    'hideTips', 'isNameBubble', 'restoreTips', 'maybeBubble', 'onDocPointerDown',
-   'enabled'],
+   'enabled', 'isPage'],
   ['EXT_MARKS', 'NAME_MAX_SCAN', 'NOT_NAME', 'ONLY_NUM', 'HINT_TEXT', 'BTN_CLASS',
    'MARK', 'MARK_ORIG', 'MARK_CHAIN', 'MARK_CHAINED', 'MARK_ROW', 'TRIES', 'GIVEUP',
    'NAME_DECLS', 'CHAIN_DECLS', 'ROW_DECLS', 'CHAIN_STOP', 'CHAIN_MAX',
@@ -559,7 +559,7 @@ const M = buildModule(
    'FLEX_DECLS', 'IMG_DECLS', 'IMG_N_DECLS', 'TD_DECLS', 'TXT_DECLS', 'W_DECLS',
    'TIP_SEL', 'MARK_TIP', 'TIP_MAX_TEXT',
    'hitLevel', 'sampleCount'],
-  SHARED + '\nfunction dbg(){}'
+  SHARED + '\nvar location = { href: "https://compass.jinritemai.com/screen/live/shop#product" };\nfunction dbg(){}'
 );
 
 /* ============================================================

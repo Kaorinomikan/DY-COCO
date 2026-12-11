@@ -120,6 +120,7 @@
   var lastHref = '';
   try { lastHref = location.href; } catch (e0) { lastHref = ''; }
   var prevOn = null;
+  var active = false;
 
   function enabled() {
     return !!flags && flags.wxOnsaleRowCopy !== false;
@@ -691,7 +692,7 @@
       var row = g && g.__dycRow;
       if (!g || !row) continue;
       if (groupCovered(g, row)) g.style.visibility = 'hidden';
-      else if (g.style.visibility === 'hidden') g.style.visibility = 'inherit';
+      else if (!g.__dycGuardHidden && g.style.visibility === 'hidden') g.style.visibility = 'inherit';
     }
   }
 
@@ -731,6 +732,7 @@
     }
 
     spot.host.appendChild(group);
+    if (typeof dycOverlayGuard !== 'undefined' && dycOverlayGuard) dycOverlayGuard.bind(group);
     fillButtons(group, row);
     return group;
   }
@@ -792,6 +794,7 @@
       if (!g || !g.parentNode) continue;
       var row = g.__dycRow;
       if (!row || !row.isConnected || !rowShown(row)) {
+        if (typeof dycOverlayGuard !== 'undefined' && dycOverlayGuard) dycOverlayGuard.unbind(g);
         try { g.parentNode.removeChild(g); } catch (e) { /* 已随行移除 */ }
       }
     }
@@ -800,6 +803,7 @@
   function restoreAll() {
     var list = allGroups();
     for (var i = 0; i < list.length; i++) {
+      if (list[i] && typeof dycOverlayGuard !== 'undefined' && dycOverlayGuard) dycOverlayGuard.unbind(list[i]);
       if (list[i] && list[i].parentNode) list[i].parentNode.removeChild(list[i]);
     }
 
@@ -906,43 +910,43 @@
 
   /* ---------- 启停与订阅 ---------- */
 
+  function syncPageAndFlag() {
+    var shouldRun = enabled() && isPage();
+    if (shouldRun && !active) { active = true; start(); }
+    else if (!shouldRun && active) { active = false; stop(); }
+    else if (shouldRun) applyAll();
+  }
+
   dycReadFlags().then(function (f) {
     flags = f;
     prevOn = enabled();
-    if (prevOn) start();
+    syncPageAndFlag();
   });
 
   if (typeof dycWatchFlags === 'function') {
     dycWatchFlags(function (f) {
-      var wasOn = prevOn;
       flags = f;
       var nowOn = enabled();
-
       if (prevOn !== null && nowOn !== prevOn && typeof toast === 'function') {
         toast(nowOn ? '已开启' : '已关闭', 'info', { source: '在售复制' });
       }
       prevOn = nowOn;
-
-      if (nowOn) {
-        if (!wasOn) start();
-        else applyAll();
-      } else {
-        stop();
-      }
+      syncPageAndFlag();
     });
   }
+  if (typeof dycWatchPageScope === 'function') {
+    dycWatchPageScope(isPage, function () { syncPageAndFlag(); });
+  }
 
-  // 2 秒兜底：SPA 换页、微前端整体重建、shadow 根被换掉
+  // 2 秒兜底：微前端整体重建、shadow 根被换掉
   setInterval(function () {
-    if (!enabled()) return;
     var href = '';
     try { href = location.href; } catch (e) { return; }
     if (href !== lastHref) {
       lastHref = href;
-      if (isPage()) start();
-      return;
+      syncPageAndFlag();
     }
-    if (isPage()) {
+    if (active) {
       watchRoot(document.body);
       applyAll();
     }
@@ -951,7 +955,7 @@
   // 首屏兜底：微前端渲染得晚
   [800, 2000, 4000].forEach(function (ms) {
     setTimeout(function () {
-      if (enabled()) applyAll();
+      if (active) applyAll();
     }, ms);
   });
 

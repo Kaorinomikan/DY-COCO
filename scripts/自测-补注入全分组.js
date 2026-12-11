@@ -46,7 +46,7 @@ let registry;
   registry = ctx.DYC_INJECT_GROUPS;
   assert.ok(registry && typeof registry === 'object', '注册表 DYC_INJECT_GROUPS 缺失');
   const keys = Object.keys(registry);
-  assert.equal(keys.length, 9, '注册表分组数应为 9，实际 ' + keys.length +
+  assert.equal(keys.length, 10, '注册表分组数应为 10，实际 ' + keys.length +
     '（新增路径型注入组时必须同步登记注册表 + 门铃分区 + 标记文件）');
 
   // 标记文件索引：文件名 → 它置的标记键
@@ -62,7 +62,7 @@ let registry;
       if (!flagOfEntry.has(i)) flagOfEntry.set(i, f);
     });
   });
-  assert.ok(markerOfFile.size >= 9, 'manifest 里的标记文件应不少于 9 个，实际 ' + markerOfFile.size);
+  assert.ok(markerOfFile.size >= 10, 'manifest 里的标记文件应不少于 10 个，实际 ' + markerOfFile.size);
 
   keys.forEach((key) => {
     const g = registry[key];
@@ -84,7 +84,7 @@ let registry;
     assert.equal(entry.js[0], 'src/content/flags.js', '分组 ' + key + '：flags.js 必须第 0 位');
     assert.equal(entry.js[1], file, '分组 ' + key + '：标记必须紧跟开关层（第 1 位）');
   });
-  ok('9 个分组的 js/css 全部与 manifest 逐项同序一致，标记都紧跟开关层');
+  ok('10 个分组的 js/css 全部与 manifest 逐项同序一致，标记都紧跟开关层');
 
   // 反向守卫：manifest 里每个 *-flag.js 都必须归属某个注册表分组
   // （防止「加了标记文件忘了进注册表」——那种组永远没人补注入）
@@ -132,6 +132,12 @@ console.log('B. 新分区判定正则');
       no: ['https://fxg.jinritemai.com/ffa/g/list',
         'https://fxg.jinritemai.com/ffa/main',
         'https://fxg.jinritemai.com/ffa/creativeX']
+    }],
+    ['RE_RETURN_GOODS', {
+      yes: ['https://fxg.jinritemai.com/ffa/morder/logistics/policy-edit',
+        'https://fxg.jinritemai.com/ffa/morder/logistics/?from=menu'],
+      no: ['https://fxg.jinritemai.com/ffa/morder/logisticsX',
+        'https://fxg.jinritemai.com/ffa/creative/material-manage-menu']
     }],
     ['RE_COMPASS_LIVE', {
       yes: ['https://compass.jinritemai.com/shop/live-detail?x=1',
@@ -200,13 +206,13 @@ console.log('C. 门铃行为');
     };
   }
 
-  // ① 别页（fxg 主页）：9 个分区全部静默
+  // ① 别页（fxg 主页）：10 个分区全部静默
   {
     const s = boot(FXG_HOME);
     s.tick();
     s.timeouts.forEach((fn) => fn());
     assert.deepEqual(s.asks, [], 'fxg 主页不许发任何补注入请求');
-    ok('fxg 主页完全静默（9 分区互不误触发）');
+    ok('fxg 主页完全静默（10 分区互不误触发）');
   }
 
   // ② 主页切进商品列表：按分组请求一次；失败后退避重试
@@ -267,6 +273,19 @@ console.log('C. 门铃行为');
     assert.equal(s.asks.length, 1, '标记出现后不许再请求');
     ok('商品列表 → 素材页按 creative 补注入，装上后静音');
   }
+
+  // ⑥ 其它后台分页 → 退货地址：独立标记没装时必须补 returnGoods。
+  {
+    const RETURN = 'https://fxg.jinritemai.com/ffa/morder/logistics/policy-edit';
+    const s = boot(FXG_HOME);
+    s.ctx.location.href = RETURN;
+    s.tick();
+    assert.deepEqual(s.asks, [{ type: 'dyc:injectGroup', group: 'returnGoods', at: s.asks[0].at }]);
+    s.win.__DYC_RETURN_GOODS_LOADED__ = true;
+    s.tick();
+    assert.equal(s.asks.length, 1, '退货组装上后不许重复请求');
+    ok('其它后台分页 → 退货地址按 returnGoods 补注入，装上后静音');
+  }
 }
 
 /* ---------------- D. 诊断注册表 ---------------- */
@@ -286,7 +305,7 @@ console.log('D. __DYC_SPA_ZONES__ 与注册表对应');
   });
   vm.runInContext(read('src/live/live-agent.js'), ctx);
   const zones = win.__DYC_SPA_ZONES__;
-  assert.ok(Array.isArray(zones) && zones.length === 9, '诊断注册表应为 9 个分区');
+  assert.ok(Array.isArray(zones) && zones.length === 10, '诊断注册表应为 10 个分区');
   /* zones 是 vm 隔离域里的数组,必须用宿主 Array.from 拷出来 ——
      跨域数组带着隔离域的 Array.prototype,deepStrictEqual 连原型一起比会误红 */
   const zKeys = Array.from(zones, (z) => z.group).sort();
@@ -298,7 +317,7 @@ console.log('D. __DYC_SPA_ZONES__ 与注册表对应');
     assert.ok(z.triesKey && z.errKey && z.re && typeof z.re.test === 'function',
       z.group + ' 诊断字段不全');
   });
-  ok('门铃 9 分区与注册表键/标记一一对应');
+  ok('门铃 10 分区与注册表键/标记一一对应');
 }
 
 /* ---------------- E. 后台与诊断接线 ---------------- */

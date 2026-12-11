@@ -84,9 +84,13 @@
   var flags = null;
   var observer = null;
   var pending = false;
+  var active = false;
 
   function enabled() {
     return !!flags && flags.compassCopyCode !== false;
+  }
+  function isPage() {
+    return /^https:\/\/compass\.jinritemai\.com\/(?:shop\/live-detail|talent\/live-statement)(?:[/?#]|$)/.test(location.href);
   }
 
   /* ---------- 样式(JS 注入;含「名称放宽」与「按钮」两部分) ---------- */
@@ -422,7 +426,7 @@
   }
 
   function applyAll() {
-    if (!enabled()) return 0;
+    if (!enabled() || !isPage()) return 0;
     var rows = getRows();
     var n = 0;
     for (var i = 0; i < rows.length; i++) {
@@ -461,14 +465,19 @@
     removeStyle();                       // 名称恢复平台的 2 行截断
   }
 
-  /* ---------- 开关联动 ---------- */
+  /* ---------- 开关与页面联动 ---------- */
+
+  function sync() {
+    var shouldRun = enabled() && isPage();
+    if (shouldRun && !active) { active = true; start(); }
+    else if (!shouldRun && active) { active = false; stop(); }
+  }
 
   dycReadFlags().then(function (f) {
     flags = f;
-    if (enabled()) start();
+    sync();
   });
 
-  // 开关切换回声(与中控台各开关一致:拆成 source + 已开启/已关闭)
   var prevOn = null;
   dycWatchFlags(function (f) {
     flags = f;
@@ -477,12 +486,14 @@
       toast(now ? '已开启' : '已关闭', 'info', { source: '货号复制' });
     }
     prevOn = now;
-    if (now) start();
-    else stop();
+    sync();
   });
+  if (typeof dycWatchPageScope === 'function') {
+    dycWatchPageScope(isPage, function () { sync(); });
+  }
 
   // 罗盘是微前端,表格渲染得晚 —— 首屏补扫三次兜底
   [1500, 4000, 8000].forEach(function (ms) {
-    setTimeout(function () { if (enabled()) applyAll(); }, ms);
+    setTimeout(function () { if (active) applyAll(); }, ms);
   });
 })();

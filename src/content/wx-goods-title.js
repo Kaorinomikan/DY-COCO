@@ -150,6 +150,7 @@
   var tailTimer = null;
   var lastHref = '';           // SPA 路由变化检测
   var prevOn = null;           // 开关切换反馈用
+  var active = false;          // 开关与作用页同时满足才为 true
   var pendingRelayout = false; // 刚 resize 过,下次补涂要清残留留白
 
   function enabled() {
@@ -553,31 +554,34 @@
     scheduleApply();
   });
 
-  // 2 秒兜底:SPA 路由变化、微前端整体重建、tbody 被换掉时重新拉起。
-  // 只做两件极轻的事(比对 href、检查 isConnected),不做全页扫描。
+  function syncPageAndFlag() {
+    var shouldRun = enabled() && isGoodsListPage();
+    if (shouldRun && !active) { active = true; start(); }
+    else if (!shouldRun && active) { active = false; stop(); }
+  }
+
+  // 2 秒兜底只负责微前端重建；路由进出由统一订阅立即处理。
   setInterval(function () {
-    if (!enabled()) return;
     var href = '';
     try { href = location.href; } catch (e) { return; }
     if (href !== lastHref) {
       lastHref = href;
-      tbody = null;          // 换页了,表格引用作废
+      tbody = null;
       tbodyRoot = null;
-      if (isGoodsListPage()) start();
-      return;
+      syncPageAndFlag();
     }
-    if (isGoodsListPage() && (!tbody || !tbody.isConnected)) {
+    if (active && (!tbody || !tbody.isConnected)) {
       watchRoot(document.body);
       applyAll();
     }
   }, 2000);
 
-  /* ---------- 开关订阅 ---------- */
+  /* ---------- 开关与页面订阅 ---------- */
 
   dycReadFlags().then(function (f) {
     flags = f;
     prevOn = enabled();
-    if (enabled()) start();
+    syncPageAndFlag();
   });
 
   if (typeof dycWatchFlags === 'function') {
@@ -588,15 +592,21 @@
         toast(now ? '已开启' : '已关闭', 'info', { source: '商品全名' });
       }
       prevOn = now;
-      if (now) start();
-      else stop();
+      syncPageAndFlag();
+    });
+  }
+  if (typeof dycWatchPageScope === 'function') {
+    dycWatchPageScope(isGoodsListPage, function () {
+      tbody = null;
+      tbodyRoot = null;
+      syncPageAndFlag();
     });
   }
 
   // 首屏兜底:微前端渲染得晚,定时补涂三次
   [1500, 4000, 8000].forEach(function (ms) {
     setTimeout(function () {
-      if (enabled()) applyAll();
+      if (active) applyAll();
     }, ms);
   });
 })();

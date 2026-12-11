@@ -955,7 +955,7 @@
       var r = btnRect(btn);
       if (!r) return false;
       var p = null;
-      try { p = g.covering(r); } catch (e) { p = null; }
+      try { p = g.covering(r, undefined, btn); } catch (e) { p = null; }
       if (p) {
         try {
           if (p.contains && p.contains(btn)) return false;

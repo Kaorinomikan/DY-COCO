@@ -47,14 +47,17 @@ function sliceFn(code, name) {
 
 /* ---------------- 垫片 ---------------- */
 const intervals = [];
-const win = { addEventListener() {}, __DYC_LIVE_SCOPE__: null };
+const win = { addEventListener() {}, removeEventListener() {}, __DYC_PAGE_WATCH__: null };
 const ctx = vm.createContext({
   window: win,
   location: { href: 'https://buyin.jinritemai.com/dashboard/live/control' },
   setInterval(fn) { intervals.push(fn); return intervals.length; },
+  clearInterval() {},
   console: { log() {}, warn() {} }
 });
 vm.runInContext(sliceFn(flagsCode, 'dycIsLiveControl'), ctx);
+vm.runInContext(sliceFn(flagsCode, 'dycPageScopeMatch'), ctx);
+vm.runInContext(sliceFn(flagsCode, 'dycWatchPageScope'), ctx);
 vm.runInContext(sliceFn(flagsCode, 'dycWatchLiveScope'), ctx);
 
 console.log('A. 判定口径');
@@ -128,6 +131,23 @@ console.log('B. 订阅行为');
   intervals[0]();
   assert.deepEqual(other, [true, false], '前面那个订阅抛错后，后面的订阅仍要收到通知');
   ok('一个订阅抛错不影响其它订阅收到通知');
+}
+
+console.log('B2. 完整 URL 与同页页签');
+{
+  const calls = [];
+  ctx.dycWatchPageScope(/\/dashboard\/live\/control/, (v) => calls.push(v));
+  assert.deepEqual(calls, [false]);
+  ctx.location.href = 'https://buyin.jinritemai.com/dashboard/live/control?tab=goods';
+  intervals[0]();
+  ctx.location.href = 'https://buyin.jinritemai.com/dashboard/live/control?tab=data#chart';
+  intervals[0]();
+  assert.deepEqual(calls, [false, true], 'query/hash 同页切换不重复启停');
+  ctx.location.href = 'https://buyin.jinritemai.com/dashboard/shopwindow/goods-list?tab=goods';
+  intervals[0]();
+  assert.deepEqual(calls, [false, true, false], '完整 path 离开后才退出');
+  assert.equal(ctx.dycPageScopeMatch([/shopwindow/, /live\/control/], ctx.location.href), true);
+  ok('完整 href 感应 path/query/hash；同 URL 内部页签不当作离开');
 }
 
 console.log('C. 模块接入（防漏接 / 防改回去）');
@@ -215,6 +235,40 @@ console.log('C. 模块接入（防漏接 / 防改回去）');
   assert.ok(applyAt > 0 && guardAt > applyAt, 'applyFlags 里没有作用域短路');
   assert.ok(badgeAt > guardAt, '作用域短路必须排在 startBadge 之前，否则开关回声会把圆钮建回来');
   ok('福袋：不在中控台时开关回声不会重建圆钮');
+
+  const pageMods = [
+    'src/content/wx-pool-add-all.js',
+    'src/content/wx-goods-title.js',
+    'src/content/wx-goods-tools.js',
+    'src/content/wx-window.js',
+    'src/content/wx-onsale-copy.js',
+    'src/content/fabric-smart-fill.js',
+    'src/live/xhs-copy-code.js',
+    'src/live/live-detail.js',
+    'src/live/live-screen.js',
+    'src/live/compass-table.js'
+  ];
+  pageMods.forEach((rel) => {
+    const src = fs.readFileSync(path.join(ROOT, rel), 'utf8');
+    assert.ok(/dycWatchPageScope\s*\(/.test(src), rel + ' 漏接统一页面作用域');
+  });
+  ok('视频号 / 商品编辑 / 小红书 / 罗盘十组模块都接统一页面感应');
+
+  const ret = fs.readFileSync(path.join(ROOT, 'src/content/return-goods-name.js'), 'utf8');
+  const agent = fs.readFileSync(path.join(ROOT, 'src/live/live-agent.js'), 'utf8');
+  const groups = fs.readFileSync(path.join(ROOT, 'src/shared/live-control-assets.js'), 'utf8');
+  assert.ok(/dycWatchPageScope\s*\(/.test(ret) && /!inScope\(\)\) return false/.test(ret),
+    '退货地址离页不会完整 stop');
+  assert.ok(/group:\s*'returnGoods'/.test(agent) && /returnGoods:\s*\{/.test(groups),
+    '退货地址缺 SPA 补注入分组');
+  ok('退货地址：运行期进出 + 从其它分页切入补注入');
+
+  const agentsDoc = fs.readFileSync(path.join(ROOT, 'AGENTS.md'), 'utf8');
+  const rulesDoc = fs.readFileSync(path.join(ROOT, 'docs/agents/用户要求.md'), 'utf8');
+  assert.ok(/18\. \*\*功能随页面进出/.test(agentsDoc) && /29\. \*\*浮层统一双向协调/.test(agentsDoc));
+  assert.ok(/## 18\. 新功能必须随页面进入启动/.test(rulesDoc) &&
+    /## 29\. 扩展与平台浮层必须双向协调/.test(rulesDoc));
+  ok('长期守则：页面进出与双向浮层都已落成项目硬约束');
 }
 
 console.log('\n全绿：' + pass + ' 组');

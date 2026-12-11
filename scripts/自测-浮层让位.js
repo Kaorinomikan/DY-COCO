@@ -20,6 +20,10 @@
  *   J. 源码红线：tooltip 不进判据、COVER_RATIO 与选择器表保持本期口径
  *   K. 大图预览（2026-12-05）：控件压在一张「浮起来的大图」上就让位；
  *      正文里的大图、缩略图、带小图的列表容器一律不算（控件不能永久消失）
+ *   M. 多层浮层、影子根、降层与无类名窗口
+ *   N. 竖排两枚钮中间那条缝（2026-12-12 视频号滚钮隐身）：只测中心一点会落进
+ *      缝里撞上底层正文 ⇒ 判成盖住、钮永久隐身。5 点采样 + 正文滚动区不收 +
+ *      祖先只认 z≥100 的浮层
  *
  * 做法与 scripts/自测-小黄车自动刷新.js 同源：按函数名抠出源码 → 最小 DOM 垫片上求值
  * → 断言。源码一改自测自动跟着变，不会出现「测试绿了线上还错」。
@@ -40,6 +44,25 @@ const SRC_PATH = path.join(ROOT, 'src/content/overlay-guard.js');
  * 1. 最小 DOM 垫片
  * ============================================================ */
 
+function makeStyle() {
+  const priorities = {};
+  const camel = (name) => name.replace(/-([a-z])/g, (_, c) => c.toUpperCase());
+  return {
+    setProperty(name, value, priority) {
+      this[camel(name)] = String(value);
+      if (priority) priorities[name] = priority;
+      else delete priorities[name];
+    },
+    removeProperty(name) {
+      const old = this[camel(name)] || '';
+      this[camel(name)] = '';
+      delete priorities[name];
+      return old;
+    },
+    getPropertyPriority(name) { return priorities[name] || ''; }
+  };
+}
+
 class FakeEl {
   constructor(opts) {
     const o = opts || {};
@@ -55,12 +78,24 @@ class FakeEl {
       position: 'static',
       zIndex: 'auto'
     }, o.cs || {});
-    this.style = {};
+    this.style = makeStyle();
     this.parentElement = o.parent || null;
+    this.isConnected = o.isConnected !== false;
+    this.attrs = {};
     this._img = o.img || null;          // 只装一张图时，querySelector('img') 返回它
   }
   getBoundingClientRect() { return this._rect; }
   querySelector(sel) { return sel === 'img' ? (this._img || null) : null; }
+  querySelectorAll() { return []; }
+  setAttribute(name, value) { this.attrs[name] = String(value); }
+  getAttribute(name) { return this.attrs[name] == null ? null : this.attrs[name]; }
+  hasAttribute(name) { return this.attrs[name] != null; }
+  removeAttribute(name) { delete this.attrs[name]; }
+  getRootNode() { return doc; }
+  contains(other) {
+    for (let n = other; n; n = n.parentElement) if (n === this) return true;
+    return false;
+  }
 }
 
 /** 把子节点挂到父节点上（造 fixed/absolute 祖先链用） */
@@ -80,14 +115,22 @@ let efpStub = null;
 const doc = {
   querySelectorAll(sel) { return registry[sel] || []; },
   documentElement: { clientWidth: 1600, clientHeight: 900 },
+  body: { nodeType: 1, tagName: 'BODY' },
   hidden: false,
+  addEventListener() {},
   elementsFromPoint(x, y) { return efpStub ? efpStub(x, y) : []; }
 };
 const win = {
   innerWidth: 1600,
   innerHeight: 900,
+  addEventListener() {},
   getComputedStyle(el) { return (el && el._cs) || { display: 'block', position: 'static', zIndex: 'auto' }; }
 };
+class FakeMutationObserver {
+  constructor(fn) { this.fn = fn; }
+  observe() {}
+  disconnect() {}
+}
 
 const timers = [];
 function fakeSetInterval(fn, ms) {
@@ -99,6 +142,12 @@ function fakeClearInterval(t) {
   const i = timers.indexOf(t);
   if (i >= 0) timers.splice(i, 1);
 }
+function fakeSetTimeout(fn, ms) {
+  const t = setTimeout(fn, ms);
+  if (t && t.unref) t.unref();
+  return t;
+}
+function fakeClearTimeout(t) { clearTimeout(t); }
 
 /* ============================================================
  * 2. 从源文件抠函数 / 变量源码
@@ -129,16 +178,19 @@ function sliceVar(src, name) {
 }
 
 const FN_NAMES = [
-  'classStr', 'isOurNode', 'isPanel', 'clipRect', 'scan', 'collectPanels',
+  'classStr', 'isOurNode', 'isPanel', 'clipRect', 'collectRoots', 'scan', 'collectPanels',
   'panelRects', 'invalidate', 'areaOf', 'bigImageOf', 'isFloatingImg',
-  'isOursDeep', 'bigImageHit', 'covering', 'covers', 'applyOne', 'tick',
-  'stopPump', 'startPump', 'bind', 'unbind'
+  'isOursDeep', 'isFlowScroller', 'hitLayerAt', 'geometricHit', 'bigImageHit', 'covering', 'covers',
+  'setStyle', 'restoreStyle', 'restoreOne', 'applyOne', 'tick',
+  'scheduleEvaluation', 'observeRoots', 'ensureObserver', 'stopPump', 'startPump',
+  'bind', 'unbind', 'sync'
 ];
 const VAR_NAMES = [
   'CACHE_MS', 'PUMP_MS', 'COVER_RATIO', 'MIN_SIDE', 'MIN_AREA',
-  'BIG_IMG_RATIO', 'BIG_IMG_HITS',
+  'BIG_IMG_RATIO', 'BIG_IMG_HITS', 'SAMPLE_N', 'ROOT_SCAN_MS',
   'PANEL_SEL_STRONG', 'PANEL_SEL_WEAK', 'boundEls', 'rectCache', 'rectAt',
-  'pumpTimer', 'seenToken'
+  'pumpTimer', 'seenToken', 'HIDDEN_ATTR', 'LOWER_ATTR', 'observedRoots',
+  'lastRootScan', 'evaluateTimer', 'observer', 'eventsBound', 'lastCover'
 ];
 
 function buildModule() {
@@ -149,8 +201,10 @@ function buildModule() {
   const body = parts.join('\n') + '\nreturn {' +
     FN_NAMES.concat(VAR_NAMES).join(',') + '};';
   // eslint-disable-next-line no-new-func
-  const fn = new Function('window', 'document', 'setInterval', 'clearInterval', 'Date', body);
-  return fn(win, doc, fakeSetInterval, fakeClearInterval, Date);
+  const fn = new Function('window', 'document', 'setInterval', 'clearInterval',
+    'setTimeout', 'clearTimeout', 'MutationObserver', 'Date', body);
+  return fn(win, doc, fakeSetInterval, fakeClearInterval, fakeSetTimeout,
+    fakeClearTimeout, FakeMutationObserver, Date);
 }
 
 /** 每个用例拿一份干净的模块实例（模块内状态 = 变量，不能跨用例串味） */
@@ -438,7 +492,7 @@ group('J. 源码红线');
   ok('J5 强档保留 auxo 六类 + role=dialog/menu/listbox',
     /\.auxo-modal-root/.test(src) && /\.auxo-drawer/.test(src) && /\[role="dialog"\]/.test(src) && /\[role="menu"\]/.test(src));
   ok('J6 用 visibility 叠加，不抢模块的 display 状态机',
-    /el\.style\.visibility = 'hidden'/.test(src) && !/applyOne[\s\S]{0,400}el\.style\.display/.test(src));
+    /setStyle\(el, 'visibility', 'hidden'\)/.test(src) && !/applyOne[\s\S]{0,500}el\.style\.display\s*=/.test(src));
   ok('J7 后台标签页不做无用功', /document\.hidden/.test(src));
   summaryLine('J1~J7 源码红线', true);
 }
@@ -543,6 +597,135 @@ group('L. covering 返回盖住我的那一层');
   ok('L3 大图预览 ⇒ 返回 img 元素', l3 === img, '得到 ' + (l3 && l3.tagName));
 
   summaryLine('L1~L3 covering 返回元素', l1 === drawer && l2 === null && l3 === img);
+}
+
+/* ---------- M. 多层、影子根、降层与无类名窗口 ---------- */
+group('M. 多层浮层与恢复边界');
+{
+  const { m } = fresh();
+  const btn = new FakeEl({ cls: 'dyc-window-btn', rect: rect(760, 400, 120, 36), cs: { position: 'fixed', zIndex: '2147483000' } });
+  btn.style.setProperty('visibility', 'visible', 'important');
+  const parent = new FakeEl({ cls: 'platform-drawer', rect: rect(600, 300, 600, 400), cs: { position: 'fixed', zIndex: '1000' } });
+  const child = new FakeEl({ cls: 'platform-drawer-child', rect: rect(700, 350, 400, 300), cs: { position: 'fixed', zIndex: '1001' } });
+
+  registry['[class*="drawer"]'] = [parent, child];
+  m.bind(btn);
+  ok('M1 多层窗口覆盖 ⇒ 隐藏', btn.style.visibility === 'hidden');
+  registry['[class*="drawer"]'] = [parent];
+  m.invalidate(); m.tick();
+  ok('M2 只关二级，一级仍覆盖 ⇒ 不提前恢复', btn.style.visibility === 'hidden');
+  registry = {};
+  m.invalidate(); m.tick();
+  ok('M3 全部关闭 ⇒ 恢复原值及 important 优先级',
+    btn.style.visibility === 'visible' && btn.style.getPropertyPriority('visibility') === 'important');
+
+  attach(parent, btn);
+  registry['[class*="drawer"]'] = [parent];
+  m.invalidate(); m.tick();
+  ok('M4 控件就在当前抽屉内部 ⇒ 不被自己的祖先抽屉误杀', btn.style.visibility === 'visible');
+  btn.parentElement = null;
+  registry = {};
+
+  const lower = new FakeEl({ cls: 'dyc-paste', rect: rect(760, 400, 120, 36), cs: { position: 'fixed' } });
+  lower.style.setProperty('z-index', '2147483000', 'important');
+  lower.style.setProperty('pointer-events', 'auto', 'important');
+  registry['[class*="drawer"]'] = [parent, child];
+  m.bind(lower, { mode: 'lower' });
+  ok('M5 lower 模式 ⇒ 降层且不接管显隐', lower.style.zIndex === '0' &&
+    lower.style.pointerEvents === 'none' && lower.hasAttribute('data-dyc-overlay-lowered'));
+  registry = {};
+  m.invalidate(); m.tick();
+  ok('M6 浮层关闭 ⇒ 降层与点击能力原样恢复', lower.style.zIndex === '2147483000' &&
+    lower.style.pointerEvents === 'auto' && lower.style.getPropertyPriority('z-index') === 'important');
+  m.unbind(lower);
+}
+{
+  const { m } = fresh();
+  const ctrl = rect(760, 400, 120, 36);
+  const anonymous = new FakeEl({ rect: rect(650, 320, 500, 350), cs: { position: 'fixed', zIndex: '1200' } });
+  const btn = new FakeEl({ cls: 'dyc-anonymous-test', rect: ctrl, cs: { position: 'fixed' } });
+  efpStub = () => [anonymous, btn];
+  m.bind(btn);
+  ok('M7 无类名浮层 ⇒ 命中测试几何兜底隐藏', btn.style.visibility === 'hidden');
+  efpStub = () => [btn];
+  m.invalidate(); m.tick();
+  ok('M8 无类名浮层关闭 ⇒ 不被底层正文卡住，能恢复', btn.style.visibility === '');
+
+  const own = new FakeEl({ id: 'dyb-own-dialog', rect: ctrl, cs: { position: 'fixed', zIndex: '9999' } });
+  efpStub = () => [own, btn];
+  m.invalidate(); m.tick();
+  ok('M9 扩展自己的确认层 ⇒ 不让位', btn.style.visibility === '');
+}
+{
+  const { m } = fresh();
+  const ctrl = rect(760, 400, 120, 36);
+  const panel = new FakeEl({ cls: 'shadow-drawer', rect: rect(600, 300, 600, 400), cs: { position: 'fixed', zIndex: '1000' } });
+  const shadowRegistry = { '[class*="drawer"]': [panel] };
+  const shadow = { querySelectorAll(sel) { return shadowRegistry[sel] || []; } };
+  const host = new FakeEl({}); host.shadowRoot = shadow;
+  registry['*'] = [host];
+  m.invalidate();
+  ok('M10 open shadowRoot 内的平台抽屉 ⇒ 能识别', m.covers(ctrl) === true);
+  ok('M11 class/style/open 等属性开关纳入观察', /'aria-modal'/.test(fs.readFileSync(SRC_PATH, 'utf8')) &&
+    /attributeFilter:\s*\['class', 'style', 'hidden', 'open'/.test(fs.readFileSync(SRC_PATH, 'utf8')));
+  summaryLine('M1~M11 多层与恢复边界', true);
+}
+
+/* ---------- N. 控件自己中间有缝（2026-12-12 视频号滚钮隐身） ----------
+ * 真机：视频号「上滑到顶 / 下滑到底」是竖排两枚 52.8 圆钮 + 8px 缝，宿主自己
+ * pointer-events:none。只测中心点 ⇒ 正好落进缝里 ⇒ 栈顶是下面的表格正文，
+ * 沿祖先必撞上一个 absolute / z-index 的页面容器 ⇒ 判成盖住，两枚钮永久隐身
+ * （诊断报告：#dyb-wx-scroll 53×114、display:flex、visibility:hidden、0 报错）。 */
+group('N. 竖排两枚钮中间那条缝');
+{
+  const { m } = fresh();
+  const host = new FakeEl({
+    id: 'dyb-wx-scroll',
+    rect: rect(1400, 700, 53, 114),
+    cs: { position: 'fixed', zIndex: '2147483000' }
+  });
+  const up = attach(host, new FakeEl({ cls: 'dyc-wx-sb', rect: rect(1400, 700, 53, 53) }));
+  const down = attach(host, new FakeEl({ cls: 'dyc-wx-sb', rect: rect(1400, 761, 53, 53) }));
+  /* 缝底下：页内滚动区 > 表格行 > absolute + z-index:10 的操作列 */
+  const body = new FakeEl({ cls: 'app-body', rect: rect(272, 0, 1328, 900), cs: { position: 'absolute', overflowY: 'auto' } });
+  body.scrollHeight = 17549;
+  body.clientHeight = 900;
+  const cell = attach(body, new FakeEl({ cls: 'cell-item', rect: rect(1380, 640, 99, 137) }));
+  const act = attach(cell, new FakeEl({
+    cls: 'action-col-wrap',
+    rect: rect(1380, 640, 99, 137),
+    cs: { position: 'absolute', zIndex: '10' }
+  }));
+  /* 5 个采样点（y=719/738/757/776/795）里只有 757 落进缝里 */
+  efpStub = (x, y) => (y > 753 && y < 761 ? [act, cell, body] : [up, host]);
+
+  m.bind(host);
+  ok('N1 缝隙那一点撞到底层正文 ⇒ 不算遮挡，控件不隐身', host.style.visibility !== 'hidden',
+    '得到 ' + (host.style.visibility || '(空)'));
+
+  const dlg = new FakeEl({ cls: 'no-name-layer', rect: rect(1300, 650, 200, 200), cs: { position: 'fixed', zIndex: '1200' } });
+  efpStub = () => [dlg, host];
+  m.invalidate(); m.tick();
+  ok('N2 无类名浮层整块压过来 ⇒ 照样让位隐藏', host.style.visibility === 'hidden');
+
+  efpStub = () => [up, host];
+  m.invalidate(); m.tick();
+  ok('N3 浮层关掉 ⇒ 立即揭开，不被底层正文卡住', host.style.visibility === '');
+
+  const scroller = new FakeEl({
+    cls: 'high-z-scroller',
+    rect: rect(1300, 650, 200, 200),
+    cs: { position: 'absolute', zIndex: '500', overflowY: 'auto' }
+  });
+  scroller.scrollHeight = 5000;
+  scroller.clientHeight = 200;
+  efpStub = () => [scroller, host];
+  m.invalidate(); m.tick();
+  ok('N4 正文滚动区（哪怕 z-index 很高）不算遮挡层', host.style.visibility === '');
+
+  ok('N5 口径红线：5 点采样、门槛沿用 COVER_RATIO', m.SAMPLE_N === 5 && m.COVER_RATIO === 0.35,
+    '得到 ' + m.SAMPLE_N + ' / ' + m.COVER_RATIO);
+  summaryLine('N1~N5 宿主中间有缝', true);
 }
 
 /* ============================================================

@@ -58,6 +58,7 @@
   /* 素材页（2026-12-08 补）：从商品管理点左侧菜单进来是 SPA 换页，原生注入不在场。
      没有这一区，素材页就是由商品列表的 shop-list-name 串页替它干活 ⇒ 整页上下跳。 */
   var RE_CREATIVE = /^https:\/\/(?:[a-z0-9-]+\.)*jinritemai\.com\/ffa\/creative\//;
+  var RE_RETURN_GOODS = /^https:\/\/fxg\.jinritemai\.com\/ffa\/morder\/logistics\//;
   var RE_COMPASS_LIVE = /^https:\/\/compass\.jinritemai\.com\/(?:shop\/live-detail|talent\/live-statement)/;
   var RE_COMPASS_SCREEN = /^https:\/\/compass\.jinritemai\.com\/screen\/live\//;
   var RE_COMPASS_PRODUCT = /^https:\/\/compass\.jinritemai\.com\/shop\/(?:commodity\/product-list|merchandise-traffic)/;
@@ -227,6 +228,14 @@
       markerKey: '__DYC_CREATIVE_LOADED__',
       triesKey: '__DYC_CREATIVE_INJECT_TRIES__',
       errKey: '__DYC_CREATIVE_INJECT_ERROR__'
+    }),
+    makeZone({
+      label: '退货地址商品卡',
+      group: 'returnGoods',
+      re: RE_RETURN_GOODS,
+      markerKey: '__DYC_RETURN_GOODS_LOADED__',
+      triesKey: '__DYC_RETURN_GOODS_INJECT_TRIES__',
+      errKey: '__DYC_RETURN_GOODS_INJECT_ERROR__'
     }),
     makeZone({
       label: '活动广场',

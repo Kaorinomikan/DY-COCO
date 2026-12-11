@@ -204,9 +204,13 @@
   var pending = false;
   var tailTimer = null;
   var resizeBound = false;   // resize 监听只绑一次
+  var active = false;
 
   function enabled() {
     return !!flags && flags.compassTableCopyCode !== false;
+  }
+  function isPage() {
+    return /^https:\/\/compass\.jinritemai\.com\/shop\/(?:commodity\/product-list|merchandise-traffic)(?:[/?#]|$)/.test(location.href);
   }
 
   /* ==========================================================
@@ -2346,7 +2350,7 @@
   }
 
   function applyAll() {
-    if (!enabled()) return 0;
+    if (!enabled() || !isPage()) return 0;
     var rows = getRows();
     var n = 0;
     var noBtn = [];          // 本轮「没拿到按钮」的行，末尾统一判定要不要记日志
@@ -2393,12 +2397,12 @@
     if (!pending) {
       pending = true;
       var raf = window.requestAnimationFrame || function (fn) { return setTimeout(fn, 16); };
-      raf(function () { pending = false; if (enabled()) applyAll(); });
+      raf(function () { pending = false; if (active) applyAll(); });
     }
     if (tailTimer === null) {
       tailTimer = setTimeout(function () {
         tailTimer = null;
-        if (enabled()) applyAll();
+        if (active) applyAll();
       }, 300);
     }
   }
@@ -2431,29 +2435,29 @@
     }
   }
 
+  function onResize() {
+    // 先清掉旧的像素高度，让 isCut 重新量一次
+    var marked;
+    try { marked = document.querySelectorAll('[' + MARK + ']'); } catch (e) { marked = []; }
+    for (var i = 0; i < marked.length; i++) {
+      if (/^\d+(\.\d+)?px$/.test(marked[i].style.getPropertyValue('height'))) {
+        setImp(marked[i], 'height', 'auto');
+      }
+    }
+    if (active) applyAll();
+  }
+
   function start() {
     ensureStyle();
     if (!observer) {
       observer = new MutationObserver(scheduleApply);
       observer.observe(document.body, { childList: true, subtree: true });
     }
-    // 「锁内容高度」的那一招要跟着视口宽度重算（列宽变了，几行会变）——
-    // 没有这个监听，拉宽窗口后名字可能又压在 ID 行上。
+    // 「锁内容高度」的那一招要跟着视口宽度重算；离页必须解绑。
     if (!resizeBound) {
       resizeBound = true;
-      try {
-        window.addEventListener('resize', function () {
-          // 先清掉旧的像素高度，让 isCut 重新量一次
-          var marked;
-          try { marked = document.querySelectorAll('[' + MARK + ']'); } catch (e) { marked = []; }
-          for (var i = 0; i < marked.length; i++) {
-            if (/^\d+(\.\d+)?px$/.test(marked[i].style.getPropertyValue('height'))) {
-              setImp(marked[i], 'height', 'auto');
-            }
-          }
-          if (enabled()) applyAll();
-        });
-      } catch (e) { /* 绑不上就算了，主流程不受影响 */ }
+      try { window.addEventListener('resize', onResize); }
+      catch (e) { resizeBound = false; }
     }
     // 启动即留一条：能一眼看出「脚本注入了没有、开关是开的还是关的」
     var tables = 0;
@@ -2466,6 +2470,10 @@
   function stop() {
     if (observer) { observer.disconnect(); observer = null; }
     if (tailTimer !== null) { clearTimeout(tailTimer); tailTimer = null; }
+    if (resizeBound) {
+      resizeBound = false;
+      try { window.removeEventListener('resize', onResize); } catch (e) { /* 尽力而为 */ }
+    }
     pending = false;
     removeAll();
     restoreAll();
@@ -2473,16 +2481,20 @@
   }
 
   /* ==========================================================
-   * 八、开关联动
+   * 八、开关与页面联动
    * ========================================================== */
+
+  function sync() {
+    var shouldRun = enabled() && isPage();
+    if (shouldRun && !active) { active = true; start(); }
+    else if (!shouldRun && active) { active = false; stop(); }
+  }
 
   dycReadFlags().then(function (f) {
     flags = f;
-    if (enabled()) start();
-    else dbg('开关是关着的（罗盘商品表复制款号），未启动');
+    sync();
   });
 
-  // 开关切换回声(与其它开关一致:拆成 source + 已开启/已关闭)
   var prevOn = null;
   dycWatchFlags(function (f) {
     flags = f;
@@ -2491,13 +2503,15 @@
       toast(now ? '已开启' : '已关闭', 'info', { source: '货号复制' });
     }
     prevOn = now;
-    if (now) start();
-    else stop();
+    sync();
   });
+  if (typeof dycWatchPageScope === 'function') {
+    dycWatchPageScope(isPage, function () { sync(); });
+  }
 
   // 罗盘是微前端 + 表格异步渲染 —— 首屏补扫三次兜底
   [1500, 4000, 8000].forEach(function (ms) {
-    setTimeout(function () { if (enabled()) applyAll(); }, ms);
+    setTimeout(function () { if (active) applyAll(); }, ms);
   });
 
   // 载入即留痕（放在最后）：这一条能区分「脚本没注入」与「注入了但没匹配到行」——

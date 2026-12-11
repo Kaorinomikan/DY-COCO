@@ -1185,6 +1185,7 @@
     });
 
     document.body.appendChild(host);
+    if (typeof dycOverlayGuard !== 'undefined' && dycOverlayGuard) dycOverlayGuard.bind(host);
     refreshUI();
   }
 
@@ -1201,6 +1202,7 @@
   }
 
   function removeUI() {
+    if (host && typeof dycOverlayGuard !== 'undefined' && dycOverlayGuard) dycOverlayGuard.unbind(host);
     try { if (host && host.parentNode) host.parentNode.removeChild(host); } catch (e) { /* ignore */ }
     host = null; shadow = null; wrapEl = null; segEl = null;
   }

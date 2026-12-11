@@ -179,6 +179,7 @@
   var lastHref = '';
   var prevName = null;
   var prevCopy = null;
+  var active = false;
 
   /* 浮层判据（见文件头「三次修正 ①」）。分两档，理由与 overlay-guard.js 相同：
    * STRONG 是微信后台的设计体系类名与 ARIA 语义，浮起来就算；
@@ -881,24 +882,20 @@
     //    上一版夹了 `top<4→4`，配合「滚出视口就 display:none」才看不出问题；
     //    现在不收起，一夹就会把上方那些行的按钮钉在屏幕顶上。
 
-    var rect = { left: left, top: top, right: left + W, bottom: top + H, width: W, height: H };
-    var hidden = coveredBy(rect);
-
     left = Math.round(left - origin.left);
     top = Math.round(top - origin.top);
 
-    // 位置与显隐都没变就别写样式（滚动时这条路径每帧都跑，写样式会拖慢滚动）
-    var key = left + ',' + top + ',' + (hidden ? 'H' : 'V');
-    if (group.__dycKey === key) return;
+    // 显隐统一交给共享浮层层；这里只管位置与模块自己的骨架屏状态。
+    var key = left + ',' + top;
+    if (group.__dycKey === key && group.style.display === 'inline-flex') return;
     group.__dycKey = key;
-
-    group.style.display = hidden ? 'none' : 'inline-flex';
-    if (hidden) return;
+    group.style.display = 'inline-flex';
     group.style.left = left + 'px';
     group.style.top = top + 'px';
   }
 
   function dropGroup(group) {
+    if (group && typeof dycOverlayGuard !== 'undefined' && dycOverlayGuard) dycOverlayGuard.unbind(group);
     try {
       var n = group.__dycName;
       if (n && n.__dycWxwGroup === group) n.__dycWxwGroup = null;
@@ -968,6 +965,7 @@
       group.__dycName = nameEl;
       nameEl.__dycWxwGroup = group;
       host.appendChild(group);
+      if (typeof dycOverlayGuard !== 'undefined' && dycOverlayGuard) dycOverlayGuard.bind(group);
     }
 
     group.__dycRow = rowOf(nameEl);
@@ -1024,6 +1022,7 @@
     // 现役按钮组是 body 的直接子节点（不在业务 DOM 里），按属性整体摘掉
     var live = allGroups();
     for (var q = 0; q < live.length; q++) {
+      if (live[q] && typeof dycOverlayGuard !== 'undefined' && dycOverlayGuard) dycOverlayGuard.unbind(live[q]);
       if (live[q] && live[q].parentNode) live[q].parentNode.removeChild(live[q]);
     }
     // 老版本留下的 0×0 固定层（升级后可能还挂着），一并清掉
@@ -1219,16 +1218,22 @@
 
   /* ---------- 启停与订阅 ---------- */
 
+  function syncPageAndFlag() {
+    var shouldRun = isPage() && (enabledName() || enabledCopy());
+    if (shouldRun && !active) { active = true; start(); }
+    else if (!shouldRun && active) { active = false; stop(); }
+    else if (shouldRun) applyAll();
+  }
+
   dycReadFlags().then(function (f) {
     flags = f;
     prevName = enabledName();
     prevCopy = enabledCopy();
-    if (prevName || prevCopy) start();
+    syncPageAndFlag();
   });
 
   if (typeof dycWatchFlags === 'function') {
     dycWatchFlags(function (f) {
-      var wasOff = !(prevName || prevCopy);
       flags = f;
       var nowName = enabledName();
       var nowCopy = enabledCopy();
@@ -1239,29 +1244,26 @@
       if (prevCopy !== null && nowCopy !== prevCopy && typeof toast === 'function') {
         toast(nowCopy ? '已开启' : '已关闭', 'info', { source: '橱窗货号' });
       }
+      if (prevName && !nowName) restoreAllNames();
+      if (prevCopy && !nowCopy) restoreButtons();
       prevName = nowName;
       prevCopy = nowCopy;
-
-      if (nowName || nowCopy) {
-        if (wasOff) start();
-        else applyAll();
-      } else {
-        stop();
-      }
+      syncPageAndFlag();
     });
   }
+  if (typeof dycWatchPageScope === 'function') {
+    dycWatchPageScope(isPage, function () { syncPageAndFlag(); });
+  }
 
-  // 2 秒兜底：SPA 换页、微前端整体重建、shadow 根被换掉
+  // 2 秒兜底只处理微前端整体重建，路由进出由统一订阅立即完成。
   setInterval(function () {
-    if (!enabledName() && !enabledCopy()) return;
     var href = '';
     try { href = location.href; } catch (e) { return; }
     if (href !== lastHref) {
       lastHref = href;
-      if (isPage()) start();
-      return;
+      syncPageAndFlag();
     }
-    if (isPage()) {
+    if (active) {
       watchRoot(document.body);
       applyAll();
     }
@@ -1270,7 +1272,7 @@
   // 首屏兜底：微前端渲染得晚
   [1200, 3000, 6000].forEach(function (ms) {
     setTimeout(function () {
-      if (enabledName() || enabledCopy()) applyAll();
+      if (active) applyAll();
     }, ms);
   });
 

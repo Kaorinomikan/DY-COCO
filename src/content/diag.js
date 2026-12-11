@@ -1445,7 +1445,8 @@
         L.push('- 滚动按钮:深查树 ' + ws.roots + ' 棵 · 行 ' + ws.rows + ' 个 · 可滚容器 ' +
           ws.scrollables + ' 个 · 链 ' + (ws.chain || []).join(',') + (ws.fb ? '(兜底链)' : '') +
           ' · 钮 ' + ws.host + ' · 心跳 ' + (ws.tick ? '在' : '**没跑**') +
-          ' · windowY ' + ws.winTop);
+          ' · windowY ' + ws.winTop +
+          (ws.guardHidden ? ' · 宿主**被让位隐藏**(' + (ws.cover || '?') + ')' : ''));
         if (ws.err) L.push('  - ⚠ 上一轮扫描报错:' + clamp(ws.err, 160));
         if (ws.err2) L.push('  - ⚠ 自查本身报错:' + clamp(ws.err2, 160));
       }
