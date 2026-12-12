@@ -107,7 +107,8 @@
   function isOwnNode(node) {
     if (!node || node.nodeType !== 1) return false;
     if (node.id === 'dyb-dialog-root' || node.id === 'dyb-status-bar' ||
-        node.id === 'dyb-debug-panel' || node.id === 'dyb-debug-log' ||
+        node.id === 'dyb-debug-panel' || node.id === 'dyb-debug-ball' ||
+        node.id === 'dyb-debug-log' ||
         node.id === 'dyc-cd-style') return true;
     if (node.classList) {
       if (node.classList.contains(CLS_ROW) || node.classList.contains(CLS_BATCH)) return true;
@@ -117,7 +118,7 @@
     if (node.closest) {
       if (node.closest('.' + CLS_ROW) || node.closest('.' + CLS_BATCH)) return true;
       if (node.closest('#dyb-dialog-root') || node.closest('#dyb-status-bar') ||
-          node.closest('#dyb-debug-panel')) return true;
+          node.closest('#dyb-debug-panel') || node.closest('#dyb-debug-ball')) return true;
     }
     return false;
   }

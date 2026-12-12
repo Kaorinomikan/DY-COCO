@@ -60,7 +60,8 @@ function startRowWatcher() {
  */
 function isOwnNode(node) {
   if (node.id === 'dyb-dialog-root' || node.id === 'dyb-status-bar') return true;
-  if (node.id === 'dyb-debug-panel' || node.id === 'dyb-debug-log') return true;
+  if (node.id === 'dyb-debug-panel' || node.id === 'dyb-debug-ball' ||
+      node.id === 'dyb-debug-log') return true;
   if (node.classList && node.classList.contains('dyb-status')) return true;
   if (node.classList && node.classList.contains('dyb-badge')) return true;
   if (node.classList && node.classList.contains('dyb-clear-btn')) return true;
@@ -70,6 +71,8 @@ function isOwnNode(node) {
   if (node.closest && node.closest('#dyb-dialog-root')) return true;
   if (node.closest && node.closest('#dyb-status-bar')) return true;
   if (node.closest && node.closest('#dyb-debug-panel')) return true;
+  // 左侧「调」圆球(2026-12-13):面板收起后它仍常驻,同样不能被扫成页面内容
+  if (node.closest && node.closest('#dyb-debug-ball')) return true;
   return false;
 }
 

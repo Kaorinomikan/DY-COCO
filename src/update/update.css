@@ -81,29 +81,15 @@ h1 {
   line-height: 1.7;
 }
 
+/* 要点一律以「图标 + 平台名」小标签开头，不再挂列表圆点（2026-12-13 用户定） */
 .news-list li {
-  position: relative;
-  padding-left: 13px;
   margin-top: 5px;
-}
-
-.news-list li::before {
-  content: "";
-  position: absolute;
-  left: 1px;
-  top: 8px;
-  width: 4px;
-  height: 4px;
-  border-radius: 50%;
-  background: #ffcd9b;
 }
 
 .news-list b { font-weight: 600; color: #1f2329; }
 .news-list b::after { content: "："; font-weight: 400; color: #86909c; }
 
 /* 平台标签(与更新日志面板同款):图标 + 平台名,排在要点最前面 */
-.news-list li.has-plat { padding-left: 0; }
-.news-list li.has-plat::before { display: none; }
 .news-plat {
   display: inline-flex;
   align-items: center;
@@ -118,12 +104,16 @@ h1 {
   white-space: nowrap;
 }
 
+/* 图标尺寸 = 字面高度 + 1px(10.5px 字实测字面 10px → 11px),与 .cl-plat 同口径。 */
 .news-plat img {
   display: block;
-  width: 12px;
-  height: 12px;
+  width: 11px;
+  height: 11px;
   border-radius: 3px;
   margin-right: 3px;
+  flex: none;
+  /* 图标盒 flex 居中,汉字墨迹在字框里偏下:逐像素实测图标中心高 0.38px,下移半像素补回来 */
+  transform: translateY(0.5px);
 }
 
 /* ---- 步骤块 ---- */

@@ -179,10 +179,12 @@ async function test(name, fn) {
       await turns();
       const card = cardOf(ui, 'v26.11.06.1');
       const tags = Array.from(card.querySelectorAll('.cl-list .cl-plat'));
-      assert.deepEqual(tags.map((t) => t.textContent), ['微信', '抖音'], '只有标了平台的要点带标签');
+      assert.deepEqual(tags.map((t) => t.textContent), ['微信', '抖音', '通用', '通用'],
+        '每条要点都带标签：通用与没标平台的旧条目都归「通用」');
       assert(tags[0].querySelector('img'), '标签里要有平台图标');
+      assert(tags[2].querySelector('img'), '通用的标签也要有图标，不能只剩文字或一个圆点');
       assert.equal(card.querySelectorAll('.cl-list li').length, 4);
-      assert.equal(card.querySelectorAll('.cl-list li.has-plat').length, 2);
+      assert.equal(card.querySelectorAll('.cl-list li.has-plat').length, 4, '四条都要标签,不再留裸圆点条目');
       // 标签在最前;标题与说明之间的冒号由样式补,不在文字里
       assert.equal(card.querySelector('.cl-list li').textContent, '微信微信要点说明一。');
       assert.doesNotMatch(card.textContent, /[|｜]/, '正文里不应残留平台标记');
@@ -190,14 +192,15 @@ async function test(name, fn) {
       const picos = Array.from(card.querySelectorAll('.cl-picos img'));
       assert.equal(picos.length, 2, '版本号旁应有 2 个平台图标，实得 ' + picos.length);
       assert.equal(cardOf(ui, 'v26.11.06.1').querySelectorAll('.cl-picos img').length, 2);
-      // 没有平台信息的日志(旧缓存 / 认不出平台):不显示标签和图标,也不报错
+      // 没有平台信息的日志(旧缓存 / 认不出平台):要点照样有「通用」标签兜底,
+      // 版本号旁不出小图标(旧日志不猜平台),也不报错
       port.emit({ type: 'patch', tag: 'v26.11.05.1', notes: { summary: '补全摘要', items: ['补全要点一'] } });
       await turns();
       const plain = cardOf(ui, 'v26.11.05.1');
-      assert.equal(plain.querySelectorAll('.cl-plat').length, 0);
+      assert.equal(plain.querySelectorAll('.cl-plat').length, 1, '没标平台也要出「通用」标签');
       assert.equal(plain.querySelectorAll('.cl-picos img').length, 0);
-      assert.equal(plain.querySelectorAll('.cl-list li.has-plat').length, 0);
-      assert.match(plain.querySelector('.cl-list li').textContent, /^补全要点一$/);
+      assert.equal(plain.querySelectorAll('.cl-list li.has-plat').length, 1);
+      assert.equal(plain.querySelector('.cl-list li').textContent, '通用补全要点一');
       ui.win.close();
     });
 
@@ -216,7 +219,8 @@ async function test(name, fn) {
       const fixed = cardOf(ui, 'v26.11.05.1');
       assert.equal(fixed.getAttribute('data-cl-state'), 'ok');
       assert.match(fixed.querySelector('.cl-sum').textContent, /^补全摘要$/, '补全后同样显示一句话总览');
-      assert.match(fixed.querySelector('.cl-list li').textContent, /^补全要点一/);
+      assert.match(fixed.querySelector('.cl-list li').textContent, /^通用补全要点一/,
+        '没标平台的要点也带「通用」标签');
       assert.match(fixed.textContent, /补全要点二/);
       assert.equal(cards(ui).length, 3, '补全不应改变卡片数量');
       assert.equal(cardOf(ui, 'v26.11.06.1'), untouchedBefore, '其它卡片应是同一个节点，未被重绘');

@@ -333,7 +333,7 @@
   function inFloatingChrome(tile) {
     if (tile.closest) {
       if (tile.closest('[id*="DRAG_CONTROLLER"], [class*="draggerContainer"], [class*="DragController"]')) return true;
-      if (tile.closest('#dyb-status-bar, #dyb-debug-panel, #dyb-dialog-root')) return true;
+      if (tile.closest('#dyb-status-bar, #dyb-debug-panel, #dyb-debug-ball, #dyb-dialog-root')) return true;
       /* 只读预览层先判（2026-11-24）：预览浮层也常带 role=dialog，
          必须先于下面的放行规则命中，否则按钮会浮在大图上。 */
       if (inReadonlyPreview(tile)) return true;
@@ -2214,8 +2214,20 @@
     }, 300);
   }
 
+  /* 开关按平台独立（2026-12-13 用户令）：抖音页只认 dyGoodsImagePaste，
+   * 微信页只认 wxGoodsImagePaste，两边互不影响；读剪贴板、塞图片这套动作
+   * 仍是同一份代码。
+   * 没有对应新键时退回旧键 goodsImagePaste —— 覆盖老存档尚未迁移、
+   * 以及离线自测只注入旧键两种情况。新键存在即以其为准。 */
+  function pasteFlagOn(f) {
+    var isWx = /(^|\.)weixin\.qq\.com$/i.test(location.hostname);
+    var key = isWx ? 'wxGoodsImagePaste' : 'dyGoodsImagePaste';
+    if (f && f[key] !== undefined) return f[key] !== false;
+    return !f || f.goodsImagePaste !== false;
+  }
+
   dycReadFlags().then(function (f) {
-    on = !f || f.goodsImagePaste !== false;
+    on = pasteFlagOn(f);
     sizeOn = !f || f.sizeChartPaste !== false;
     /* 运行指纹:报告里这一行就能判定跑到的是哪一版判据(否则改了没生效都看不出来) */
     if (on) log('图片粘贴:已启用 · 判据 r12(滚动就地挂/挂后不重判/浮层内照挂/弹窗压住即降层)');
@@ -2224,7 +2236,7 @@
   });
 
   dycWatchFlags(function (f) {
-    var next = !f || f.goodsImagePaste !== false;
+    var next = pasteFlagOn(f);
     var nextSize = !f || f.sizeChartPaste !== false;
     if (next === on && nextSize === sizeOn) return;
     if (next !== on) log('图片粘贴:' + (next ? '已启用' : '已停用'));

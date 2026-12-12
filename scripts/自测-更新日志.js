@@ -543,7 +543,10 @@ async function testChangelogList() {
       const src = fs.readFileSync(path.join(root, file), 'utf8');
       // 这几个函数在同一份源码里,clBodyHtml 依赖其余几个,必须一起取;
       // CL_PLAT 里是内嵌图标,测试只给一份最小替身
-      c.CL_PLAT = { wx: { name: '微信', color: '#18a967', bg: '#e9f8f0', icon: 'wx.png' } };
+      c.CL_PLAT = {
+        wx: { name: '微信', color: '#18a967', bg: '#e9f8f0', icon: 'wx.png' },
+        all: { name: '通用', color: '#4e5969', bg: '#f2f3f5', icon: 'all.png' }
+      };
       vm.runInContext(extractFunction(src, 'clSplitItem') + '\n' + extractFunction(src, 'clPlatHtml')
         + '\n' + extractFunction(src, 'clBodyHtml'), c);
       const html = c.clBodyHtml({notes: {summary: '一句话总览', items: ['标题。<说明>。', '旧单句']}});
@@ -558,10 +561,12 @@ async function testChangelogList() {
       assert(!long.includes('<b>'), '长标题不该被当成短标题加粗：' + long);
       assert(long.includes('后面是说明'));
       assert(c.clBodyHtml({notes: {summary: '', items: ['只有总览']}}).includes('只有总览'));
-      // 平台标签:标了平台的要点前面带标签,没标的不带
+      // 平台标签:每条要点都带标签;没标平台的旧条目归「通用」,不再留一个裸圆点
       const tagged = c.clBodyHtml({notes: {summary: '', items: ['平台要点。说明。', '无平台要点。说明。'], plats: ['wx', '']}});
       assert(tagged.includes('<span class="cl-plat"') && tagged.includes('微信') && tagged.includes('src="wx.png"'), '应渲染平台标签');
-      assert.equal((tagged.match(/class="has-plat"/g) || []).length, 1, '只有带标签的要点去掉圆点');
+      assert.equal((tagged.match(/class="has-plat"/g) || []).length, 2, '两条都要标签,不留裸圆点');
+      assert(tagged.includes('通用'), '没标平台的旧条目归「通用」');
+      assert(tagged.indexOf('通用') < tagged.indexOf('无平台要点'), '兜底的通用标签也排在标题前面');
       assert(tagged.indexOf('微信') < tagged.indexOf('平台要点'), '标签排在标题前面');
     }
   });

@@ -70,15 +70,19 @@
   .cl-now { flex-shrink: 0; font-size: 10px; line-height: 16px; color: #fff; background: #ff7d00; border-radius: 8px; padding: 0 7px; }
   .cl-sum { margin-top: 7px; font-size: 13px; font-weight: 500; color: #1f2329; line-height: 1.65; }
   .cl-list { margin: 8px 0 0; padding: 0; list-style: none; }
-  .cl-list li { position: relative; padding-left: 13px; margin-top: 6px; font-size: 12.5px; color: #4e5969; line-height: 1.7; }
-  .cl-list li::before { content: ""; position: absolute; left: 1px; top: 9px; width: 4px; height: 4px; border-radius: 50%; background: #ffcd9b; }
+  /* 要点一律以「图标 + 平台名」小标签开头，不再挂列表圆点（2026-12-13 用户定：
+     通用/其他没标签只剩一个圆点，跟带图标的条目不是一套） */
+  .cl-list li { margin-top: 6px; font-size: 12.5px; color: #4e5969; line-height: 1.7; }
   .cl-list b { font-weight: 600; color: #1f2329; }
   .cl-list b::after { content: "："; font-weight: 400; color: #86909c; }
   /* 平台标注(方案 A):要点前的「图标 + 平台名」小标签;版本号后列出本版涉及的平台图标 */
   .cl-plat { display: inline-flex; align-items: center; height: 17px; padding: 0 5px 0 3px; border-radius: 4px; font-size: 10.5px; line-height: 17px; font-weight: 500; margin-right: 5px; vertical-align: 1px; white-space: nowrap; }
-  .cl-plat img { display: block; width: 12px; height: 12px; border-radius: 3px; margin-right: 3px; }
-  .cl-list li.has-plat { padding-left: 0; }
-  .cl-list li.has-plat::before { display: none; }
+  /* 图标尺寸 = 字面高度 + 1px(10.5px 字实测字面 10px → 11px)。
+     超过字面高度就会上下各溢出一截,看着「图标和平台名不共线」（2026-12-13 用户反馈）。
+     另外图标盒按 flex 居中、汉字墨迹在字框里偏下:4 个标签逐像素实测,图标墨迹中心
+     比汉字墨迹中心高 0.38px,所以再下移半像素,余差 0.13px 才是真共线。
+     三处同口径:本文件 / panel.js 内联样式 / update.css 的 .news-plat。 */
+  .cl-plat img { display: block; width: 11px; height: 11px; border-radius: 3px; margin-right: 3px; flex: none; transform: translateY(0.5px); }
   .cl-picos { display: inline-flex; align-items: center; gap: 3px; }
   .cl-picos img { display: block; width: 13px; height: 13px; border-radius: 3px; }
   .cl-miss { font-size: 11px; color: #86909c; margin-top: 4px; line-height: 1.6; }

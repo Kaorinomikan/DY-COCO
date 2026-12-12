@@ -45,7 +45,7 @@
  *   （格式：版本+r序号，序号 = 本版本的第几轮内容脚本改动）。
  *   自测 scripts/自测-素材页商品名与货号.js 会断言它存在且格式正确。
  * ========================================================== */
-var DYC_BUILD_TAG = '26.12.12.1+r67';
+var DYC_BUILD_TAG = '26.12.13.1+r69';
 try { window.__DYC_BUILD__ = DYC_BUILD_TAG; } catch (e) { /* 非 window 环境忽略 */ }
 
 /* ==========================================================
@@ -873,12 +873,12 @@ var DYC_FLAGS_META = [
     // 会丢掉正在填的内容与滚动位置)。现在只写开关状态,页面侧订阅后就地生效。
     // 曾有一枚「加参数并刷新」按钮做地址改写,同日按用户要求删除 ——
     // 地址参数不再是进调试态的必经之路,故 urlRewrite 标记一并移除。
-    // 2026-10-18:开关不再直接弹出面板,改成「点左下角标记才弹」——
-    // 调试态常开时那块黑框一直压着左下角,用户反馈碍事。
-    // 面板出现后独立常驻(不随消息盒子收起),收起只认面板自带的按钮。
+    // 2026-12-13:进入调试态只在页面左侧正中挂「调」圆球,不自动弹面板;
+    // 点圆球展开面板,点收起 / 面板外 / Esc 收回圆球。左下角标记只开合消息盒子。
     desc: '显示扩展调试信息，用于排查问题。',
     // 2026-10-18:原来面板顶部那段灰字提示已搬进这里（用户定「备注放进问号里」）。
-    note: '开启后点击名称展开功能面板，一键复制诊断信息。',
+    // 2026-12-13:补上圆球入口,否则用户不知道面板从哪打开。
+    note: '开启后左侧出「调」圆球，点开看日志。',
     default: false,
     // 2026-10-30:作用页追加 wxAll —— 微信小店整域也能用调试模式。
     // 本期微信侧**只**铺了基础设施(标记/调试/诊断/消息盒子),没有业务开关,
@@ -899,14 +899,14 @@ var DYC_FLAGS_META = [
     panel: 'debug'
   },
   {
-    /* 直播回放下载（2026-10-18 用户定，方案 v2 定稿）。
+    /* 直播回放下载 · 抖音（2026-10-18 方案 v2 定稿；2026-12-13 拆成平台独立开关）。
      *
      * 作用页只有一处：直播服务平台 · 直播复盘  anchor.douyin.com/anchor/review
-     * 抖音大屏保留跳转入口。小红书运营版大屏在「流量」页直接下载已结束场次。
+     * 抖音大屏只保留跳转入口，不做下载。
      *
      * 做什么：视频右上角一枚「下载回放」，点开先出确认卡（场次/时长/体积/
      *   清晰度/文件名），确认后把**整场**合成**一个 MP4**，文件名按开播时间
-     *   命名成「抖音_直播回放_2026.10.18_20点13分」或「小红书_直播回放_…」。
+     *   命名成「抖音_直播回放_2026.10.18_20点13分」。
      *
      * 为什么默认**开**：这一页是用户主动进入的专用复盘页，
      *   功能也不会自动跑（必须点按钮才动），不存在「误触发」的可能。
@@ -916,15 +916,38 @@ var DYC_FLAGS_META = [
      *   · 只下当前页面对应的这一场，不做批量、不跟到别的场次；
      *   · 只存当前账号有权观看的内容；**不做去水印**、不改画面、不生成分享链接。
      * 分组放「其他」：它不属于中控台，也不属于抖店后台。
+     *
+     * ★ 2026-12-13 用户令：开关的独立单位是「功能 × 平台」。这个功能和
+     *   小红书那个各是一份开关（dyReplayDownload / xhsReplayDownload），
+     *   关掉抖音不影响小红书，反之亦然；**共用的是代码**（src/replay/*
+     *   仍是同一套流程，按页面类型走各自分支），不是开关。
+     *   老存档里的旧键 replayDownload 由 dycNormalizeFlags 一次搬到两个新键，
+     *   内容脚本仍认旧键兜底（见 replay-download.js 的 flagOn）。
      */
-    key: 'replayDownload',
+    key: 'dyReplayDownload',
     group: 'other',
     label: '直播回放下载',
-    desc: '下载抖音直播复盘或小红书运营版大屏的回放。',
-    note: '小红书请在已结束场次的流量页下载。',
+    desc: '下载本场抖音直播回放，合成一个 MP4。',
+    note: '在抖音直播复盘页点按钮下载。',
     default: true,
-    pages: ['replayPage', 'xhsReplayPage'],
-    platforms: ['dy', 'xhs']
+    pages: ['replayPage'],
+    platforms: ['dy']
+  },
+  {
+    /* 直播回放下载 · 小红书（2026-12-13 从共用开关拆出，理由见上一条注释）。
+     *
+     * 作用页：小红书运营版直播大屏的「流量」页，只对**已结束**场次出现。
+     * 与抖音共用 src/replay/* 的下载流程与落盘逻辑，平台差异只有三处：
+     * 按钮位置（播放器右侧）、限速提示文案、文件名前缀「小红书_…」。
+     * 分组同样放「其他」：这套页面结构不属于小红书中控台的商品/在售两卡。 */
+    key: 'xhsReplayDownload',
+    group: 'other',
+    label: '直播回放下载',
+    desc: '下载本场小红书直播回放，合成一个 MP4。',
+    note: '在已结束场次的流量页下载。',
+    default: true,
+    pages: ['xhsReplayPage'],
+    platforms: ['xhs']
   },
   {
     key: 'servicePlatformJump',
@@ -1215,20 +1238,35 @@ var DYC_FLAGS_META = [
    * ★ 位置:排在表尾(2026-11-08 用户定:弹窗里**最新的排最下面**,
    *   以后新加功能一律追加到 DYC_FLAGS_META 末尾,不要往中间插)。 */
   {
-    key: 'goodsImagePaste',
+    key: 'dyGoodsImagePaste',
     /* 分组:2026-11-12 用户定「这个功能放到【其他】里面去」(原在「通用」)。
-     * 为什么给平台豁免:「其他」组只归抖音侧,而本功能两个平台都要用
-     *   (pages 含 wxGoodsEdit)。只改 group 会让微信段弹窗里这一行整条消失
-     *   —— 开关仍默认开、功能照跑,用户却没有关它的入口。
-     * 所以另挂 platforms:它不随分组显隐,自己声明在两个平台都露。
-     * 详见 src/popup/popup.js 的 applyPlatform()。 */
+     * 「其他」组只归抖音侧，所以这一行自带 platforms:['dy']，不随分组显隐
+     * （详见 src/popup/popup.js 的 applyPlatform()）。
+     *
+     * ★ 2026-12-13 用户令：开关独立到平台 —— 抖音、微信各一枚，互不影响。
+     *   共用的是代码（goods-image-paste.js 按 hostname 走各自入口），
+     *   不是开关。老存档的旧键 goodsImagePaste 由 dycNormalizeFlags 一次搬到
+     *   两个新键；内容脚本仍认旧键兜底（见 goods-image-paste.js 的 pasteFlagOn）。 */
     group: 'other',
-    platforms: ['dy', 'wx'],
+    platforms: ['dy'],
     label: '粘贴图片',
     desc: '在上传入口和商详工具栏添加「粘贴图片」按钮。',
     note: '无图片或上传失败时提示。',
     default: true,
-    pages: ['goodsEdit', 'wxGoodsEdit']
+    pages: ['goodsEdit']
+  },
+  {
+    key: 'wxGoodsImagePaste',
+    /* 粘贴图片 · 微信小店（2026-12-13 从共用开关拆出，理由见上一条注释）。
+     * 作用页只有微信商品表单；入口取法与抖音不同（micro-app 里的隐藏 input），
+     * 但读剪贴板、塞图片这套动作是同一份代码。 */
+    group: 'other',
+    platforms: ['wx'],
+    label: '粘贴图片',
+    desc: '在商品图片上传框旁添加「粘贴图片」按钮。',
+    note: '无图片或上传失败时提示。',
+    default: true,
+    pages: ['wxGoodsEdit']
   },
   {
     key: 'fabricSmartFill',
@@ -1555,7 +1593,7 @@ var DYC_FLAGS_META = [
     group: 'wxChannels',
     label: '中控台布局设置',
     desc: '在页面右上角切换视频号中控台布局。',
-    note: '三档：原生、抖音、极简。',
+    note: '三档：原生、常规、极简。',
     default: true,
     pages: ['wxChannelsPlatform']
   },
@@ -1719,13 +1757,16 @@ var DYC_FLAGS_META = [
      *   —— 用户 2026-12-12 明确纠正：「不要在我的功能上面写这些东西」。
      * 两级闸门：本开关只管「装不装」；装进来之后按钮仍是「暂停」橙灯，
      *   要在评论卡上手动点「开启」才真的开始回。状态有记忆。
-     * 内容库一套两用：填关键词 = 自动回复，留空 = 常用语（只预填不发送）。
+     * 一条内容一张卡：关键词（空格隔开）+ 一段回话，左边勾上才自动回；
+     *   点那句回话就填进输入框，只填不发。改内容走底栏统一的「编辑」，
+     *   点「完成」才存、点「取消」全不作数。没有关键词就只当手动话术。
+     * 面板三页：自动回复 / 黑名单 / 日志。黑名单按名字，不猜「像不像自己人」。
      * 只存本地、绝不云同步；自动回复一律楼中楼，找不到回复入口整条放弃。 */
     key: 'liveKeywordReply',
     group: 'wxChannels',
     label: '回评助手',
-    desc: '按关键词自动回复直播评论，关键词留空就是常用语。',
-    note: '15 秒内同人只回一次；留空关键词即常用语。',
+    desc: '按关键词自动回复直播评论；点哪条就填进输入框，改完自己发。',
+    note: '同人 15 秒一回；改内容点「编辑」，完成才存。',
     default: false,
     pages: ['wxChannelsPlatform']
   }
@@ -1822,6 +1863,27 @@ function dycNormalizeFlags(stored) {
   if (!stored || stored.servicePlatformJump === undefined) {
     out.servicePlatformJump = out.liveScreenJump !== false && out.liveDetailJump !== false;
   }
+  /* 2026-12-13 用户令：开关独立单位是「功能 × 平台」，原来一个开关管两个平台的
+   * 功能已全部拆成一平台一键（直播回放下载、粘贴图片）。老存档里只有旧键，
+   * 这里负责把旧值搬过去 —— 不搬的话，用户明确关掉的功能会在升级后自己开回来。
+   * 规则是**逐键补缺**（不是「一次性整体迁」）：
+   *   · 新键已经存过值 → 以新键为准，绝不被旧键覆盖；
+   *   · 新键还没存过 → 用旧值填上。
+   *   逐键的必要性：用户升级后只拨了抖音那一枚，stg 里就只有 dyXxx 一个键；
+   *   若按「任一存在就整体跳过」，小红书那枚会回默认开，等于偷偷把用户关掉的功能打开。
+   *   · 旧键保留不删 —— 降级回旧版本时还读得到；内容脚本也有旧键兜底。
+   * 这里只算读取结果，不写回存储：缺失的新键会一直由旧值兜底，语义一致。 */
+  var LEGACY_PLATFORM_SPLIT = [
+    ['replayDownload', ['dyReplayDownload', 'xhsReplayDownload']],
+    ['goodsImagePaste', ['dyGoodsImagePaste', 'wxGoodsImagePaste']]
+  ];
+  LEGACY_PLATFORM_SPLIT.forEach(function (pair) {
+    var oldKey = pair[0];
+    if (!stored || stored[oldKey] === undefined) return;
+    pair[1].forEach(function (k) {
+      if (stored[k] === undefined) out[k] = stored[oldKey];
+    });
+  });
   /* forceOn(2026-11-17):标了这个字段的开关**恒定开启** —— 不管存档写过什么。
    * 放在归一化层而不是各功能里,是为了「一处判据」:
    *   dycReadFlags(内容脚本)和 dycReadAllFlags(弹窗)都走这里,
@@ -2495,6 +2557,7 @@ var DYC_DIAG_WIDGET_NAMES = {
   '#dyb-nav-box': '导航盒子',
   '#dyb-status-bar': '状态条',
   '#dyb-debug-panel': '调试面板',
+  '#dyb-debug-ball': '调试圆球',
   '#dyc-search-fab': '实体搜索按钮',
   '#dyc-search-pill': '胶囊搜索框',
   '#dyc-omni-shell': '全能搜索外壳',

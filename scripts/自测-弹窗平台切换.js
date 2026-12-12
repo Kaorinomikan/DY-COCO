@@ -162,11 +162,12 @@ console.log('\n【二】微信侧两个新功能：必须落在 wx 组里');
     assert.ok((meta.pages || []).indexOf('wxGoodsList') !== -1, key + ' 的作用页应含 wxGoodsList');
   });
 });
-/* 可见性的**唯一口径**（2026-11-12 起分两级）：分组归属 ∪ 单行 platforms。
-   凡是「某平台看得见某开关」的断言都走这里，别各写一套 ——
-   两套口径一旦分家，就会出现「测试说看得见、弹窗里却没有」。 */
+/* 可见性的**唯一口径**（与 popup.js 的 applyPlatform 一致，2026-12-13 修正）：
+   声明了 platforms 的行**只认它自己的名单**，与分组归属无关；
+   没声明的才跟着分组走。旧写法是「分组 ∪ 白名单」，那是 2026-11-12 那套
+   「白名单只做加分」时代的语义 —— 开关按平台独立之后，白名单就是独占名单。 */
 const visibleKeys = (pid) => META.filter((m) => !m.hidden && !m.inFooter &&
-  (groupsOf(pid).indexOf(m.group) !== -1 || (m.platforms || []).indexOf(pid) !== -1)
+  (m.platforms ? m.platforms.indexOf(pid) !== -1 : groupsOf(pid).indexOf(m.group) !== -1)
 ).map((m) => m.key);
 
 check('微信平台下确实有可显示的开关（不是空组）', () => {
@@ -174,31 +175,41 @@ check('微信平台下确实有可显示的开关（不是空组）', () => {
   assert.ok(wxKeys.length >= 2, '微信平台应至少 2 个开关，实际 ' + wxKeys.length);
 });
 
-console.log('\n【二·五】「其他」组里的跨平台开关（用户 2026-11-12 定）');
-check('粘贴图片排在「其他」组（用户要求从「通用」搬过来）', () => {
-  const meta = META.filter((m) => m.key === 'goodsImagePaste')[0];
-  assert.ok(meta, 'DYC_FLAGS_META 里没有 goodsImagePaste');
-  assert.equal(meta.group, 'other', 'group 应为 other，实际 ' + meta.group);
+console.log('\n【二·五】跨平台功能：开关按平台独立（2026-12-13 用户令）');
+check('粘贴图片拆成抖音、微信两枚开关，各自只出现在自己的平台段', () => {
+  const dyMeta = META.filter((m) => m.key === 'dyGoodsImagePaste')[0];
+  const wxMeta = META.filter((m) => m.key === 'wxGoodsImagePaste')[0];
+  assert.ok(dyMeta && wxMeta, 'DYC_FLAGS_META 里缺 dyGoodsImagePaste / wxGoodsImagePaste');
+  assert.equal(dyMeta.group, 'other', '抖音那枚应留在「其他」组');
+  assert.equal(Array.from(dyMeta.platforms || []).join(','), 'dy', '抖音那枚只能声明 dy');
+  assert.equal(Array.from(wxMeta.platforms || []).join(','), 'wx', '微信那枚只能声明 wx');
+  assert.ok(visibleKeys('dy').includes('dyGoodsImagePaste'), '抖音段看不到粘贴图片');
+  assert.ok(visibleKeys('wx').includes('wxGoodsImagePaste'), '微信段看不到粘贴图片');
+  assert.ok(!visibleKeys('dy').includes('wxGoodsImagePaste'), '微信那枚串到抖音段了');
+  assert.ok(!visibleKeys('wx').includes('dyGoodsImagePaste'), '抖音那枚串到微信段了');
 });
-check('「其他」组只归抖音 ⇒ 这一行必须自带 platforms，否则微信段整行消失', () => {
-  const meta = META.filter((m) => m.key === 'goodsImagePaste')[0];
+check('「其他」组只归抖音 ⇒ 微信那枚靠自己的 platforms 露出来', () => {
   assert.ok(groupsOf('dy').indexOf('other') !== -1, '前提变了：「其他」组不再归抖音');
-  assert.equal(groupsOf('wx').indexOf('other'), -1, '前提变了：「其他」组若也归微信，这行白名单就多余了');
-  assert.equal(Array.from(meta.platforms || []).sort().join(','), 'dy,wx',
-    '粘贴图片应在两个平台都可见，实际 ' + (meta.platforms || []).join(','));
-  assert.ok(visibleKeys('dy').indexOf('goodsImagePaste') !== -1, '抖音段看不到它');
-  assert.ok(visibleKeys('wx').indexOf('goodsImagePaste') !== -1, '微信段看不到它');
+  assert.equal(groupsOf('wx').indexOf('other'), -1, '前提变了：「其他」组若也归微信，白名单就多余了');
 });
 check('白名单是逐行的：不给「其他」组的抖音专属功能带进微信', () => {
   const wxKeys = visibleKeys('wx');
-  ['hideElements', 'replayDownload', 'servicePlatformJump'].forEach((key) => {
+  ['hideElements', 'dyReplayDownload', 'servicePlatformJump'].forEach((key) => {
     assert.equal(wxKeys.indexOf(key), -1, key + ' 不该出现在微信段');
   });
 });
-check('回放下载开关在抖音和小红书上都可用', () => {
-  assert.ok(visibleKeys('dy').includes('replayDownload'));
-  assert.ok(visibleKeys('xhs').includes('replayDownload'));
+check('回放下载按平台各一枚：抖音段只有 dy，小红书段只有 xhs', () => {
+  assert.ok(visibleKeys('dy').includes('dyReplayDownload'));
+  assert.ok(!visibleKeys('dy').includes('xhsReplayDownload'));
+  assert.ok(visibleKeys('xhs').includes('xhsReplayDownload'));
+  assert.ok(!visibleKeys('xhs').includes('dyReplayDownload'));
   assert.ok(!visibleKeys('xhs').includes('servicePlatformJump'));
+});
+check('没有任何开关同时管两个平台（闸门同款断言，这边也留一条）', () => {
+  META.forEach((m) => {
+    if (m.hidden || !m.platforms) return;
+    assert.ok(m.platforms.length <= 1, m.key + ' 同时声明了 ' + m.platforms.join('+'));
+  });
 });
 console.log('\n【二·六】回放续传：从菜单隐藏 + 恒定开启（2026-11-17 用户定）');
 /* 用户原话:「这个菜单按钮从菜单隐藏，功能不要删」，随后补一句
@@ -258,7 +269,11 @@ check('平台初始化与切换保留子面板折叠态，只有点名字才展�
   w.chrome = { storage: { local: { set() {} } } };
   w.platformInfo = (id) => PLATS.find((p) => p.id === id);
   w.updatePlatformUI = () => {};
-  w.eval('const FLAG_META_BY_KEY = { hideElements: {} }; let currentPlatform; let platInitDone; const PLAT_STORE_KEY = "test";\n' +
+  /* 桩里补 platformTextPins 与 applyRowText：2026-12-13 起 applyPlatform 末尾会
+     按平台换文案（直播回放下载这类行各平台各说各的）。这里是空注册表，
+     换文案的逻辑不参与本节断言（它由 scripts/自测-菜单文案平台隔离.js 专门守）。 */
+  w.eval('const FLAG_META_BY_KEY = { hideElements: {} }; const platformTextPins = {};' +
+    ' function applyRowText() {} let currentPlatform; let platInitDone; const PLAT_STORE_KEY = "test";\n' +
     bodyOf(js, 'attachSubPanelToggle') + '\n}\n' + bodyOf(js, 'applyPlatform') + '\n}');
   const row = w.document.querySelector('[data-flag-row]');
   const el = w.document.querySelector('[data-flag-panel]');
@@ -434,7 +449,9 @@ check('回放入口用新标签页打开复盘页，点击不改变开关', () =
   win.hasSubPanel = () => false;
   win.attachHelpBadge = () => {};
   const buildRow = win.eval('(' + bodyOf(js, 'buildToggleRow') + '\n})');
-  const meta = META.find((m) => m.key === 'replayDownload');
+  /* 2026-12-13 起只有抖音那一行挂复盘页入口（键名 dyReplayDownload）；
+     小红书那枚是另一个开关，指向的是运营版大屏自己的流量页。 */
+  const meta = META.find((m) => m.key === 'dyReplayDownload');
   const { row, input } = buildRow(meta);
   const link = row.querySelector('a');
   assert.ok(link, '回放行应有网页入口');

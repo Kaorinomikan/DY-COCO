@@ -156,7 +156,12 @@
   var cartEl = null, cartWrap = null, chainEls = [], coreEl = null, giftEl = null, sideEl = null;
   var audienceEl = null, commentEl = null;      // 要互换位置的两张卡
   var audienceHome = null, commentHome = null; // 它们的老家，用于还原
-  var host = null, shadow = null, wrapEl = null, segEl = null;
+  var host = null, shadow = null, wrapEl = null, segEl = null, pillEl = null;
+  /* 滑块（2026-12-13 用户：三档各有底色，滑动时形变、相互带动）：
+   *   pillLast 记上一次落位，用来判断「真换档才表演」以及拉伸方向/幅度；
+   *   pillResize 是窗口尺寸变化时重量的句柄，拆控件时一并摘掉。 */
+  var pillLast = null, pillResize = null;
+  var PILL_BG = { A: '#6f7887', B: '#e8442e', C: '#2b2f38' };  // 原生·灰 / 常规·红 / 极简·墨
   var obs = null, churnTimer = 0, routeTimer = 0, lastHref = '';
   var lastNote = '';
   var lastGate = '';           // findColumns 最近一次「为什么不认」，进诊断报告
@@ -1142,18 +1147,39 @@
       '.wrap{position:relative;display:flex;align-items:center;',
       'font:12px/1.4 -apple-system,BlinkMacSystemFont,"Microsoft YaHei",sans-serif;color:#1f2329}',
       /* —— 三档分段滑块（椭圆胶囊）—— */
-      '.seg{display:flex;align-items:stretch;height:32px;padding:2px;box-sizing:border-box;',
+      '.seg{position:relative;display:flex;align-items:stretch;height:32px;padding:2px;box-sizing:border-box;',
       'background:#e9edf2;border:1px solid #d5dae2;border-radius:16px;',
-      'box-shadow:0 4px 14px rgba(20,25,35,.10);user-select:none}',
-      '.it{display:flex;align-items:center;justify-content:center;min-width:44px;padding:0 10px;',
+      'box-shadow:0 2px 8px rgba(20,25,35,.08);user-select:none;',
+      '-webkit-tap-highlight-color:transparent}',
+      /* 滑块本体（2026-12-13）：绝对定位的胶囊，每档一个底色，移动时拉伸回弹。
+       * 用户令：切换时的方块阴影要消掉 —— pill 不再投影，只留纯色块。 */
+      '.pill{position:absolute;top:2px;left:2px;height:calc(100% - 4px);width:0;border-radius:14px;',
+      'background:#6f7887;pointer-events:none;opacity:0;',
+      'transition:left .42s cubic-bezier(.26,.86,.24,1),width .42s cubic-bezier(.26,.86,.24,1),',
+      'background-color .4s ease,opacity .2s ease;will-change:transform,left,width}',
+      '.pill.stretch{animation:pillStretch .56s cubic-bezier(.25,.9,.3,1)}',
+      '@keyframes pillStretch{0%{transform:scaleX(1)}30%{transform:scaleX(var(--st,1.12))}',
+      '66%{transform:scaleX(.985)}100%{transform:scaleX(1)}}',
+      '.it{position:relative;z-index:1;display:flex;align-items:center;justify-content:center;min-width:44px;padding:0 10px;',
       'border-radius:14px;cursor:pointer;font-size:11.5px;font-weight:600;color:#5b6472;',
-      'letter-spacing:1px;transition:background .15s,color .15s,box-shadow .15s;outline:none}',
+      'letter-spacing:1px;transition:color .22s ease,background .15s ease;outline:none;',
+      '-webkit-tap-highlight-color:transparent}',
+      /* 点档时浏览器给的焦点框也是方块，一并关掉 */
+      '.it:focus,.it:focus-visible,.it:active{outline:none;box-shadow:none}',
       '.it:hover{color:#1f2329;background:rgba(255,255,255,.55)}',
-      '.it.on{background:#e8442e;color:#fff;box-shadow:0 2px 6px rgba(232,68,46,.35)}',
-      '.it.on:hover{background:#e8442e;color:#fff}',
+      '.it.on{background:transparent;color:#fff;box-shadow:none}',
+      '.it.on:hover{background:transparent;color:#fff}',
+      /* 被滑块擦过的中间档：塌一下再弹回来 */
+      '.it.pass{animation:itPass .5s ease}',
+      '@keyframes itPass{0%{transform:scale(1);background:rgba(31,35,41,0)}',
+      '40%{transform:scale(.95);background:rgba(31,35,41,.14)}100%{transform:scale(1);background:rgba(31,35,41,0)}}',
+      /* 落位的档被顶一下 */
+      '.it.bump{animation:itBump .46s cubic-bezier(.3,.9,.3,1)}',
+      '@keyframes itBump{0%{transform:scale(1)}45%{transform:scale(.966)}100%{transform:scale(1)}}',
       '</style>',
       '<div class="wrap" id="wrap">',
       '  <div class="seg" id="seg" role="radiogroup" aria-label="中控台布局">',
+      '    <span class="pill" id="pill" aria-hidden="true"></span>',
       '    <div class="it" data-k="A" role="radio" tabindex="0">原生</div>',
       '    <div class="it" data-k="B" role="radio" tabindex="0">常规</div>',
       '    <div class="it" data-k="C" role="radio" tabindex="0">极简</div>',
@@ -1163,6 +1189,7 @@
 
     wrapEl = shadow.getElementById('wrap');
     segEl = shadow.getElementById('seg');
+    pillEl = shadow.getElementById('pill');
 
     /* —— 点哪个档立刻切哪个档（写存储，重启/切页都记得住）—— */
     function setPreset(k) {
@@ -1186,7 +1213,82 @@
 
     document.body.appendChild(host);
     if (typeof dycOverlayGuard !== 'undefined' && dycOverlayGuard) dycOverlayGuard.bind(host);
+    /* 页面缩放 / 视口变化时滑块要跟着重新对位，不能停在老坐标 */
+    if (!pillResize) {
+      pillResize = function () { placePill(active ? preset : '', false); };
+      window.addEventListener('resize', pillResize);
+    }
     refreshUI();
+  }
+
+  /* ---------- 滑块落位（2026-12-13 用户：三档各有底色，滑动时相互带动） ----------
+   *   · k 为空 ⇒ 控件在、但还没接管三列（三档都不亮），滑块先隐掉；
+   *   · 真换档才表演：按距离拉伸 → 途经的档依次塌陷 → 落位回弹 → 目标被顶一下；
+   *   · 同一档重绘（churn 每 300ms 会刷一次 UI）只静默对齐，不许反复抽搐。 */
+  function placePill(k, allowAnim) {
+    if (!pillEl || !segEl) return;
+    var its = segEl.querySelectorAll('.it');
+    var target = null;
+    for (var i = 0; i < its.length; i++) {
+      if (k && its[i].getAttribute('data-k') === k) { target = its[i]; break; }
+    }
+    if (!target) { pillEl.style.opacity = '0'; pillLast = null; return; }
+
+    var left = target.offsetLeft || 0;
+    var width = target.offsetWidth || 0;
+    var moved = !!(allowAnim && pillLast && pillLast.k !== k);
+    var dirRight = pillLast ? (left > pillLast.left) : true;
+    var dist = pillLast ? Math.abs(left - pillLast.left) : 0;
+
+    if (moved) {
+      pillEl.style.setProperty('--st', (1 + Math.min(dist / 260, 0.18)).toFixed(3));
+      pillEl.style.transformOrigin = dirRight ? 'left center' : 'right center';
+      pillEl.classList.remove('stretch');
+      void pillEl.offsetWidth;
+      pillEl.classList.add('stretch');
+      passItems(its, k);
+      setTimeout(function () { bumpItem(target); }, 340);
+    }
+
+    if (!allowAnim) pillEl.style.transition = 'none';
+    pillEl.style.left = left + 'px';
+    pillEl.style.width = width + 'px';
+    pillEl.style.backgroundColor = PILL_BG[k] || PILL_BG.A;
+    pillEl.style.opacity = '1';
+    if (!allowAnim) { void pillEl.offsetWidth; pillEl.style.transition = ''; }
+
+    pillLast = { left: left, width: width, k: k };
+  }
+
+  /** 滑块从旧档滑到新档，途经的档依次塌一下再弹起 */
+  function passItems(its, k) {
+    var from = -1, to = -1;
+    for (var i = 0; i < its.length; i++) {
+      var key = its[i].getAttribute('data-k');
+      if (pillLast && key === pillLast.k) from = i;
+      if (key === k) to = i;
+    }
+    if (from < 0 || to < 0) return;
+    var step = to > from ? 1 : -1;
+    for (var j = from + step; j !== to; j += step) {
+      (function (el, delay) {
+        setTimeout(function () {
+          el.classList.remove('pass');
+          void el.offsetWidth;
+          el.classList.add('pass');
+          setTimeout(function () { el.classList.remove('pass'); }, 520);
+        }, delay);
+      })(its[j], Math.abs(j - from) * 82);
+    }
+  }
+
+  /** 滑块落位时把目标档顶一下 */
+  function bumpItem(el) {
+    if (!el) return;
+    el.classList.remove('bump');
+    void el.offsetWidth;
+    el.classList.add('bump');
+    setTimeout(function () { el.classList.remove('bump'); }, 480);
   }
 
   function refreshUI() {
@@ -1199,12 +1301,14 @@
       it.classList.toggle('on', on);
       try { it.setAttribute('aria-checked', on ? 'true' : 'false'); } catch (e) { /* ignore */ }
     }
+    placePill(active ? preset : '', true);
   }
 
   function removeUI() {
     if (host && typeof dycOverlayGuard !== 'undefined' && dycOverlayGuard) dycOverlayGuard.unbind(host);
+    if (pillResize) { try { window.removeEventListener('resize', pillResize); } catch (e) { /* ignore */ } pillResize = null; }
     try { if (host && host.parentNode) host.parentNode.removeChild(host); } catch (e) { /* ignore */ }
-    host = null; shadow = null; wrapEl = null; segEl = null;
+    host = null; shadow = null; wrapEl = null; segEl = null; pillEl = null; pillLast = null;
   }
 
   /* ---------- 观察与路由 ---------- */

@@ -319,6 +319,17 @@ async function main() {
     assert.ok(itOf('C').classList.contains('on'));
     assert.ok(!itOf('B').classList.contains('on'), '切到 C 后 B 段高亮要摘掉');
 
+    /* 2026-12-13 用户令：三档共用一个滑动胶囊，**每档底色都不一样** */
+    const pill = sh.getElementById('pill');
+    assert.ok(pill, '三档共用的滑块本体（#pill）必须在');
+    const bg = () => String(pill.style.backgroundColor || '');
+    click(itOf('C')); const bgC = bg();
+    click(itOf('B')); const bgB = bg();
+    click(itOf('A')); const bgA = bg();
+    assert.ok(bgA && bgB && bgC, '滑块每一档都要有底色，实际 ' + [bgA, bgB, bgC].join(' / '));
+    assert.ok(bgA !== bgB && bgB !== bgC && bgA !== bgC,
+      '三档滑块底色必须互不相同，实际 ' + [bgA, bgB, bgC].join(' / '));
+
     assert.equal(sh.querySelector('.menu'), null, '不许再有下拉菜单');
     win.close();
   });

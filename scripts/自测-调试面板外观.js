@@ -29,15 +29,19 @@ assert.deepEqual(Array.from(root.querySelectorAll('.btns button'), b => b.id), [
 // 按钮少了不等于能力少了 —— 合并后点一次同时带走两段（断言在按钮文案上，
 // 防止有人只删按钮、把页面结构那半条链路一起丢了还以为正常）。
 assert.equal(root.querySelector('#dyb-debug-report').textContent, '复制诊断信息');
-// 2026-12-11：收起按钮改用**向下**的矢量图标。原来靠 content:'\2304'（字符 ⌄）拼箭头，
-// 字符来自 Symbol 区，回退字体一变就歪，用户看到的是「一截下滑的箭头」。
+// 2026-12-13：收起按钮箭头改成**向左**（与「收回左侧圆球」同向），仍是矢量图标。
+// 早先靠 content:'\2304'（字符 ⌄）拼箭头，字符来自 Symbol 区，回退字体一变就歪。
 assert.ok(!/\\2304/.test(source), '收起按钮不应再用字符箭头');
 assert.ok(root.querySelector('.head .close svg path'), '收起按钮应有矢量箭头');
-// 开合动效（2026-12-11 二次修订）：只淡入淡出，**不许有任何位移**。
-//  上一版收起时往下沉（translateY），用户说像一块东西掉下去，明确「不要下坠」。
-//  断言钉在「模板里不能出现 translateY」上 —— 谁再往里加位移动效，这里先红。
-assert.ok(/@keyframes dyb-panel-in/.test(source), '缺少展开动效');
+// 开合动效（2026-12-13 起）：以左侧中线为原点横向展开 / 收回，**仍不许纵向位移**。
+//  起点 .is-entering（淡入 + 从左侧 14px 归位 + 0.96→1）→ .is-in（终态）；
+//  收起走同一条路径反向（.is-closing，比开更快）。
+//  断言钉在「不能出现 translateY」上 —— 用户 2026-12-11 否掉过「下坠」。
+assert.ok(/\.panel\.is-entering\s*\{[^}]*opacity:\s*0[^}]*translateX\(-14px\)/.test(css[1]),
+  '缺少展开起点');
+assert.ok(/\.panel\.is-in\s*\{[^}]*opacity:\s*1/.test(css[1]), '缺少展开终态');
 assert.ok(/\.panel\.is-closing/.test(source), '缺少收起动效');
+assert.ok(!/dyb-panel-in/.test(source), '旧的「落进盒子」动效应随交互一起作废');
 assert.ok(!/translateY/.test(css[1]), '开合动效不许带位移（用户明确不要下坠）');
 const log = root.querySelector('#dyb-debug-log');
 context.log = log;

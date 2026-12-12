@@ -158,10 +158,23 @@
     return /^\d+$/.test(id || '') ? id : '';
   }
 
+  /* 开关按平台独立（2026-12-13 用户令）：
+   *   抖音页只认 dyReplayDownload，小红书页只认 xhsReplayDownload。
+   *   没有对应新键时退回旧键 replayDownload —— 覆盖两种现场：
+   *   ① 老存档尚未经 dycNormalizeFlags 迁移；
+   *   ② 离线自测只注入了旧键。
+   * 一旦新键存在就以新键为准，绝不让旧键盖掉用户在新开关上的选择。 */
+  function flagOn(kind) {
+    var key = kind === 'xhs' ? 'xhsReplayDownload' : 'dyReplayDownload';
+    if (flags[key] !== undefined) return flags[key] !== false;
+    return flags.replayDownload !== false;
+  }
+
   function enabled() {
-    if (flags.replayDownload === false) return false;
     var kind = pageKind();
-    return kind === 'xhs' ? !!(xhsRoomId() && xhsSessionHeader()) : !!kind;
+    if (!kind) return false;
+    if (!flagOn(kind)) return false;
+    return kind === 'xhs' ? !!(xhsRoomId() && xhsSessionHeader()) : true;
   }
 
   /* ==========================================================
@@ -1926,7 +1939,9 @@
 
   dycReadFlags().then(function (f) {
     flags = f;
-    var on = flags.replayDownload !== false;
+    // 初始态按**当前页面所属平台**的那个开关算（见 flagOn）：
+    // 抖音复盘页读 dyReplayDownload，小红书运营版大屏读 xhsReplayDownload。
+    var on = !pageKind() ? false : flagOn(pageKind());
     // 初始态在这里记下来：否则 prevOn 一直是 null，页面加载后**第一次**
     // 拨开关会被当成「首次读」而静默（回声被吃掉，用户以为没生效）。
     if (prevOn === null) prevOn = on;
@@ -1942,11 +1957,13 @@
       if (flags.replayResume === false) state.control.resume();
       else state.control.refresh();
     }
-    var now = flags.replayDownload !== false;
+    // 同上：只看本页所属平台的那枚开关，另一平台的开关拨动与本页无关。
+    var kind = pageKind();
+    var now = kind ? flagOn(kind) : false;
     if (now === prevOn) return;
     var initialized = prevOn !== null;
     prevOn = now;
-    if (!pageKind()) return;
+    if (!kind) return;
     if (initialized) UI.say(now ? '已开启' : '已关闭', 'info', { source: '回放下载' });
     if (now) start();
     else tick();

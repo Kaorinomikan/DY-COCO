@@ -258,6 +258,51 @@ function attachHelpBadge(hostEl, desc, note) {
   return badge;
 }
 
+/* ==========================================================
+ * 按平台换文案（2026-12-13 用户令）
+ *
+ * 背景：有些行声明了 platforms（同一行在几个平台各露一次），但功能其实是
+ * **每个平台各做一份**，不是一枚按钮兼容多个平台。文案里一旦写进别的平台名，
+ * 用户就会以为「点它能跨平台干活」（直播回放下载就是这么被指出来的）。
+ *
+ * 做法：flags.js 里给这类行加
+ *   text: { dy: { label, desc, note }, xhs: { ... } }
+ * 未写的字段沿用默认值。这里只登记挂点（行名的文本节点 + 问号气泡），
+ * 切平台时由 applyPlatform 就地改文本 —— **不重建 DOM**，
+ * 开关值、展开态、滚动位置一律不动。
+ * ========================================================== */
+const platformTextPins = {};
+
+/** 这一行在当前平台该显示的文案；没声明 text 就返回默认值。 */
+function platformTextOf(meta, pid) {
+  const over = (meta && meta.text && meta.text[pid]) || null;
+  if (!over) return { label: meta.label, desc: meta.desc, note: meta.note };
+  return {
+    label: over.label !== undefined ? over.label : meta.label,
+    desc: over.desc !== undefined ? over.desc : meta.desc,
+    note: over.note !== undefined ? over.note : meta.note
+  };
+}
+
+/** 登记一行的文案挂点（只登记声明了 text 的行）。 */
+function pinPlatformText(meta, built) {
+  if (!meta || !meta.key || !meta.text) return;
+  platformTextPins[meta.key] = { meta: meta, labelNode: built.labelNode, badge: built.badge };
+}
+
+/** 把一行换成某平台的文案：行名改文本节点，说明与备注改气泡。 */
+function applyRowText(pin, pid) {
+  const text = platformTextOf(pin.meta, pid);
+  if (pin.labelNode) pin.labelNode.nodeValue = text.label;
+  const pop = pin.badge && typeof pin.badge.querySelector === 'function'
+    ? pin.badge.querySelector('.help-pop') : null;
+  if (!pop) return;
+  const d = pop.querySelector('.pop-desc');
+  const n = pop.querySelector('.pop-note');
+  if (d) { d.textContent = text.desc || ''; d.hidden = !text.desc; }
+  if (n) { n.textContent = text.note || ''; n.hidden = !text.note; }
+}
+
 /**
  * 生成一行开关。
  * 控件 id 统一为 flag-<key>,与元数据键名一一对应。
@@ -297,9 +342,12 @@ function buildToggleRow(meta) {
     row.className = 'toggle-row row--fold';
   }
 
-  name.appendChild(document.createTextNode(meta.label));
+  const labelNode = document.createTextNode(meta.label);
+  name.appendChild(labelNode);
 
-  if (meta.key === 'replayDownload') {
+  /* 复盘页跳转只挂在抖音那一行（2026-12-13 起键名是 dyReplayDownload）：
+   * 它指向 anchor.douyin.com 的复盘页，小红书段没有对应页面可跳。 */
+  if (meta.key === 'dyReplayDownload') {
     const link = document.createElement('a');
     link.className = 'replay-page-link';
     link.href = 'https://anchor.douyin.com/anchor/review';
@@ -312,11 +360,10 @@ function buildToggleRow(meta) {
   }
 
   // 问号徽章(2026-10-16 弹窗减噪;2026-10-18 泛化为通用函数)
-  attachHelpBadge(name, meta.desc, meta.note);
+  const badge = attachHelpBadge(name, meta.desc, meta.note);
 
   // 说明文字(.desc)已移入气泡,不再常显 —— 这是弹窗减噪的最大一处
   left.appendChild(name);
-
   const label = document.createElement('label');
   label.className = 'switch';
   const input = document.createElement('input');
@@ -329,7 +376,8 @@ function buildToggleRow(meta) {
 
   row.appendChild(left);
   row.appendChild(label);
-  return { row: row, input: input, left: left, name: name, caret: caret };
+  // labelNode / badge 一并返回：切平台时按 meta.text 就地换文案（见 applyPlatform）。
+  return { row: row, input: input, left: left, name: name, caret: caret, labelNode: labelNode, badge: badge };
 }
 
 /**
@@ -362,11 +410,12 @@ function buildHostRow(meta) {
   if (meta.key) caret.style.visibility = 'hidden';
   name.appendChild(caret);
 
-  name.appendChild(document.createTextNode(meta.label));
+  const labelNode = document.createTextNode(meta.label);
+  name.appendChild(labelNode);
 
   // 问号徽章(2026-10-18 起一级行也挂 —— 旧版「一级行一律不挂」已废,
   // 因为总闸的说明(例如「只作用于页面滚动链」)同样需要入口)。
-  attachHelpBadge(name, meta.desc, meta.note);
+  const badge = attachHelpBadge(name, meta.desc, meta.note);
 
   // 右侧容器(2026-10-16 修「一级行开关错位」):
   // 原先这个 span 没有任何布局约束,而 .switch 是 <label>(默认 inline)——
@@ -412,7 +461,7 @@ function buildHostRow(meta) {
     });
   }
 
-  return { row: row, input: input, caret: caret, name: name };
+  return { row: row, input: input, caret: caret, name: name, labelNode: labelNode, badge: badge };
 }
 
 /**
@@ -1117,6 +1166,8 @@ function buildFooter() {
 
 function renderFlags() {
   const boxByGroup = {};
+  // 重渲染时旧挂点全部作废（指向已摘掉的节点，留着会改到空气）。
+  Object.keys(platformTextPins).forEach((k) => { delete platformTextPins[k]; });
 
   DYC_FLAG_GROUPS.forEach((g) => {
     const box = document.createElement('div');
@@ -1178,6 +1229,7 @@ function renderFlags() {
     if (meta.foldHost) {
       const built = buildHostRow(meta);
       if (meta.key) flagInputs[meta.key] = built.input;
+      pinPlatformText(meta, built);
       box.appendChild(built.row);
 
       const foldBox = document.createElement('div');
@@ -1210,6 +1262,7 @@ function renderFlags() {
     /* ---- ② 普通开关行 ---- */
     const built = buildToggleRow(meta);
     if (meta.key) flagInputs[meta.key] = built.input;
+    pinPlatformText(meta, built);
 
     // 目标容器:声明 foldGroup 的进折叠区,否则进分组框
     // (2026-10-18:「更多设置」折叠层已取消 —— 它只剩「抓手光标」一项,
@@ -1433,6 +1486,14 @@ function applyPlatform(platId) {
       box.hidden = shownRows === 0 && !(boxOwned && box.dataset.placeholder);
     });
   }
+
+  /* 平台专属文案：切平台就地换（行名 + 问号气泡），不重建 DOM。
+   * 只换在本平台会露出来的行 —— 藏着的行等它露的时候再换也一样。 */
+  Object.keys(platformTextPins).forEach((k) => {
+    const pin = platformTextPins[k];
+    if (pin.meta.platforms && pin.meta.platforms.indexOf(pid) === -1) return;
+    applyRowText(pin, pid);
+  });
 
   const replayLink = root && root.querySelector('.replay-page-link');
   if (replayLink) replayLink.hidden = pid !== 'dy';

@@ -90,6 +90,7 @@ async function exercise(url) {
       assert.ok(!w.dycIsSupportedPage(unsupported), '不接受未授权业务页面：' + unsupported);
     }
     assert.ok(!w.dybDebugPanel.isOpen(), '调试默认关闭、不自动弹面板');
+    assert.ok(!w.document.getElementById('dyb-debug-ball'), '非调试态不出左侧圆球');
     badge.click();
     await new Promise(resolve => w.requestAnimationFrame(resolve));
     assert.ok(w.document.querySelector('.dyb-history.is-open'), url + ' 正常态可打开空消息盒子');
@@ -97,12 +98,15 @@ async function exercise(url) {
     listeners.forEach(cb => cb({ dybDebug: { newValue: true } }, 'local'));
     assert.ok(badge.classList.contains('dyb-badge--debug'), url + ' 打开调试即时变色');
     assert.ok(!w.dybDebugPanel.isOpen(), '开关开启不自动展开');
+
+    // 2026-12-13 用户定：入口换成左侧「调」圆球，点标记只开合消息盒子。
+    const ball = w.document.getElementById('dyb-debug-ball');
+    assert.ok(ball, url + ' 调试态出现左侧圆球');
     badge.click();
-    // 2026-12-11 用户定「消息盒子和调试面板同时弹出」：面板延到下一帧才挂 ——
-    // 那一帧 dialog.js 已把历史盒子 display:flex，能量到展开后的真实高度，
-    // 两个框同一帧画出来。所以这里必须等一帧再断言，且只需一帧。
     await new Promise(resolve => w.requestAnimationFrame(resolve));
-    assert.ok(w.dybDebugPanel.isOpen(), url + ' 点击可打开调试面板');
+    assert.ok(!w.dybDebugPanel.isOpen(), url + ' 点标记只开消息盒子，不弹调试面板');
+    (ball.shadowRoot ? ball.shadowRoot.querySelector('.ball') : ball).click();
+    assert.ok(w.dybDebugPanel.isOpen(), url + ' 点圆球打开调试面板');
     const panel = w.document.querySelector('#dyb-debug-panel');
     const sample = (panel.shadowRoot || panel).querySelector('#dyb-debug-netarm');
     assert.ok(sample && sample.style.display !== 'none', url + ' 调试面板可开启接口取样');
@@ -113,8 +117,17 @@ async function exercise(url) {
     await w.fetch('/api/sample', { method: 'POST', body: '{"test":1}' });
     await new Promise(setImmediate);
     assert.match(w.__DYC_STOCK_PROBE__.reportSection(), /POST .*\/api\/sample.*\[200\]/, url + ' 报告包含本次请求');
+
+    // 2026-12-13 用户定「点面板外自动收起」：mousedown 判外，面板收回、圆球回来。
+    w.document.body.dispatchEvent(new w.MouseEvent('mousedown', { bubbles: true }));
+    await new Promise(resolve => w.setTimeout(resolve, 240));
+    assert.ok(!w.dybDebugPanel.isOpen(), url + ' 点面板外收起');
+    assert.ok(!ball.classList.contains('is-hidden'), url + ' 收起后圆球回到原位');
+    assert.ok(w.document.getElementById('dyb-debug-ball'), url + ' 收起后圆球仍在');
+
     listeners.forEach(cb => cb({ dybDebug: { newValue: false } }, 'local'));
     assert.ok(!w.dybDebugPanel.isOpen(), '关闭调试收起面板');
+    assert.ok(!w.document.getElementById('dyb-debug-ball'), '关闭调试摘掉圆球');
     assert.ok(!badge.classList.contains('dyb-badge--debug'), url + ' 关闭调试恢复普通标记');
     if (url.includes('anchor.douyin.com')) {
       const source = read('src/replay/replay-download.js');

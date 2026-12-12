@@ -341,9 +341,14 @@ async function boot() {
     assert.ok(/groups: \['live', 'shop', 'qc', 'other', 'shared'\]/.test(FLAGS));
   });
   await check('页面判据 qc 排在 shopAll 之前（否则永远只报抖店其他页）', () => {
-    assert.ok(FLAGS.indexOf('qc:\n    /^https:\\/\\/qianchuan') > 0, 'qc 判据缺失');
-    assert.ok(FLAGS.indexOf('qc:\n    /^https:\\/\\/qianchuan') < FLAGS.indexOf('shopAll:'),
-      'qc 必须排在 shopAll 之前');
+    /* 注意两件事，缺一条就会假报「qc 判据缺失」：
+       ① 换行不写死（Windows 工作副本是 CRLF）；
+       ② 判据里的 \/ 是**字面反斜杠**（源码就是 /^https:\/\/…/），
+          正则里要写成 \\\/，不能写成 \/。
+       语义不变：qc 判据必须在，而且要排在 shopAll 前面。 */
+    const qcAt = FLAGS.search(/qc:\s*\/\^https:\\\/\\\/qianchuan/);
+    assert.ok(qcAt > 0, 'qc 判据缺失');
+    assert.ok(qcAt < FLAGS.indexOf('shopAll:'), 'qc 必须排在 shopAll 之前');
   });
   await check('manifest 为千川单独注入，item-code.js 在 qc-goods.js 之前', () => {
     const entry = MANIFEST.content_scripts.find((c) =>

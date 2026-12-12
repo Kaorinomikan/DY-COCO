@@ -196,18 +196,22 @@
   var CL_PLAT = {
     dy: { name: '抖音', color: '#222633', bg: '#f2f3f5', icon: '../../icons/platforms/dy.png' },
     wx: { name: '微信', color: '#18a967', bg: '#e9f8f0', icon: '../../icons/platforms/wx.png' },
-    xhs: { name: '小红书', color: '#ef3457', bg: '#ffeced', icon: '../../icons/platforms/xhs.png' }
+    xhs: { name: '小红书', color: '#ef3457', bg: '#ffeced', icon: '../../icons/platforms/xhs.png' },
+    // 通用 / 其他:非单一平台的中性标记,灰底四点阵图标,与三个平台标签同一套形态
+    all: { name: '通用', color: '#4e5969', bg: '#f2f3f5', icon: '../../icons/platforms/all.png' },
+    other: { name: '其他', color: '#4e5969', bg: '#f2f3f5', icon: '../../icons/platforms/all.png' }
   };
 
-  /** 要点前缀的平台小标签;没有平台(通用 / 认不出)返回空串。 */
+  /** 要点前缀的平台小标签；没标平台(旧日志)也归「通用」,不再留裸圆点。 */
   function clPlatHtml(plat) {
-    var p = CL_PLAT[plat];
-    if (!p) return '';
+    var p = CL_PLAT[plat] || CL_PLAT.all;
     return '<span class="cl-plat" style="color:' + p.color + ';background:' + p.bg + '"><img src="'
       + p.icon + '" alt="">' + p.name + '</span>';
   }
 
-  /** 这一版涉及哪些平台(版本号后面的小图标),固定按 微信 → 抖音 → 小红书 排。 */
+  /** 这一版涉及哪些平台(版本号后面的小图标),固定按 微信 → 抖音 → 小红书 排。
+      只认这三个真平台:通用/其他不指明是哪个站,混进去会被当成第四个平台;
+      没标平台的旧日志也不进这排(2026-12-10 口径:不猜平台)。 */
   function clPlatSet(r) {
     var plats = (r.notes && r.notes.plats) || [];
     var out = [];

@@ -1391,11 +1391,17 @@ function parseNewsMd(text) {
   return DYC_GITEE.parseReleaseNotes(text);
 }
 
-/** 平台标签用的名字与配色,同更新日志面板;本页是扩展页面,图标直接用包内路径。 */
+/** 平台标签用的名字与配色,同更新日志面板;本页是扩展页面,图标用包内路径。
+ *  这里的相对路径以 src/update/update.html 为基准 —— 图标在扩展根的 icons/ 下,
+ *  必须写 ../../icons(2026-12-13 修:原来写 ../icons 指到 src/icons,整排图标全 404,
+ *  更新页只见文字不见图标)。 */
 const NEWS_PLAT = {
-  dy: { name: '抖音', color: '#222633', bg: '#f2f3f5', icon: '../icons/platforms/dy.png' },
-  wx: { name: '微信', color: '#18a967', bg: '#e9f8f0', icon: '../icons/platforms/wx.png' },
-  xhs: { name: '小红书', color: '#ef3457', bg: '#ffeced', icon: '../icons/platforms/xhs.png' }
+  dy: { name: '抖音', color: '#222633', bg: '#f2f3f5', icon: '../../icons/platforms/dy.png' },
+  wx: { name: '微信', color: '#18a967', bg: '#e9f8f0', icon: '../../icons/platforms/wx.png' },
+  xhs: { name: '小红书', color: '#ef3457', bg: '#ffeced', icon: '../../icons/platforms/xhs.png' },
+  // 通用 / 其他：非单一平台的中性标记，用灰底四点阵图标，与三个平台标签同一套形态
+  all: { name: '通用', color: '#4e5969', bg: '#f2f3f5', icon: '../../icons/platforms/all.png' },
+  other: { name: '其他', color: '#4e5969', bg: '#f2f3f5', icon: '../../icons/platforms/all.png' }
 };
 
 /** 要点拆成「短标题 + 说明」:开头是 ≤14 字、不含逗号分号的短语才算短标题,其余整句照排。 */
@@ -1425,9 +1431,10 @@ async function renderWhatsNew() {
     const plats = news.plats || [];
     for (const [idx, t] of news.items.entries()) {
       const li = document.createElement('li');
-      const meta = NEWS_PLAT[plats[idx]];
+      // 没标平台的旧条目也归到「通用」：不留一个裸圆点，整列条目标签形态统一
+      const meta = NEWS_PLAT[plats[idx]] || NEWS_PLAT.all;
       if (meta) {
-        // 平台标签(方案 A):图标 + 平台名;通用或认不出平台的不显示
+        // 平台标签(方案 A):图标 + 平台名
         li.className = 'has-plat';
         const tag = document.createElement('span');
         tag.className = 'news-plat';

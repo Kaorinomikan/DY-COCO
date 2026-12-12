@@ -236,7 +236,8 @@ check('新增开关保持加入顺序，后续开关可继续在末尾追加', (
   const keys = win.DYC_FLAGS_META
     .map((m) => m.key)
     .filter(Boolean);
-  const added = ['goodsImagePaste', 'fabricSmartFill', 'wxClearStock', 'replayResume'];
+  /* 2026-12-13：粘贴图片按平台拆成两枚（dy/wx），顺序不变，仍占原来的位置。 */
+  const added = ['dyGoodsImagePaste', 'wxGoodsImagePaste', 'fabricSmartFill', 'wxClearStock', 'replayResume'];
   const start = keys.indexOf(added[0]);
   assert.ok(start >= 0, '已加入的开关不能消失');
   const sequence = keys.slice(start, start + added.length).join(',');

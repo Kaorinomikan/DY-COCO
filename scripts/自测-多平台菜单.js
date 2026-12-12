@@ -15,7 +15,7 @@ function fixture(url, options = {}) {
     virtualConsole: new VirtualConsole().on('jsdomError', e => errors.push(e.message))
   });
   const w = dom.window, d = w.document;
-  const data = { dybLastPlatform: options.last || 'wx', dybFeatures: { goodsImagePaste: false, ...options.features } };
+  const data = { dybLastPlatform: options.last || 'wx', dybFeatures: { wxGoodsImagePaste: false, ...options.features } };
   let tabCallback;
   w.scrollTo = () => {};
   w.matchMedia = () => ({ matches: !!options.reduced });
@@ -126,14 +126,16 @@ async function test(name, fn) { await fn(); passed++; console.log('通过：' + 
     assert.deepEqual(shown.map((el) => el.dataset.gid), ['xhsLive', 'xhsShop', 'other']);
     const crossPlatform = shown.find((el) => el.dataset.gid === 'other');
     const rows = Array.from(crossPlatform.querySelectorAll('[data-flag-row]:not([hidden])'));
-    assert.deepEqual(rows.map((row) => row.dataset.flagRow), ['replayDownload']);
-    const replayLink = rows[0].querySelector('.replay-page-link');
-    assert.equal(replayLink.hidden, true, '小红书不显示抖音复盘链接');
+    // 2026-12-13 起开关按平台独立：小红书段露的是 xhsReplayDownload 那枚，
+    // 不是抖音那枚；复盘页链接只挂在抖音行上，所以这一行不该带链接。
+    assert.deepEqual(rows.map((row) => row.dataset.flagRow), ['xhsReplayDownload']);
+    assert.equal(rows[0].querySelector('.replay-page-link'), null, '小红书那枚不该带抖音复盘链接');
     f.choose('tb'); assert.equal(f.selected(), 'tb'); assert.equal(f.d.getElementById('platform-empty').hidden, false);
     assert.equal(f.d.querySelectorAll('#flags-root > :not([hidden])').length, 0);
     assert(f.d.getElementById('platform-empty-title').textContent.includes('淘宝'));
     f.w.applyPlatform('broken'); assert.equal(f.selected(), 'dy');
-    assert.equal(replayLink.hidden, false, '切回抖音恢复复盘链接');
+    const dyRow = f.d.querySelector('[data-flag-row="dyReplayDownload"]');
+    assert.equal(dyRow.querySelector('.replay-page-link').hidden, false, '切回抖音恢复复盘链接');
     f.close();
   });
   await test('手动切换不写业务开关、不重建功能行与页脚，正文不做透明退场', async () => {
@@ -142,7 +144,7 @@ async function test(name, fn) { await fn(); passed++; console.log('通过：' + 
     const foot = f.d.getElementById('pop-foot');
     f.d.getElementById('platform-trigger').click(); f.choose('dy'); await flush(); f.choose('wx'); await flush();
     assert.deepEqual(Array.from(f.d.querySelectorAll('[data-flag-row]')), rows);
-    assert.equal(f.d.getElementById('pop-foot'), foot); assert.equal(f.data.dybFeatures.goodsImagePaste, false);
+    assert.equal(f.d.getElementById('pop-foot'), foot); assert.equal(f.data.dybFeatures.wxGoodsImagePaste, false);
     assert(f.writes.every(p => !p.dybFeatures));
     assert(!f.animations.some(a => a.el.id === 'flags-root' && a.frames.some(frame => frame.opacity === 0)));
     assert.equal(f.d.getElementById('platform-panel').hidden, true);

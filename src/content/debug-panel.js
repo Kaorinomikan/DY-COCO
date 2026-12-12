@@ -14,23 +14,20 @@
  *   但中控台那组脚本里原本没有 isDebugMode ⇒ typeof 得 'undefined' ⇒ 条件短路 ⇒
  *   该门禁从来没拦住过任何东西。isDebugMode 随本文件进入中控台后,门禁才真正生效。
  *
- * 设计约束:
- *   ① **不自动弹出**(2026-10-18 用户定,取代 2026-10-13 的「面板常驻」)—— 调试模式
- *      开启时只在左下角把标记变橙,黑底日志框**不出现**;首次点左下角标记(消息盒子)
- *      才挂载。理由:调试态常开时那块黑框一直压着页面左下角,看不到也关不掉,
- *      日常操作碍眼。开关打开 ≠ 现在就要看日志。
- *   ② **懒挂载 + 独立常驻** —— 打开后不随消息盒子收起而消失,面板自带「收起」按钮;
- *      点页面空白只收消息盒子,面板不动(用户 2026-10-18 定)。
- *   ③ **不覆盖消息盒子** —— 2026-12-11 用户改口径:面板不再排在盒子右侧,
- *      改成**压在它上面** —— 左对齐、同宽 340px,底边贴着盒子/消息列的最高点。
- *      盒子长高(展开历史盒子、消息条往上摞)面板跟着抬高,永不重叠。
+ * 设计约束(2026-12-13 用户定:左侧「调」悬浮球,取代「点标记弹大窗」):
+ *   ① **进入调试态只出圆球,不弹面板** —— 页面左侧正中挂一枚 44px 白底「调」圆球
+ *      (半嵌:平时露出 30px),没有任何提示性动效;桌面待机完全静止,
+ *      只有鼠标悬停才有位移与光环。开关打开 ≠ 现在就要看日志。
+ *   ② **圆球是唯一入口,收起即回圆球** —— 点球展开面板,面板自带「收起」按钮;
+ *      点面板外任何位置或按 Esc 也收起(点面板内部不收起)。面板不再从消息盒子
+ *      位置弹出、不再与盒子高度联动 —— 两条路径彻底解耦。
+ *   ③ **面板固定贴左中线,不可拖动** —— 左 10px、垂直居中、宽 340px,
+ *      高度上限跟着视口走;取消 2026-11-01 的自由拖动,位置永远可预期。
  *   ④ 固定 px + Shadow DOM 隔离 —— 注入式控件不随页面缩放变大小,也不被页面 CSS 污染
  *   ⑤ 日志双写 —— 面板上实时可见(人看) + 进 __dycDiag 轨迹缓冲(报告带走,AI 看)。
  *      面板未打开期间产生的日志先进内存缓冲(限 200 条),打开时一次性回填 ——
  *      否则「点开之前发生的事」全丢,而恰恰那些是最需要看的。
- *   ⑥ **可自由拖动,但位置不记忆**(2026-11-01 用户定) —— 整条标题栏是手柄,
- *      位置只存本页内存:各页面互相独立(拖动一个不会带动别的),刷新页面或
- *      在弹窗里关掉调试模式都回默认位置;只有「收起再打开」保留位置。
+ *   ⑥ 点左下角标记**只开合消息盒子**,不再顺带打开调试面板。
  *
  * 对外接口(挂到隔离世界的 window,供同组脚本调用):
  *   isDebugMode()          当前是否调试态
@@ -69,26 +66,23 @@
       dybDebugOn = !!(r && r.dybDebug);
       scheduleMark();
 
-      // ⚠️ 这里**不再挂面板**(2026-10-18 用户改口径)。
-      // 原实现在此补一次 boot() 把面板挂出来 —— 用户反馈「开着调试模式时那块
-      // 黑框一直压在页面左下角」,要求「默认不弹,点消息盒子才弹」。
-      // 现在面板由点击标记懒挂载(见 openPanel),此处无须动作。
+      // ⚠️ 这里**只补标记与圆球,不挂面板**。
+      // 进入调试态 ≠ 现在就要看日志:面板仍然要用户点左侧圆球才展开。
+      // 圆球由 scheduleMark → ensureBall 补齐,面板交给 openPanel。
     });
   } catch (e) {
     console.warn('[DYB] 读取调试开关失败,沿用 URL 判定');
   }
 
-  /* ---------- 开关即时生效(2026-10-16;2026-10-18 改「不自动弹」) ----------
+  /* ---------- 开关即时生效(2026-10-16;2026-12-13 改「圆球常驻」) ----------
    * 弹窗拨开关**不再改写页面地址** —— 那会让整页重载,正在填的表单、
    * 滚动位置、页面状态全丢(用户明确不要这个副作用)。
    * 改为由本脚本订阅开关变化,就地生效:
-   *   开 → **不弹面板**(用户 2026-10-18:等点消息盒子再弹)。标记由
-   *        anchor.js 自己变橙;本脚本的点击委托是全局常驻的、按 isDebugMode()
-   *        自门控,所以这里不需要额外动作。
-   *   关 → 摘掉面板(已经打开的一并收掉)。
+   *   开 → 补标记、挂圆球,**不弹面板**。标记由 anchor.js 自己变橙。
+   *   关 → 摘掉面板与圆球(已经展开的一并收掉)。
    *
    * 关闭时若地址里还留着 dyb_debug=1,顺手静默摘掉 —— 不导航、不刷新。
-   * 不摘的话「地址带参数」本身就是调试态来源,面板摘了会被判定重新挂上,
+   * 不摘的话「地址带参数」本身就是调试态来源,圆球摘了会被判定重新挂上,
    * 开关看起来就关不掉。
    */
   try {
@@ -104,19 +98,18 @@
          * 「别的标签页拨」两种情形都生效;anchor.js 也在订阅同一个键,
          * 但那里只换标记、不发声,不会重复。
          *
-         * ⚠️ 与主干合并时这里冲突过一次:主干同期改成「开的时候**不自动弹**面板,
-         *    等用户点消息盒子再弹」。本处以**主干的时机**为准,只把提示加进去 ——
-         *    所以下面是 `if (dybDebugOn) return;`,不是 `boot()`。
+         * ⚠️ 2026-12-13 起入口换成左侧圆球:这里只补标记与圆球,**不弹面板** ——
+         *    所以下面是 `scheduleMark(); ensureBall(); return;`,不是 `boot()`。
          */
         if (typeof toast === 'function') {
           toast(dybDebugOn ? '已开启' : '已关闭', 'info', { source: '调试模式' });
         }
 
-        if (dybDebugOn) { scheduleMark(); return; }   // 开:补标记,但不弹面板
+        if (dybDebugOn) { scheduleMark(); ensureBall(); return; }   // 开:补标记与圆球,不弹面板
 
         clearUrlParam();
         ensureMark();
-        if (!isDebugMode()) teardown();
+        if (!isDebugMode()) { teardown(); removeBall(); }
       });
     }
   } catch (e) {
@@ -141,16 +134,15 @@
    *  必须同时把 shadow 置空 —— 否则 $() 会在已脱离文档的 Shadow 树上
    *  找元素,后续 debugLog 写进一棵看不见的树里,面板重新打开时日志缺失。
    *
-   *  keepPos(2026-11-01):true = 保留拖动位置(点「收起」,面板还会回来);
-   *  省略 / false = **位置一并忘记**(调试模式被关掉),下次打开回默认位置。 */
-  function teardown(keepPos) {
-    if (drag) finishDrag();          // 拖动中被摘掉:先把 window 上的监听收干净
+   *  2026-12-13:面板位置固定、不可拖动,这里不再需要保留/忘记位置;
+   *  圆球由 showBall()/removeBall() 单独负责,不随面板节点一起摘。 */
+  function teardown() {
     unbindResize();                  // 视口变化的高度上限监听一并收掉
     var host = document.getElementById(HOST_ID);
     if (host && host.parentNode) host.parentNode.removeChild(host);
     shadow = null;
     hostEl = null;
-    if (!keepPos) pos = null;
+    closing = false;
   }
 
   function isDebugMode() {
@@ -174,11 +166,10 @@
   //   ③色相刻意避开消息盒子(米白 + 靛蓝头),用紫 #6d4fd6,同屏不混。
   //   更早被否的两版:深灰底(#22252c)终端配色;白底 + 靛蓝(与消息盒子同色系)。
   //
-  // 开合动效(2026-12-11 用户第二次改口径「不要下坠」):
-  //   只用**淡入淡出**,不带任何位移 —— 面板不再从下往上浮、也不向底边沉。
-  //   起因:上一版收起时 translateY(16px) 下沉,用户说像一块东西掉下去;
-  //   展开那半段位移也一起删掉,免得出现「先冒出来再落位」的错觉。
-  //   两段都很短(.14s),看起来是「一下就出现了」,不与消息盒子抢时序。
+  // 开合动效(2026-12-13 用户定「从圆球展开、收起回圆球」):
+  //   以**左侧中线**为原点,横向展开/收回 —— 淡入淡出 + 从左侧 14px 归位 +
+  //   0.96 → 1,不再有任何纵向位移(2026-12-11 用户否掉过「下坠」)。
+  //   收起走同一路径反向,面板收完才摘节点,圆球随后回弹出现。
   var CSS = `
 .panel {
   all: initial;
@@ -188,7 +179,7 @@
   box-sizing: border-box;
   width: 100%;
   max-height: 520px;
-  max-height: var(--dyb-panel-max, min(520px, calc(100vh - 50px)));
+  max-height: var(--dyb-panel-max, 520px);
   overflow-y: auto;
   background: #ffffff;
   color: #1f2329;
@@ -199,21 +190,28 @@
   border: 1px solid #e5e0f2;
   border-radius: 14px;
   box-shadow: 0 18px 38px rgba(52,35,96,.16), 0 2px 8px rgba(52,35,96,.06);
-  animation: dyb-panel-in .14s ease;
+  transform-origin: left center;
+  transition: opacity .2s ease, transform .22s cubic-bezier(.2,.8,.2,1);
 }
 /* 顶部紫渐变细线:绝对定位,压在标题栏白底之上,不占文字空间 */
 .panel::before {
   content: ''; position: absolute; left: 0; right: 0; top: 0; height: 2px;
   background: linear-gradient(90deg, #6d4fd6, #b39bee);
 }
-@keyframes dyb-panel-in {
-  from { opacity: 0; }
-  to   { opacity: 1; }
-}
-.panel.is-closing {
-  animation: none;
+/* 展开起点:挂载后先落在这个状态,强制一次重排再切 .is-in,让过渡真正跑起来 */
+.panel.is-entering {
   opacity: 0;
-  transition: opacity .14s ease;
+  transform: translateX(-14px) scale(.96);
+}
+.panel.is-in {
+  opacity: 1;
+  transform: none;
+}
+/* 收起:同一条路径反向,过渡更短(收比开快,手感才不拖) */
+.panel.is-closing {
+  opacity: 0;
+  transform: translateX(-14px) scale(.96);
+  transition: opacity .16s ease, transform .18s cubic-bezier(.4,0,.6,1);
 }
 .panel * { box-sizing: border-box; }
 .head {
@@ -223,7 +221,7 @@
   background: #ffffff;
   border-bottom: 1px solid #f1eef9;
   border-radius: 13px 13px 0 0;
-  cursor: move; user-select: none; -webkit-user-select: none; touch-action: none;
+  user-select: none; -webkit-user-select: none;
 }
 .title { display: flex; align-items: center; gap: 8px; font-size: 13px; font-weight: 600; letter-spacing: .2px; }
 .title::before { content: ''; flex: none; width: 7px; height: 7px; border-radius: 2px; background: #6d4fd6; }
@@ -298,6 +296,190 @@
   }
 
   /* ==========================================================
+   * 二之二、左侧「调」圆球(2026-12-13)
+   *
+   * 为什么单独一枚宿主:
+   *   面板是「点开才有」的临时节点(isOpen() 也以它为准),而圆球要在整个
+   *   调试态里常驻。合成一个宿主会让 isOpen() 失真、日志也会往看不见的
+   *   DOM 里写;分开之后缓冲逻辑一行都不用改。
+   *
+   * 位置:fixed、左 -14px、垂直居中 —— 半嵌进左边缘,平时露出 30px;
+   *   悬停左移到 -4px 并轻微放大,离开即回位。待机不加任何呼吸/轮播动效,
+   *   用户 2026-12-13 明确「不指它就不该有反应」。
+   * ========================================================== */
+
+  var BALL_ID = 'dyb-debug-ball';
+  var ballHost = null;    // 圆球宿主
+  var ballShadow = null;  // 圆球 Shadow 根;老内核降级为 null
+
+  // 圆球样式写在 :host 上 —— 宿主本身就是那颗球,不必再套一层容器。
+  // 与面板同一套配色:白底 + 紫描边 + 紫字,文字区保持纯白。
+  var BALL_CSS = `
+:host {
+  all: initial;
+  position: fixed;
+  left: -14px;
+  top: 50%;
+  transform: translateY(-50%);
+  width: 44px;
+  height: 44px;
+  border-radius: 50%;
+  box-sizing: border-box;
+  z-index: 2147483646;
+  display: block;
+  transition: left .18s cubic-bezier(.2,.8,.2,1),
+              transform .18s cubic-bezier(.2,.8,.2,1),
+              opacity .16s ease;
+}
+:host(:hover) { left: -4px; transform: translateY(-50%) scale(1.05); }
+:host(:active) { transform: translateY(-50%) scale(.97); }
+:host(.is-hidden) { opacity: 0; pointer-events: none; transform: translateY(-50%) scale(.86); }
+:host(.is-pop) { animation: dyb-ball-pop .16s ease; }
+:host::after {
+  content: '';
+  position: absolute;
+  inset: -1px;
+  border-radius: 50%;
+  border: 1px solid rgba(109,79,214,.5);
+  opacity: 0;
+  pointer-events: none;
+}
+:host(:hover)::after { animation: dyb-ball-ring 1.6s ease-out infinite; }
+@keyframes dyb-ball-ring {
+  0%   { opacity: .55; transform: scale(1); }
+  70%  { opacity: 0;   transform: scale(1.52); }
+  100% { opacity: 0;   transform: scale(1.52); }
+}
+@keyframes dyb-ball-pop {
+  from { opacity: 0; transform: translateY(-50%) scale(.86); }
+  to   { opacity: 1; transform: translateY(-50%) scale(1); }
+}
+.ball {
+  all: unset;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  height: 100%;
+  box-sizing: border-box;
+  border-radius: 50%;
+  background: #ffffff;
+  border: 1px solid #e7e1f5;
+  color: #6d4fd6;
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Microsoft YaHei", sans-serif;
+  font-size: 17px;
+  font-weight: 600;
+  line-height: 1;
+  cursor: pointer;
+  user-select: none;
+  -webkit-user-select: none;
+  box-shadow: 0 4px 12px rgba(52,35,96,.14), 0 1px 3px rgba(52,35,96,.06);
+  transition: box-shadow .18s ease, border-color .18s ease, color .18s ease;
+}
+:host(:hover) .ball {
+  color: #5c41c0;
+  border-color: #d9cff2;
+  box-shadow: 0 8px 20px rgba(52,35,96,.20), 0 2px 6px rgba(52,35,96,.08);
+}
+.ball:focus-visible { outline: 2px solid #6d4fd6; outline-offset: 2px; }
+`;
+
+  /** 建圆球宿主(不挂载)。老内核不支持 Shadow DOM 时退化成行内样式节点。 */
+  function buildBall() {
+    var host = document.createElement('div');
+    host.id = BALL_ID;
+    host.setAttribute('data-dyc-skip', '1');
+
+    var root = null;
+    try {
+      ballShadow = host.attachShadow({ mode: 'open' });
+      var style = document.createElement('style');
+      style.textContent = BALL_CSS;
+      ballShadow.appendChild(style);
+      root = ballShadow;
+    } catch (e) {
+      ballShadow = null;
+      // 降级:没有 Shadow 就用行内样式保住「白底紫字圆球 + 可点」,
+      // 悬停动效与光环放弃 —— 隔离性降级,但入口不能丢。
+      host.style.cssText = 'position:fixed;left:-14px;top:50%;width:44px;height:44px;'
+        + 'margin-top:-22px;border-radius:50%;background:#fff;border:1px solid #e7e1f5;'
+        + 'color:#6d4fd6;font:600 17px/44px -apple-system,"Microsoft YaHei",sans-serif;'
+        + 'text-align:center;cursor:pointer;z-index:2147483646;'
+        + 'box-shadow:0 4px 12px rgba(52,35,96,.14)';
+      host.textContent = '调';
+      host.addEventListener('click', function () { openPanel(); });
+      console.warn('[DYB] Shadow DOM 不可用,调试圆球降级为普通节点');
+      return host;
+    }
+
+    var btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'ball';
+    btn.textContent = '调';
+    btn.title = '调试';
+    btn.setAttribute('aria-label', '调试面板');
+    btn.addEventListener('click', function (ev) {
+      ev.stopPropagation();
+      openPanel();
+    });
+    root.appendChild(btn);
+    return host;
+  }
+
+  /** 确保圆球在场(调试态下)。未就绪 / 非调试态静默返回 null。 */
+  function ensureBall() {
+    if (!isDebugMode()) return null;
+    if (!document.body) return null;
+    var mounted = document.getElementById(BALL_ID);
+    if (mounted) { ballHost = mounted; return mounted; }
+    try {
+      ballHost = buildBall();
+      document.body.appendChild(ballHost);
+    } catch (e) {
+      ballHost = null;
+      console.warn('[DYB] 调试圆球创建失败', e);
+      return null;
+    }
+    // 被平台弹层盖住时让位(可逆),避免挡在别人的弹窗上;面板本身不受管,
+    // 因为调试时常要看「弹层打开时」的日志,不能被自己的让位规则藏掉。
+    try {
+      var g = window.dycOverlayGuard;
+      if (g && typeof g.bind === 'function') g.bind(ballHost, { mode: 'hide' });
+    } catch (e) { /* 没有共享层不影响圆球 */ }
+    return ballHost;
+  }
+
+  function removeBall() {
+    var host = document.getElementById(BALL_ID);
+    try {
+      var g = window.dycOverlayGuard;
+      if (g && typeof g.unbind === 'function' && host) g.unbind(host);
+    } catch (e) { /* 忽略 */ }
+    if (host && host.parentNode) host.parentNode.removeChild(host);
+    ballHost = null;
+    ballShadow = null;
+  }
+
+  /** 面板展开时球缩没(不摘节点,收起时原地回来) */
+  function hideBall() {
+    var host = document.getElementById(BALL_ID) || ballHost;
+    if (host) host.classList.add('is-hidden');
+  }
+
+  /** 面板收起后球回弹出现 */
+  function showBall(pop) {
+    var host = ensureBall();
+    if (!host) return;
+    host.classList.remove('is-hidden');
+    if (pop) {
+      host.classList.remove('is-pop');
+      void host.offsetWidth;   // 强制重排,连点也能重放一次回弹
+      host.classList.add('is-pop');
+      setTimeout(function () { host.classList.remove('is-pop'); }, 220);
+    }
+  }
+
+  /* ==========================================================
    * 三、构建面板
    * ========================================================== */
 
@@ -317,19 +499,18 @@
     // 不许被锚点扫描认成平台搜索框（2026-12-11 消息盒子事故）
     host.setAttribute('data-dyc-skip', '1');
 
-    // 位置(2026-12-11 用户二次改口径,取代 2026-10-18 的「排在盒子右侧」):
-    //   面板**压在消息盒子上方**,左对齐、同宽 340px(与 .dyb-history 一致),
-    //   底边由 placeAboveBox() 在打开那一刻量一次盒子高度算出来,之后冻结
-    //   (盒子再怎么变都不带动面板,见七之二)。
-    //   这里给的 bottom:34px 只是挂载瞬间的兜底,placeAboveBox() 会立刻覆盖。
+    // 位置(2026-12-13 用户定「贴左中线」):
+    //   左 10px、垂直居中、宽 340px,与消息盒子彻底解耦 —— 不再量盒子高度,
+    //   盒子开合 / 消息条变多都不带动面板。高度上限由 limitPanelHeight() 按视口算。
     //
-    // z-index 刻意比状态条(2147483647)低 1:
+    // z-index 与圆球同层,刻意比状态条(2147483647)低 1:
     //   消息条从标记背后往右滑出,长的会越到面板这片区域。让消息条压在上面,
     //   它会像 toast 一样飘过面板;若反过来(面板更高),消息条就被面板切掉半截,
     //   看着像渲染坏了。面板本身仍可点,只是让出路权。
     host.style.cssText = [
-      'position:fixed', 'bottom:34px', 'left:0',
-      'width:340px', 'max-width:calc(100vw - 16px)',
+      'position:fixed', 'left:10px', 'top:50%',
+      'transform:translateY(-50%)',
+      'width:340px', 'max-width:calc(100vw - 20px)',
       'z-index:2147483646'
     ].join(';');
 
@@ -354,15 +535,14 @@
     panel.innerHTML = ''
       + '<div class="head">'
       +   '<span class="title">调试模式<span class="active">已开启</span></span>'
-      // 收起按钮(2026-12-11):图标换成**向下**的矢量折角,与展开/收起动效同向。
-      //   原先这里靠 CSS 的 content 拼字符「⌄」(U+2304)当箭头 —— 它来自 Symbol 区,
-      //   回退字体不同、基线与字号都不受控,渲染出来是一截歪斜的「下滑箭头」。
+      // 收起按钮(2026-12-13):箭头改为**向左**的折角,与「收回左侧圆球」同向。
+      //   原先的向下箭头是配「面板瘪回盒子」那版语义的,已随旧交互一起作废。
       +   '<button type="button" class="close" id="dyb-debug-close" title="收起面板">收起'
       +     '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8"'
-      +     ' stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 6l4 4 4-4"/></svg>'
+      +     ' stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 4L6 8l4 4"/></svg>'
       +   '</button>'
       + '</div>'
-      + '<div class="hint">日志实时显示 · 按住标题栏可拖动</div>'
+      + '<div class="hint">日志实时显示 · 点面板外或「收起」回到圆球</div>'
       + '<div class="log" id="dyb-debug-log" role="log" aria-label="调试日志"></div>'
       + '<div class="btns">'
       // 2026-11-30 用户定:诊断报告与页面结构**合成一键**。
@@ -386,8 +566,9 @@
   /**
    * 面板未打开期间的日志缓冲(2026-10-18)。
    *
-   * 面板改成「点标记才弹」之后,存在一个空档:开关刚拨开、用户还没点标记时,
-   * 各模块已经在调 debugLog 了。如果只往 DOM 写,那批日志全部落空 ——
+   * 面板是「点圆球才展开」的(2026-12-13 起入口由左下角标记换成左侧圆球),
+   * 于是存在一个空档:开关刚拨开、圆球还没被点时,各模块已经在调 debugLog 了。
+   * 如果只往 DOM 写,那批日志全部落空 ——
    * 而它们往往正是「为什么面板没出来 / 刚才那步为什么失败」的证据。
    * 故未挂载时先进内存队列(上限 LOG_BUF_MAX 条,超出丢最旧),
    * openPanel() 时一次性回填。
@@ -769,358 +950,28 @@
   }
 
   /* ==========================================================
-   * 七、拖动与位置(2026-11-01)
+   * 七、面板几何(2026-12-13)
    *
-   * 用户口径(2026-11-01 定):
-   *   ① 面板可**自由拖动**,整条标题栏是手柄,「收起」按钮除外;
-   *   ② 位置**只在本页内存里**记着 —— 各标签页、各平台页面互相独立,
-   *      一个页面拖动**不会**带动别的页面;
-   *   ③ **不落盘、无记忆**:刷新页面 → 脚本重新注入 → 回默认位置;
-   *      在弹窗里关掉调试模式 → teardown 清空 → 再打开也回默认位置;
-   *      只有「点收起再打开」保留位置(收起面板 ≠ 关调试模式)。
+   * 面板固定贴左中线,不再有自由拖动、也不跟消息盒子联动:
+   *   · 位置写在宿主行内样式里(left:10px; top:50%; translateY(-50%))
+   *   · 这里只负责高度上限 = min(520, 视口高 - 48),保证上下各留一点空隙
+   *   · 视口变化只需重算上限,不重新定位(位置本来就是 CSS 百分比)
    *
-   * 为什么不做跨页同步:方案评审时曾按「多页面同步」设计,用户当场改口
-   * ——「每个页的位置都是临时单独记忆的,其中一个变化,其他不会跟着变」。
-   * 于是不需要 storage.session、也不需要后台中转,位置就是一个模块变量:
-   * 少一条跨页通道,就少一处会悄悄把位置落盘的地方。
+   * 取消拖动是评审稿里定下的取舍:圆球固定在左中,面板跟它绑定后位置永远
+   * 可预期;旧版「整条标题栏是手柄」随之作废,标题栏不再有移动手势。
    * ========================================================== */
 
-  var MIN_VISIBLE = 120;   // 拖到边上时至少留这么多宽度,否则抓不回来、也拖不回来
-  var HANDLE_H = 52;       // 标题栏含上下内边距与分隔线,必须整条留在视口内
+  var PANEL_MAX_H = 520;
 
-  /**
-   * 拖动位置的**页内临时记忆**。null = 从未拖过,用 CSS 里的默认位置
-   * (贴消息盒子右侧)。只存内存 —— 刷新即丢,这正是用户要的「没有位置记忆」。
-   */
-  var pos = null;
-
-  /**
-   * 缩放比 = 布局像素 / 屏幕像素。
-   *
-   * 页面给容器挂 transform: scale() 做缩放适配时(直播大屏那种),
-   * getBoundingClientRect() 给的是**屏幕**尺寸,offsetWidth 给的是**布局**尺寸,
-   * 两者不等。鼠标位移是屏幕像素,必须除以缩放比才是布局位移,否则面板跟手
-   * 比例不对、缩放越大偏得越多。拿不到合理值时按 1 处理 —— 宁可不校正,
-   * 也不能除出个反向放大(曾用屏幕坐标直接反推 right 连错两次,见工备注)。
-   */
-  function scaleOf(offsetW, rectW) {
-    if (!(offsetW > 0) || !(rectW > 0)) return 1;
-    var s = offsetW / rectW;
-    return (s > 0.2 && s < 5) ? s : 1;
-  }
-
-  /**
-   * 把坐标夹进视口。left 允许把面板推到左边外面,但至少留 MIN_VISIBLE 宽
-   * (拖过头就再也点不到);top 必须让整条标题栏可见,否则没法再拖回来。
-   */
-  function clampPos(left, top, w, vw, vh) {
-    var maxLeft = Math.max(0, vw - MIN_VISIBLE);
-    var minLeft = Math.min(0, MIN_VISIBLE - w);
-    var maxTop = Math.max(0, vh - HANDLE_H);
-    return {
-      left: Math.min(maxLeft, Math.max(minLeft, left)),
-      top: Math.min(maxTop, Math.max(0, top))
-    };
-  }
-
-  /**
-   * 把屏幕坐标换算成本面板的布局坐标。
-   *
-   * 起因:面板默认用 `left + bottom` 定位,拖动要改成 `left + top`。
-   * 直接 `left = rect.left` 只在「没缩放、包含块就是视口」时成立 ——
-   * 页面一旦挂 transform,rect 是缩放后的屏幕坐标,写进 left 就偏了。
-   *
-   * 做法:先把 rect 的两个分量当 left/top 写进去,再量一次得到 after;
-   * 布局量→屏幕量是线性映射,一次校正即精确:
-   *   布局坐标 = 屏幕坐标 + (原屏幕位置 - 写入后的屏幕位置) / s
-   * 自校验:origin=0、s=0.8、真实布局 250、屏幕 200 → 写入 200 后屏幕 160,
-   *   校正量 (200-160)/0.8 = 50 ⇒ 250,与真实值一致。
-   */
-  function layoutPos(before, after, s) {
-    return {
-      left: before.left + (before.left - after.left) / s,
-      top: before.top + (before.top - after.top) / s
-    };
-  }
-
-  /**
-   * 拖动中的下一帧布局坐标(闭环)。
-   *
-   * 目标屏幕位置 = 起始屏幕位置 + 鼠标位移(都取屏幕像素,天然同尺度);
-   * 当前屏幕位置 now 由 getBoundingClientRect() 现量。用「还差多少」而不是
-   * 「累计加了多少」 —— 上一帧的舍入、clamp、缩放误差会被逐帧吃掉,
-   * 不会越拖越错位。
-   */
-  function dragPos(cur, startScreen, now, move, s) {
-    return {
-      left: cur.left + ((startScreen.left + move.x) - now.left) / s,
-      top: cur.top + ((startScreen.top + move.y) - now.top) / s
-    };
-  }
-
-  /** 把布局坐标写到 host。bottom 必须置 auto ——
-   *  同时留着 bottom 会和 top 抢,老内核上表现为「拖不动 / 自己弹回去」。 */
-  function applyPos(host, p) {
-    if (!host) return;
-    host.style.left = p.left + 'px';
-    host.style.top = p.top + 'px';
-    host.style.bottom = 'auto';
-  }
-
-  /** 面板内元素根:Shadow DOM 优先,老内核降级时就是 host 本身 */
-  function panelRoot() {
-    return shadow || document.getElementById(HOST_ID);
-  }
-
-  /* ---------- 拖动状态机 ---------- */
-
-  var drag = null;   // { host, s, cur, startScreen, startMouse, raf, pending }
-
-  function bindDrag() {
-    var root = panelRoot();
-    var head = root ? root.querySelector('.head') : null;
-    if (!head) return;
-    head.addEventListener('mousedown', onHeadDown);
-    head.addEventListener('touchstart', onHeadTouch, false);
-  }
-
-  function onHeadDown(ev) {
-    if (ev.button !== 0) return;                                                // 只认左键
-    if (ev.target && ev.target.closest && ev.target.closest('button')) return;  // 「收起」照点
-    startDrag(ev.clientX, ev.clientY, ev);
-  }
-
-  function onHeadTouch(ev) {
-    if (!ev.touches || ev.touches.length !== 1) return;
-    if (ev.target && ev.target.closest && ev.target.closest('button')) return;
-    startDrag(ev.touches[0].clientX, ev.touches[0].clientY, ev);
-  }
-
-  function startDrag(x, y, ev) {
-    var host = hostEl || document.getElementById(HOST_ID);
-    if (!host || drag) return;
-
-    var before = host.getBoundingClientRect();
-    var s = scaleOf(host.offsetWidth, before.width);
-
-    // 记下切换前的行内样式:整段拖动若只是一次「点了一下标题栏」,要原样还回去。
-    // 否则误点一下就会把默认的 left+bottom 定死成 left+top,面板不再贴消息盒子。
-    var origin = {
-      bottom: host.style.bottom,
-      left: host.style.left,
-      top: host.style.top,
-      pos: pos
-    };
-
-    // 定位方式从 left+bottom 切到 left+top:先直写 rect 值,再按 layoutPos 校正一次,
-    // 保证这一步本身不产生视觉跳动(否则一按下就闪一下)。
-    host.style.bottom = 'auto';
-    host.style.left = before.left + 'px';
-    host.style.top = before.top + 'px';
-    var cur = layoutPos(before, host.getBoundingClientRect(), s);
-    applyPos(host, cur);
-
-    drag = {
-      host: host,
-      s: s,
-      cur: cur,
-      startScreen: { left: before.left, top: before.top },
-      startMouse: { x: x, y: y },
-      origin: origin,
-      moved: false,
-      raf: 0,
-      pending: null
-    };
-
-    // 阻止页面选中文字 / 触摸时页面跟着滚;这次按下也不该被平台当成它的拖拽起点
-    try { ev.preventDefault(); } catch (e0) {}
-    if (ev.stopPropagation) ev.stopPropagation();
-
-    // 一律捕获阶段绑定 + 一律捕获阶段解绑,两边参数必须对得上
-    window.addEventListener('mousemove', onDragMove, true);
-    window.addEventListener('mouseup', onDragEnd, true);
-    window.addEventListener('blur', onDragBlur, true);
-    window.addEventListener('touchmove', onDragTouchMove, { capture: true, passive: false });
-    window.addEventListener('touchend', onDragEnd, true);
-    window.addEventListener('touchcancel', onDragBlur, true);
-  }
-
-  function onDragMove(ev) {
-    if (!drag) return;
-    // ⚠️ 只认真实事件。同页面其它模块(包括本扩展自己)会派发合成 mouseup / mousemove
-    //    做自动化点击 —— 合成事件绝不能推动或结束拖动(曾把用户正在拖的滑条打断)。
-    if (ev.isTrusted === false) return;
-    queueMove(ev.clientX, ev.clientY);
-  }
-
-  function onDragTouchMove(ev) {
-    if (!drag || !ev.touches || ev.touches.length !== 1) return;
-    try { ev.preventDefault(); } catch (e0) {}
-    queueMove(ev.touches[0].clientX, ev.touches[0].clientY);
-  }
-
-  /** 每帧最多算一次:每次都要读 getBoundingClientRect(强制布局),
-   * 直接在 mousemove 里算会在老内核上明显掉帧 */
-  function queueMove(x, y) {
-    drag.pending = { x: x, y: y };
-    if (drag.raf) return;
-    drag.raf = requestAnimationFrame(applyMove);
-  }
-
-  function applyMove() {
-    if (!drag) return;
-    drag.raf = 0;
-    var p = drag.pending;
-    if (!p) return;
-    var host = drag.host;
-    var move = { x: p.x - drag.startMouse.x, y: p.y - drag.startMouse.y };
-    // 2px 以内当手抖/误点:位置照算(跟手无感),但 finishDrag 会还原样式
-    if (!drag.moved && (Math.abs(move.x) > 2 || Math.abs(move.y) > 2)) drag.moved = true;
-
-    var next = dragPos(drag.cur, drag.startScreen, host.getBoundingClientRect(), move, drag.s);
-    var c = clampPos(next.left, next.top, host.offsetWidth, window.innerWidth, window.innerHeight);
-    applyPos(host, c);
-    drag.cur = c;
-  }
-
-  function onDragEnd(ev) {
-    if (!drag) return;
-    if (ev && ev.isTrusted === false) return;   // 同上:合成 mouseup 不算松手
-    finishDrag();
-  }
-
-  /** 失焦 / 触摸被系统收走:手已经离开,停在当前这点,不往回弹 */
-  function onDragBlur() {
-    if (!drag) return;
-    finishDrag();
-  }
-
-  function finishDrag() {
-    var d = drag;
-    if (!d) return;
-    drag = null;
-    if (d.raf) { try { cancelAnimationFrame(d.raf); } catch (e0) {} }
-
-    window.removeEventListener('mousemove', onDragMove, true);
-    window.removeEventListener('mouseup', onDragEnd, true);
-    window.removeEventListener('blur', onDragBlur, true);
-    window.removeEventListener('touchmove', onDragTouchMove, true);
-    window.removeEventListener('touchend', onDragEnd, true);
-    window.removeEventListener('touchcancel', onDragBlur, true);
-
-    // 只按下没拖动 —— 视为一次误点标题栏:样式与位置状态原样还回去,
-    // 不留下「点一下就把默认位置定死」的副作用。
-    if (!d.moved) {
-      if (d.origin.pos) {
-        applyPos(d.host, d.origin.pos);
-      } else {
-        d.host.style.bottom = d.origin.bottom;
-        d.host.style.left = d.origin.left;
-        d.host.style.top = d.origin.top;
-      }
-      return;
-    }
-
-    // 页内临时记忆:收起面板再打开还在原处(刷新才会丢,因为是内存)
-    pos = { left: d.cur.left, top: d.cur.top };
-    debugLog('面板已移到 ' + Math.round(pos.left) + ',' + Math.round(pos.top));
-  }
-
-  /* 窗口被拉小后位置可能整个跑到视口外 —— 只有拖过(pos 非空)才需要管。
-     不写 pos 就不动它:默认位置由 CSS 的 bottom 自己贴底,不需要校正。 */
-  try {
-    window.addEventListener('resize', function () {
-      if (!pos || !hostEl) return;
-      var c = clampPos(pos.left, pos.top, hostEl.offsetWidth, window.innerWidth, window.innerHeight);
-      if (c.left === pos.left && c.top === pos.top) return;
-      pos = c;
-      applyPos(hostEl, pos);
-    });
-  } catch (e) {
-    console.warn('[DYB] 绑定窗口尺寸校正失败');
-  }
-
-  /* ==========================================================
-   * 七之二、默认位置:打开那一刻量一次,之后**冻结**(2026-12-11 用户改口)
-   *
-   * 用户口径(第二次修订):
-   *   ① 面板压在消息盒子上方、左对齐、与盒子同宽(340px),不挡盒子;
-   *   ② 出场位置以**打开那一刻**的盒子高度为准;
-   *   ③ 之后消息盒子怎么变(展开/收起/叠消息)都**不许再带动面板** ——
-   *      关掉盒子时面板原地不动,两个面板的状态互相独立。
-   *
-   * 所以这里没有观察器、没有重算:
-   *   上一版挂 ResizeObserver + MutationObserver 让面板跟着盒子涨,副作用是
-   *   盒子一收起(display:none、rect 归零)面板就往下跳一格,用户看到的是
-   *   「一关消息盒子,调试框自己往下掉」。改成一次性定位后这条路彻底断掉。
-   *
-   * 为什么取两者顶点的较高者:
-   *   消息列在流里,消息越多状态条越高;历史盒子是 position:absolute,
-   *   浮在状态条上方、**不撑**状态条的高度 —— 只量其中一个都会算漏。
-   * ========================================================== */
-
-  var PANEL_WIDTH = 340;   // 与 msgbox.css 里 .dyb-history 的 width 对齐(同一产品或一起改)
-  var PANEL_GAP = 10;      // 面板底边与盒子顶端之间留的空隙
-  var DEFAULT_BOTTOM = 34; // 量不到盒子时的兜底底距(= 贴状态条原位)
-
-  /** 消息盒子(状态条 / 历史盒子)最高点的屏幕 y;量不到返回 null */
-  function boxTopEdge() {
-    var bar = document.getElementById('dyb-status-bar');
-    if (!bar) return null;
-    var top = null;
-    var r = bar.getBoundingClientRect();
-    // 状态条高度为 0 说明还没渲染(或整条隐藏),别拿 0 当真值
-    if (r && r.height > 1) top = r.top;
-    var h = bar.querySelector('.dyb-history');
-    if (!h) return top;
-
-    // ★ 历史盒子「已 display:flex 但还没加 is-open」的那一刻尺寸不能用 rect 量：
-    //   msgbox.css 里未展开是 transform: scale(0)（原点 0 100%），rect 宽高全 0、
-    //   top 就贴在底边 —— 会被当成「没有盒子」，面板落到底下去，随后被展开的
-    //   盒子整块盖住（状态条 z-index 比面板高 1）。
-    //   而面板必须在这一刻定位置（与盒子同帧出场，不能等 220ms 的弹出动画）。
-    //   解法：改用**布局尺寸** offsetHeight / offsetTop —— 它们不受 transform 影响，
-    //   未展开时拿到的就是最终高度，位置也已经是放大到 1 时的顶点。
-    var hh = h.offsetHeight;
-    if (r && hh > 1) {
-      var layoutTop = r.top + h.offsetTop;
-      if (top === null || layoutTop < top) top = layoutTop;
-      return top;
-    }
-    // 兜底：布局尺寸拿不到（元素未挂布局）时才退回 rect
-    var hr = h.getBoundingClientRect();
-    if (hr.height > 1 && (top === null || hr.top < top)) top = hr.top;
-    return top;
-  }
-
-  /** 高度上限只跟**视口剩余空间**走(盒子撑到半屏时面板自己收窄、内部滚动,绝不顶出屏幕) */
-  function limitPanelHeight(bottom) {
+  function limitPanelHeight() {
     if (!hostEl) return;
-    var b = (typeof bottom === 'number' && isFinite(bottom) && bottom >= 0) ? bottom : DEFAULT_BOTTOM;
-    var room = window.innerHeight - b - 12;
-    try { hostEl.style.setProperty('--dyb-panel-max', Math.max(200, room) + 'px'); } catch (e) {}
+    var room = Math.max(260, window.innerHeight - 48);
+    var h = Math.min(PANEL_MAX_H, room);
+    try { hostEl.style.setProperty('--dyb-panel-max', h + 'px'); } catch (e) {}
   }
 
-  /** 定一次位置:悬在盒子上方。拖过(pos 非空)就尊重用户手动摆的位置。
-   *  只在 openPanel 里调 —— 这是「冻结」的唯一写入点。 */
-  function placeAboveBox() {
-    if (!hostEl || pos) return;
-    var top = boxTopEdge();
-    var bottom = top === null ? DEFAULT_BOTTOM : Math.round(window.innerHeight - top + PANEL_GAP);
-    if (!(bottom > 0)) bottom = DEFAULT_BOTTOM;
-
-    hostEl.style.left = '0px';
-    hostEl.style.top = 'auto';
-    hostEl.style.bottom = bottom + 'px';
-    limitPanelHeight(bottom);
-  }
-
-  /** 窗口尺寸变了才动,且**只改高度上限、不重新定位** ——
-   *  重新定位就要重量盒子,那又把面板和盒子绑回去了。 */
   function onWinResize() {
-    if (!hostEl || pos) return;
-    var b = parseFloat(hostEl.style.bottom);
-    limitPanelHeight(isFinite(b) ? b : DEFAULT_BOTTOM);
+    limitPanelHeight();
   }
 
   function bindResize() {
@@ -1133,25 +984,25 @@
   }
 
   /* ==========================================================
-   * 八、挂载(懒挂载,2026-10-18 改)
+   * 八、挂载(圆球常驻 + 面板懒挂载,2026-12-13 改)
    *
-   * 打开面板的唯一入口是**点左下角标记**。开关拨开不再自动挂:
-   * 调试态常开时那块黑框一直压着页面左下角,日常操作碍眼
-   * (用户 2026-10-18 原话:「默认不要弹出这个黑框框,等点击消息盒子再弹出」)。
+   * 进入调试态:左侧挂圆球(ensureBall),面板不出现。
+   * 点圆球:openPanel 挂面板并回填缓冲日志;点收起 / 面板外 / Esc:收回圆球。
    *
-   * 但「打日志」与「看日志」解耦 —— 未挂载期间 debugLog 照常写进
-   * 诊断内核与内存缓冲,打开面板时一次性回填,证据链不缺段。
+   * 与 2026-10-18 旧口径的差别只有入口位置:仍然「不自动弹面板」,
+   * 「打日志」与「看日志」仍然解耦 —— 未展开期间 debugLog 照常写进
+   * 诊断内核与内存缓冲,展开时一次性回填,证据链不缺段。
    * ========================================================== */
 
   /* ---------- 兜底标记(2026-10-19) ----------
-   * 「点标记」是打开面板的唯一入口,而标记原本只由 anchor.js 建 —— 可
-   * anchor.js 只注入抖店与罗盘那几条条目,**直播回放两页(anchor.douyin.com /
-   * liveservice.douyin.com)没有它**。结果那两页即便调试态为真,页面左下角
-   * 什么也没有,面板永远打不开(用户 2026-10-19:「这个页面是不是抓不到
-   * 调试模式,我开不了调试模式也没法给你反馈这个页面」)。
+   * 圆球由本文件自己建(ensureBall,覆盖全部支持页);这里补的是**左下角标记**:
+   * 标记原本只由 anchor.js 建 —— 可 anchor.js 只注入抖店与罗盘那几条条目,
+   * **直播回放两页(anchor.douyin.com / liveservice.douyin.com)没有它**。
+   * 结果那两页即便调试态为真,页面左下角什么也没有(用户 2026-10-19:
+   * 「这个页面是不是抓不到调试模式,我开不了调试模式也没法给你反馈这个页面」)。
    *
    * 这里补一个兜底:调试态下若页面上没有标记,就自己建一条最小状态条 + 标记。
-   *   · 只建标记,**不弹面板** —— 「默认不弹黑框」的口径不变
+   *   · 只建标记,**不弹面板** —— 圆球才是面板入口
    *   · 幂等;0 / 800 / 2500ms 各试一次 —— SPA 首屏晚、容器也可能被重建
    *   · 页面已有 #dyb-status-bar(dialog.js 可能先建了)时只补标记 / 补类,
    *     不重复建容器 —— 重复建会出现两个标记
@@ -1197,8 +1048,9 @@
 
   function scheduleMark() {
     ensureMark();
-    setTimeout(ensureMark, 800);
-    setTimeout(ensureMark, 2500);
+    ensureBall();
+    setTimeout(function () { ensureMark(); ensureBall(); }, 800);
+    setTimeout(function () { ensureMark(); ensureBall(); }, 2500);
   }
 
   try {
@@ -1208,10 +1060,12 @@
       scheduleMark();
     }
   } catch (e) {
-    console.warn('[DYB] 兜底标记创建失败,调试面板需手动打开', e);
+    console.warn('[DYB] 圆球 / 兜底标记创建失败', e);
   }
 
-  /** 挂载面板并回填缓冲日志。非调试态 / 已挂载 / body 未就绪时静默返回。 */
+  /** 展开面板并回填缓冲日志。非调试态 / 已挂载 / body 未就绪时静默返回。
+   *  2026-12-13 起唯一入口是左侧「调」圆球;面板挂载后先落 .is-entering,
+   *  强制一次重排再切 .is-in,保证「从左侧展开」的过渡真的跑起来。 */
   function openPanel() {
     if (!isDebugMode()) return false;
     // 内容脚本在 document_idle 时注入,此刻 body 已存在;
@@ -1233,19 +1087,18 @@
     }
 
     document.body.appendChild(hostEl);
+    hideBall();
 
-    // 本页临时记忆的位置(拖过才非空):收起后再打开还在原处。
-    // 必须在 appendChild 之后写 —— 未挂进文档时 offsetWidth 为 0,
-    // 窗口尺寸那套校正派不上用场。这里再夹一次,是因为「收起」期间
-    // 用户可能把窗口拉小了,沿用旧坐标会整块跑到视口外。
-    if (pos) {
-      pos = clampPos(pos.left, pos.top, hostEl.offsetWidth || PANEL_WIDTH,
-        window.innerWidth, window.innerHeight);
-      applyPos(hostEl, pos);
-    } else {
-      // 没拖过 ⇒ 默认悬在消息盒子上方,高度以**此刻**的盒子为准,量完就冻结
-      placeAboveBox();
+    var root = shadow || hostEl;
+    var panel = root.querySelector('.panel');
+    if (panel) {
+      panel.classList.add('is-entering');
+      void panel.offsetWidth;              // 强制重排:让起点样式先落地
+      panel.classList.remove('is-entering');
+      panel.classList.add('is-in');
     }
+
+    limitPanelHeight();
 
     // 面板内点击不外溢(2026-10-18):dialog.js 在 document 上挂「点盒子外面
     // 就收起消息盒子」的监听,而面板本身就在盒子外面 —— 用户点面板的
@@ -1254,36 +1107,37 @@
     hostEl.addEventListener('click', function (ev) { ev.stopPropagation(); });
 
     bindButtons();
-    bindDrag();
     bindResize();
     flushLogBuf();
     debugLog('调试面板已打开');
     return true;
   }
 
-  /** 收起面板(点面板自带的「收起」按钮)。调试态不变,后续日志重新进缓冲。
-   *  teardown(true) = **保留拖动位置** —— 收起不等于关调试模式,再点标记回来
-   *  应该还在原处;只有关调试模式才算「归位」(那条路径走 teardown() 无参)。
-   *
-   *  2026-12-11 二次修订:只播 .14s 的**淡出**再摘节点 —— 不带任何位移。
-   *  上一版是往下沉(translateY)收进盒子,用户明确「不要下坠」。
-   *  重复点也安全:节点已摘就静默返回。
-   */
-  var CLOSE_ANIM_MS = 140;
+  /** 收起面板(「收起」按钮 / 点面板外 / Esc)。调试态不变,后续日志重新进缓冲。
+   *  2026-12-13:先播 180ms 的横向回收再摘节点,随后圆球回弹出现。
+   *  重复触发安全:收起进行中再点只当一次。 */
+  var CLOSE_ANIM_MS = 180;
+  var closing = false;
 
   function closePanel() {
     var host = document.getElementById(HOST_ID);
-    if (!host) return;
+    if (!host) { showBall(false); return; }
+    if (closing) return;
+
     var root = shadow || host;
     var panel = root.querySelector('.panel');
-    if (!panel || panel.classList.contains('is-closing')) { teardown(true); logBuf = []; return; }
+    if (!panel) { teardown(); showBall(true); return; }
 
+    closing = true;
+    panel.classList.remove('is-in');
     panel.classList.add('is-closing');
     setTimeout(function () {
-      teardown(true);
+      closing = false;
+      teardown();
       // 面板已看过的日志不必在下次打开时重复倒一遍;
       // 已进诊断内核的部分不受影响(报告照旧带着)。
       logBuf = [];
+      showBall(true);
     }, CLOSE_ANIM_MS);
   }
 
@@ -1291,53 +1145,35 @@
     return !!document.getElementById(HOST_ID);
   }
 
-  /* ---------- 标记点击:面板的唯一打开入口 ----------
-   * 标记由 anchor.js 创建(状态条里的 .dyb-badge),可能比本脚本晚到
-   * (脚本注入顺序:anchor.js 在前,但 body 挂载是异步的)。
-   * 故用捕获阶段 + 全局委托:不挑绑定时机,也不与 dialog.js 的
-   * 消息盒子展开/收起监听抢 —— 捕获阶段先跑,拿到点击后按需挂面板,
-   * 消息盒子照旧按自己的逻辑开合。
+  /* ---------- 收起手势:点面板外 / Esc(2026-12-13) ----------
+   * 为什么用 mousedown 而不是 click:在日志区拖选文字、松手落到面板外时,
+   * click 会被派到两边的公共祖先上 —— 那一下不是「点外面」,不该收起。
+   * 面板内部、圆球本身一律排除。
    *
-   * 语义按用户 2026-10-18 的选择收敛为「**打开**」而非「开关」:
-   *   面板一旦出现就独立常驻,再点标记只开合消息盒子,面板不动;
-   *   要收起只认面板自带的「收起」按钮。这样一边操作页面一边盯日志时,
-   *   不会因为一次误点标记就把日志窗口关掉。
+   * 点左下角标记不再打开面板(2026-12-13):那一下只交给 dialog.js
+   * 开合消息盒子;若面板正开着,mousedown 会先把它收回圆球。
    */
-  var lastBadgeClick = 0;
-
-  function onDocClickCapture(e) {
-    if (!isDebugMode()) return;
+  function onDocMouseDown(e) {
+    if (!panelOpen()) return;
     var t = e.target;
-    if (!t || !t.closest) return;
-    var badge = t.closest('.dyb-badge');
-    if (!badge) return;
-    // 只认状态条里的标记,别把弹窗等处的同名 class 算进来
-    var bar = badge.closest('#dyb-status-bar');
-    if (!bar) return;
+    if (!t) return;
+    var host = document.getElementById(HOST_ID);
+    if (host && (host === t || host.contains(t))) return;
+    var ball = document.getElementById(BALL_ID);
+    if (ball && (ball === t || ball.contains(t))) return;
+    closePanel();
+  }
 
-    // 双击保护:老内核上 click 偶尔双发,同一次点击会重复挂两次
-    var now = Date.now();
-    if (now - lastBadgeClick < 250) return;
-    lastBadgeClick = now;
-
-    // 2026-12-11 用户定「两个框同时弹出」:
-    //   本处理在捕获阶段,早于 dialog.js 展开历史盒子 —— 若此刻就挂面板,
-    //   量到的是**还没展开**的盒子顶点,面板先落在低处,等下一次重算才抬到
-    //   盒子头上,看起来就是「盒子先弹、调试框慢悠悠跟上」。
-    //   丢到下一帧:那一帧 dialog.js 已把盒子 display:flex(尺寸可量),
-    //   面板与盒子在同一帧一起画出来,不再有先后。
-    if (!panelOpen()) {
-      window.requestAnimationFrame(function () {
-        if (!panelOpen()) openPanel();
-      });
-    }
+  function onDocKeyDown(e) {
+    if (e.key !== 'Escape' || !panelOpen()) return;
+    closePanel();
   }
 
   try {
-    // 捕获阶段(true):确保在 dialog.js 的冒泡监听之前拿到点击
-    document.addEventListener('click', onDocClickCapture, true);
+    document.addEventListener('mousedown', onDocMouseDown, true);
+    document.addEventListener('keydown', onDocKeyDown, true);
   } catch (e) {
-    console.warn('[DYB] 绑定标记点击失败,调试面板需手动打开', e);
+    console.warn('[DYB] 绑定调试面板收起手势失败', e);
   }
 
   /* ==========================================================
@@ -1350,8 +1186,8 @@
   window.isDebugMode = isDebugMode;
   window.debugLog = debugLog;
 
-  // 面板开关给同组脚本 / 控制台留口子(2026-10-18 起面板是懒挂载的,
-  // 调试时需要不点标记也能打开)。
+  // 面板开关给同组脚本 / 控制台留口子(面板仍是懒挂载,
+  // 调试时需要不点圆球也能打开)。
   window.dybDebugPanel = {
     open: openPanel,
     close: closePanel,

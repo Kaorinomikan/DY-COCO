@@ -14,7 +14,7 @@ const limits = Object.freeze({ label: 12, desc: 32, note: 24, help: 56, summary:
 const len = (text) => Array.from(text || '').length;
 const plain = (text) => text.replace(/\*\*|`/g, '').trim();
 // 与 src/shared/gitee.js 的 NEWS_PLAT_TAG 同一条,改一处必须同步另一处。
-const NEWS_PLAT_TAG = /^(抖音|微信|小红书|通用)\s*[|｜]\s*/;
+const NEWS_PLAT_TAG = /^(抖音|微信|小红书|通用|其他)\s*[|｜]\s*/;
 
 function helpStyle(value, add) {
   if (!value) return;
@@ -107,9 +107,9 @@ function checkNews(source) {
   else if (len(plain(summary)) > limits.summary) add('summary', 'length', '本版一句话超过 ' + limits.summary + ' 字', summary);
   items.forEach((value, i) => {
     const id = 'item-' + (i + 1);
-    // 平台标记(微信｜ / 抖音｜ / 小红书｜ / 通用｜)写 在要点开头:界面拿它显示平台标签。
+    // 平台标记(微信｜ / 抖音｜ / 小红书｜ / 通用｜ / 其他｜)写在要点开头：界面拿它显示平台标签。
     // 标记本身不算字数,也不参与「短标题。说明。」的格式检查。
-    if (!NEWS_PLAT_TAG.test(value)) add(id, 'platform-tag', '要点开头要标平台：微信｜ / 抖音｜ / 小红书｜ / 通用｜', value);
+    if (!NEWS_PLAT_TAG.test(value)) add(id, 'platform-tag', '要点开头要标平台：微信｜ / 抖音｜ / 小红书｜ / 通用｜ / 其他｜', value);
     value = value.replace(NEWS_PLAT_TAG, '');
     const parts = value.split('。');
     if (parts.length !== 3 || parts[2] !== '' || !parts[0] || !parts[1]) add(id, 'title-detail', '要点应为「短标题。说明。」', value);

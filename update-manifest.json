@@ -1,5 +1,5 @@
 {
-  "version": "26.12.12.1",
+  "version": "26.12.13.1",
   "algorithm": "sha256",
   "files": [
     {
@@ -16,6 +16,11 @@
       "path": "icons/icon48.png",
       "size": 2202,
       "sha256": "2890984f2957c2ce88511f3e3994302dcedfce6a65e5eb97d74c64c3c48fa7a1"
+    },
+    {
+      "path": "icons/platforms/all.png",
+      "size": 915,
+      "sha256": "268c841151013ce11ff1f08a1ead6ef14f2ef71a5ec7bb325666d0983371e3a4"
     },
     {
       "path": "icons/platforms/dy.png",
@@ -40,12 +45,12 @@
     {
       "path": "manifest.json",
       "size": 19137,
-      "sha256": "ed1b2e57a6eec831e30af910db144104ba2dbcc98643be955622ff7325da7b5f"
+      "sha256": "d476f203feb720d21a45239389f4ad3b2d117d30b623e11b8d8ac848df73be26"
     },
     {
       "path": "src/background/service-worker.js",
       "size": 96145,
-      "sha256": "7d44ce7b0998b3932ded37003e810c7fa361c14016f43a8001364ad16946a1a8"
+      "sha256": "56992c50674cee7df9ba4306bc135d67166dd4107056b16cc48012458087ff07"
     },
     {
       "path": "src/content/anchor.js",
@@ -59,8 +64,8 @@
     },
     {
       "path": "src/content/channel-offline-delete.js",
-      "size": 50799,
-      "sha256": "e1922647a41825cb9dfae3c9d175745ed0961f999adfc6e1e4ebcf720d63a589"
+      "size": 50874,
+      "sha256": "2220fa8d1a9faf4b1771e2d49e9e20c7b31054064698ab5701394cee044181d0"
     },
     {
       "path": "src/content/channel-stock.js",
@@ -99,8 +104,8 @@
     },
     {
       "path": "src/content/debug-panel.js",
-      "size": 61820,
-      "sha256": "e5b95a76e2ecc432dd83e82d3ae26a24ad199359c3875c6609ee813aa69b2e5f"
+      "size": 51993,
+      "sha256": "f6a33c8c845ce6fdac58c462268b5893a44888ef3e2dfb0a4df08317efc4a3b6"
     },
     {
       "path": "src/content/diag.js",
@@ -129,8 +134,8 @@
     },
     {
       "path": "src/content/flags.js",
-      "size": 136444,
-      "sha256": "6ecddf4bf71152626f5f53cba5fabcb1c075dbad256a3c80089dbf393a109b4a"
+      "size": 140178,
+      "sha256": "672e9e9c3466a7ccf70db0084ac1cd1fcabfc6d8ee9b60d62b1df8c57bffdefc"
     },
     {
       "path": "src/content/goods-batch-copy.js",
@@ -144,8 +149,8 @@
     },
     {
       "path": "src/content/goods-image-paste.js",
-      "size": 100278,
-      "sha256": "2e7704dd980f1cee43a5c1522914ce3af073b121929f5994d504d966482717ee"
+      "size": 100927,
+      "sha256": "3744ddf538b444aff2d7d1daa212ca275631594d40d84f4012af628b97552168"
     },
     {
       "path": "src/content/goods-list-flag.js",
@@ -209,8 +214,8 @@
     },
     {
       "path": "src/content/row-scan.js",
-      "size": 6555,
-      "sha256": "5c79ff18cef11afec005a10d136d017df1d6074c40f8e4ceafcab64a8beac585"
+      "size": 6762,
+      "sha256": "f017858a6b0b70fb130b2c9817dd5484fbee22c16660a1132caa937a74411adb"
     },
     {
       "path": "src/content/shop-header-name.js",
@@ -279,8 +284,8 @@
     },
     {
       "path": "src/content/wx-live-layout.js",
-      "size": 69407,
-      "sha256": "1c8ef27adaedb685d31e212f22879824a6827cd970958e3f0a30a8f279ce2516"
+      "size": 74783,
+      "sha256": "a9680ea1ed859d033dd9fd07027e91d3e26e0480a7ba780814c642ba94857b6f"
     },
     {
       "path": "src/content/wx-locate.js",
@@ -334,18 +339,18 @@
     },
     {
       "path": "src/feedback/feedback.html",
-      "size": 15409,
-      "sha256": "7771c9141dd1a490451618d5ee6e8274c9a3ee9c2da9dba1a88cb641e403e9a5"
+      "size": 15871,
+      "sha256": "3a2b42a10134bd5cfa18a0cff7c4efcc1a978f851ab7b455fefde439a12fde2a"
     },
     {
       "path": "src/feedback/feedback.js",
-      "size": 40507,
-      "sha256": "2cfdf2a67b97f15aee3ded91ce5ff69e1928cc8fa3f529cd536e2298012e2d2a"
+      "size": 41019,
+      "sha256": "44e278594d594cd418ceaf06b4d4a329abaea91ebf22da69556e07843d3872bd"
     },
     {
       "path": "src/feedback/panel.js",
-      "size": 71427,
-      "sha256": "956c5778731b64d2407a3ff1278dea88936393603c8a2de5bd83dbc6bb55bd60"
+      "size": 74192,
+      "sha256": "4bfbfa83daa1239dc75628665cafdb911819879c4db0f0551706ea5cd1459bf2"
     },
     {
       "path": "src/live/auto-loop-lecture.js",
@@ -459,8 +464,8 @@
     },
     {
       "path": "src/live/wx-live-reply.js",
-      "size": 60769,
-      "sha256": "81e2cc0d0a2f5dd8e68097947897b237197cacaf764847e00b0d65f92d39b104"
+      "size": 68019,
+      "sha256": "25b1a38eb7b660b4e3a225c7045107b30581c5bbd15b8496f59ef8df542ef6ea"
     },
     {
       "path": "src/live/xhs-ark-name-wrap.js",
@@ -554,8 +559,8 @@
     },
     {
       "path": "src/popup/popup.js",
-      "size": 81040,
-      "sha256": "6263e55f3a62510b3f2d2e646c8f19432a8a3fb0e885656ec333ef4e70a25342"
+      "size": 84327,
+      "sha256": "01b0142505cb6d685efb4a831fdbe9733e6c2293ccda41f3ce5492c9d4059cf0"
     },
     {
       "path": "src/replay/m3u8.js",
@@ -564,8 +569,8 @@
     },
     {
       "path": "src/replay/replay-download.js",
-      "size": 92018,
-      "sha256": "37a64d27fd685153ceb6780d238c05a41c369bf54918beafb7cd9cbaa9d3ca4e"
+      "size": 92977,
+      "sha256": "44166d9a2bf5de5dbe3f020c16ae4f212b34aeb13b6391ef662e6b853fec1d92"
     },
     {
       "path": "src/replay/replay-guard.js",
@@ -609,8 +614,8 @@
     },
     {
       "path": "src/shared/gitee.js",
-      "size": 70767,
-      "sha256": "d1e0cb4b5674a9b46b0fad2c52dd896140df1743e8095e017920b0cff974eddb"
+      "size": 71086,
+      "sha256": "9da61ada0429e4e1ef3304534d57143299cd533452a62d6dfadc90b7f32efae0"
     },
     {
       "path": "src/shared/live-control-assets.js",
@@ -619,8 +624,8 @@
     },
     {
       "path": "src/update/update.css",
-      "size": 5990,
-      "sha256": "43fdc1687b762c78efffdf72d95327b821a7ee8c5876e9ce22c272a51a2a031f"
+      "size": 6074,
+      "sha256": "9d5bc5a7641b781739965f4e3c8dfca6bef996a149ec9dfdcd775dc1ebe03229"
     },
     {
       "path": "src/update/update.html",
@@ -629,10 +634,10 @@
     },
     {
       "path": "src/update/update.js",
-      "size": 64697,
-      "sha256": "e90455e60935b556a7e9b7b302a89afba318349692ada5e39b7a45d11656d872"
+      "size": 65355,
+      "sha256": "5aca0945d3f6ea25f1f2d9371b0b07fc24717ceb2a9563d0b545022c044f1aaf"
     }
   ],
   "sigAlg": "ECDSA-P256-SHA256",
-  "sig": "0vnjwQHLFQdSkyrg12m2RQFC49PAntkvbLtz9GOAIZtDBuijeXTc6y6wMvjdiKHeCatdQDgmVzNSNE32W22LZA=="
+  "sig": "uoGJ1aNbE2iIFfkU9MEeRR0dUg+ftPpqegPubh4LVKmN5mS30iKKP85fxT8pOEMMR5fZ7lzytqp7e9oqM2Of5Q=="
 }

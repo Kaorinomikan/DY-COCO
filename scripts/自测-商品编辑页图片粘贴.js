@@ -547,17 +547,19 @@ const HTML = `<!doctype html><html><body>
       assert.ok(root.querySelector('#wxTile .dyc-imgpaste-btn'));
       assert.equal(d.querySelector('.dyc-imgpaste-btn'), null);
     });
-    check('按钮样式进入对应 shadowRoot，且开关在两平台可见', () => {
+    check('按钮样式进入对应 shadowRoot，且两个平台各有一枚独立开关', () => {
       assert.ok(root.querySelector('style[data-dyc-imgpaste-style]').textContent.includes('all:initial'));
-      const meta = w.DYC_FLAGS_META.find((m) => m.key === 'goodsImagePaste');
-      assert.equal(w.DYC_FLAGS_META.filter((m) => m.key === meta.key).length, 1);
-      /* 口径（2026-11-12 改）：断言的是「两个平台都看得见这一行」，不再要求
-         它所在的**分组**被每个平台认领。用户把开关搬进抖音专属的「其他」组后，
-         可见性改由单行 platforms 白名单承担（见 flags.js / popup.applyPlatform），
-         仍盯着 group 会是「按实现写死」的过时断言。 */
-      assert.ok(w.DYC_PLATFORMS.filter((p) => ['dy', 'wx'].includes(p.id)).every((p) => p.groups.includes(meta.group) ||
-        (meta.platforms || []).includes(p.id)), '开关应在两个平台都可见');
-      assert.equal(meta.pages.join(','), 'goodsEdit,wxGoodsEdit');
+      /* 2026-12-13 用户令：开关按平台独立 —— 抖音、微信各一枚，各只声明自己的平台。
+         （旧断言盯着「一个开关在两个平台都可见」，那正是被废掉的做法。） */
+      const dyMeta = w.DYC_FLAGS_META.find((m) => m.key === 'dyGoodsImagePaste');
+      const wxMeta = w.DYC_FLAGS_META.find((m) => m.key === 'wxGoodsImagePaste');
+      assert.ok(dyMeta && wxMeta, '缺 dyGoodsImagePaste / wxGoodsImagePaste');
+      assert.equal(w.DYC_FLAGS_META.filter((m) => m.key === 'dyGoodsImagePaste').length, 1);
+      assert.equal(w.DYC_FLAGS_META.filter((m) => m.key === 'wxGoodsImagePaste').length, 1);
+      assert.equal(Array.from(dyMeta.platforms || []).join(','), 'dy', '抖音那枚只能声明 dy');
+      assert.equal(Array.from(wxMeta.platforms || []).join(','), 'wx', '微信那枚只能声明 wx');
+      assert.equal(dyMeta.pages.join(','), 'goodsEdit');
+      assert.equal(wxMeta.pages.join(','), 'wxGoodsEdit');
       const manifest = JSON.parse(read('manifest.json'));
       const entries = manifest.content_scripts.filter((entry) => (entry.js || []).includes(SRC_UNDER_TEST));
       assert.ok(entries.some((entry) => entry.matches.includes('https://store.weixin.qq.com/*')));
