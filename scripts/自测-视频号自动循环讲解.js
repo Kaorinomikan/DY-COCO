@@ -299,7 +299,9 @@ check('结束讲解 → 翻转 → 讲解 → 翻转，一轮成功并重新排�
   const s = api._state();
   assert.equal(s.rounds, 1);
   assert.equal(s.phase, 'run');
-  assert.ok(s.remain >= 16 && s.remain <= 18, '成功后按新档位重排，实测 ' + s.remain);
+  /* 成功后会按新档位重排 16~18 秒；这中间模块自己的 1 秒拍子可能已经走了一拍，
+   * 所以下界放到 15 —— 判的是「重排了、且落在 15 档口径里」，不是逐字相等。 */
+  assert.ok(s.remain >= 15 && s.remain <= 18, '成功后按新档位重排，实测 ' + s.remain);
   const last = env.win.__status[env.win.__status.length - 1];
   assert.equal(last.o.source, '自动循环讲解');
   assert.ok(/已续讲/.test(last.m), '消息值段应写结论：' + last.m);
