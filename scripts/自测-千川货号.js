@@ -334,7 +334,7 @@ async function boot() {
     });
   });
   await check('qc 分组存在、配色 olive 在 popup.html 里有定义', () => {
-    assert.ok(/id: 'qc', title: '千川', theme: 'olive'/.test(FLAGS), 'qc 分组缺失');
+    assert.ok(/id: 'qc', title: '巨量千川', theme: 'olive'/.test(FLAGS), 'qc 分组缺失或卡名不对');
     assert.ok(POPUP.indexOf('.group[data-theme="olive"]') > 0, 'popup 缺 olive 配色');
   });
   await check('抖音平台认领了 qc 分组', () => {

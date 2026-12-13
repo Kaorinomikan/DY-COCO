@@ -65,6 +65,34 @@ function checkFlags(source) {
     if (len(m.desc) + len(m.note) > limits.help) add(m, 'help', 'combined-length', '问号合计 ' + (len(m.desc) + len(m.note)) + ' 字，超过 ' + limits.help + ' 字', (m.desc || '') + (m.note || ''));
     if ((m.pages || []).some((k) => !context.DYC_PAGE_PATTERNS[k])) add(m, 'pages', 'unknown-page', '作用页未登记', JSON.stringify(m.pages));
   });
+  // 「商品名完整显示」六处同名是有意的（2026-12-13 用户定，不许再优化成限定词）：
+  //   每个平台、甚至同一平台不同页面留给名称的宽度都不一样，有的页只用到两行、
+  //   有的页会折三行，这属于页面排版差异，不是功能差异。一旦按页面加限定词，
+  //   就得逐页核对行数，绝大多数会对不上实机 —— 所以这里反过来把它钉死。
+  const SAME_NAME_LABEL = '商品名完整显示';
+  const sameNameKeys = ['liveNameWrap', 'qcNameWrap', 'wxGoodsFullTitle', 'wxOnsaleNameWrap', 'xhsNameWrap', 'xhsShopNameWrap'];
+  sameNameKeys.forEach((key) => {
+    const m = rows.find((r) => r.key === key);
+    if (!m) return;
+    if (m.label !== SAME_NAME_LABEL) {
+      add(m, 'label', 'same-name-lock',
+        '这六处跨平台统一叫「商品名完整显示」，行数随页面宽度变化，不要加限定词', m.label);
+    }
+  });
+
+  // 隐藏页面元素的子项（2026-12-13 纳入）：它们也挂问号，文案口径与开关同一套。
+  (context.DYC_HIDE_TARGETS || []).forEach((raw) => {
+    if (!raw || !raw.id) return;
+    const t = { key: raw.id };
+    ['label', 'desc'].forEach((field) => {
+      const value = raw[field] || '';
+      if (typeof value !== 'string') throw new Error(raw.id + '.' + field + ' 必须是字符串');
+      if (!value.trim()) add(t, field, 'required', '缺少子项名称或作用说明', value);
+      if (len(value) > limits[field]) add(t, field, 'length', len(value) + ' 字，超过 ' + limits[field] + ' 字', value);
+      if (field === 'desc') helpStyle(value, (rule, message) => add(t, field, rule, message, value));
+      if (/[\r\n]/.test(value)) add(t, field, 'multiline', '短提示含换行，应拆到说明面板', value);
+    });
+  });
   return { issues, stats: { switches: rows.length, overlongHelp: rows.filter((m) => len(m.desc) + len(m.note) > limits.help).length, longestHelp: Math.max(0, ...rows.map((m) => len(m.desc) + len(m.note))) } };
 }
 
@@ -469,6 +497,9 @@ function collect(read, baseline) {
 function selfTest() {
   const sample = 'var DYC_PAGE_PATTERNS={live:/x/};var DYC_FLAGS_META=[{key:"a",label:"商品定位",desc:"输入序号，滚到对应商品。",default:true,pages:["live"]}];';
   assert.equal(checkFlags(sample).issues.length, 0);
+  // 隐藏页面元素的子项也走同一套口径（2026-12-13 纳入）
+  const hideSample = sample + 'var DYC_HIDE_TARGETS=[{id:"x",label:"测试区块",desc:"说明(半角括号)"}];';
+  assert(checkFlags(hideSample).issues.some((i) => i.id === 'x' && i.rule === 'punctuation'));
   assert(checkFlags(sample.replace('输入序号，滚到对应商品。', '长'.repeat(57))).issues.some((i) => i.rule === 'combined-length'));
   assert(checkFlags(sample.replace('输入序号，滚到对应商品。', '保证成功')).issues.some((i) => i.rule === 'absolute'));
   assert.equal(checkNews('**本版一句话**：改善商品定位。\n## 本版要点\n- 抖音｜定位后看得见。找到的商品会亮起。\n## 破坏性变更\n- 无。').issues.length, 0);

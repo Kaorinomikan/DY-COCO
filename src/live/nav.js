@@ -287,7 +287,7 @@ function startAutoRefresh() {
   dycRegisterTool({
     id: 'liveLocate',
     flag: 'liveLocate',            // 跟随 dybFeatures.liveLocate
-    label: '中控台商品定位',
+    label: '商品序号定位',
 
     render: function () {
       const box = buildWidget();

@@ -51,6 +51,16 @@ def find_node():
 NODE = find_node()
 NODE_MODULES = os.environ.get('NODE_PATH', 'C:/Users/79412/.workbuddy/binaries/node/workspace/node_modules')
 
+
+def default_jobs():
+    """默认并发数。
+
+    2026-12-13 实测（本机 133 个自测）：--jobs 6 全程 149 秒、--jobs 12 只要 100 秒 ——
+    原来固定 6 是把一半 CPU 空着等。上限 12 是因为再往上没收益：
+    全量耗时已压到最慢那一个用例（约 99 秒）的地板上。
+    """
+    return max(4, min(12, (os.cpu_count() or 6)))
+
 DURATION_CACHE = ROOT / '.tmp' / 'selftest-durations.json'
 
 # 命中这些路径 ⇒ 影响面覆盖全部自测，直接跑全量（不做子集裁剪）。
@@ -411,7 +421,8 @@ def main():
                         help='发布前全量闸门；同一受测内容复用已通过结果')
     parser.add_argument('--list', action='store_true', help='只打印「改动 → 相关自测」的判定，不执行')
     parser.add_argument('--json', action='store_true', help='输出完整 JSON 供审查')
-    parser.add_argument('--jobs', type=int, default=6, help='并发数（默认 6）')
+    parser.add_argument('--jobs', type=int, default=default_jobs(),
+                        help='并发数（默认按 CPU 自动取，上限 12）')
     parser.add_argument('--timeout', type=int, default=180, help='单个自测超时秒数（默认 180）')
     parser.add_argument('--quiet', action='store_true', help='只打印失败项与汇总')
     args = parser.parse_args()

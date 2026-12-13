@@ -1063,8 +1063,8 @@ const SRC_SRC = fs.readFileSync(SRC_PATH, 'utf8');
 
 {
   // 来源词必须与弹窗 label 逐字一致（否则用户在弹窗里找不到提示说的那个东西）
-  const label = (flagsSrc.match(/label:\s*'([^']*自动切商品页[^']*)'/) || [])[1];
-  ok('J1 来源词与弹窗 label 逐字一致', label === '自动切商品页' && buildSayModule().SRC === label,
+  const label = (flagsSrc.match(/label:\s*'([^']*明细自动切商品页[^']*)'/) || [])[1];
+  ok('J1 来源词与弹窗 label 逐字一致', label === '明细自动切商品页' && buildSayModule().SRC === label,
      'label=' + label + '，SRC=' + buildSayModule().SRC);
 }
 {
@@ -1078,7 +1078,7 @@ const SRC_SRC = fs.readFileSync(SRC_PATH, 'utf8');
   eq('J4   └ 条上用短版（横排不换行）', said[0] && said[0].msg, '已切到「商品」并下滑');
   eq('J5   └ 盒子里用全版（把落点说清）', said[0] && said[0].opts.full,
      '已切到「商品」并下滑到「商品明细」');
-  eq('J6   └ 来源 = 自动切商品页', said[0] && said[0].opts.source, '自动切商品页');
+  eq('J6   └ 来源 = 明细自动切商品页', said[0] && said[0].opts.source, '明细自动切商品页');
 }
 {
   // 滚动表十几轮里可能连续几轮都判「到位」⇒ 不能连出好几条
@@ -1127,7 +1127,7 @@ const SRC_SRC = fs.readFileSync(SRC_PATH, 'utf8');
   S.sayScrollMiss();
   eq('J15 没找到「商品明细」⇒ 报一条', said.length, 1);
   eq('J16   └ 类型 alert（异常要进盒子）', said[0].type, 'alert');
-  eq('J17   └ 来源 = 自动切商品页', said[0].opts.source, '自动切商品页');
+  eq('J17   └ 来源 = 明细自动切商品页', said[0].opts.source, '明细自动切商品页');
   ok('J18   └ 文案说清「切到了、但没滚」', said[0].msg.indexOf('已切到「商品」') === 0
      && said[0].msg.indexOf('没找到「商品明细」') > 0, said[0].msg);
 
@@ -1150,7 +1150,7 @@ const SRC_SRC = fs.readFileSync(SRC_PATH, 'utf8');
   const S = buildSayModule();
   S.sayTabMiss();
   eq('J22 找不到「商品」时报 alert', said[0].type, 'alert');
-  eq('J23   └ 来源同样带 source', said[0].opts.source, '自动切商品页');
+  eq('J23   └ 来源同样带 source', said[0].opts.source, '明细自动切商品页');
   ok('J24   └ 文案说明「未切换」', said[0].msg.indexOf('未切换') > 0, said[0].msg);
 
   S.sayTabMiss();
@@ -1169,7 +1169,7 @@ const SRC_SRC = fs.readFileSync(SRC_PATH, 'utf8');
   ok('J29 两个失败分支都出声（alert）',
      missFn.indexOf("'alert'") > 0 && tabMissFn.indexOf("'alert'") > 0);
   ok('J30 开关回声也走同一个来源词（没有裸字面量）',
-     SRC_SRC.indexOf("source: '自动切商品页'") < 0
+     SRC_SRC.indexOf("source: '明细自动切商品页'") < 0
      && /toast\(now \? '已开启' : '已关闭', 'info', \{ source: SRC \}\)/.test(SRC_SRC));
   ok('J31 两个失败分支互斥（切成功后不会再走到「未切换」）',
      /if \(done \|\| userTook \|\| !enabled\(\) \|\| !onThisPage\(\)\) return;/.test(SRC_SRC));

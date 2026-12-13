@@ -487,7 +487,7 @@
     btn.setAttribute('aria-label', '复制货号');
     // 字号 / 字重 / 字体族跟随平台「下架」按钮（读不到时才用样式表的 12px 兜底）
     applyFont(btn);
-    btn.title = '点击复制货号 · 优先取卡片上的商品 ID；没有时取商品名末尾的款号';
+    btn.title = '点击复制货号 · 优先取卡片上这一款的号；没有时取商品名末尾的款号';
 
     btn.addEventListener('click', function (ev) {
       ev.preventDefault();
@@ -497,7 +497,7 @@
       noteCodeDiag(card, r);
       if (!r.code) {
         // 取不到时把规则和原因一并说清 —— 用户最可能在这一刻想弄明白为什么
-        btn.title = '这一行没找到货号 —— 卡片没显示商品 ID，商品名末尾也不是款号'
+        btn.title = '这一行没找到货号 —— 卡片没显示货号，商品名末尾也不是款号'
                   + '（本按钮只认名称末尾的款号）';
         flash(btn, '无货号', true);
         say('这一行没找到货号', 'warning', { source: '货号复制' });
@@ -505,7 +505,7 @@
       }
       // 取到时标明来源 —— 「推算」与「商品 ID」的可信度不同，用户有权知道
       btn.title = '货号：' + r.code +
-                  (r.from === 'guess' ? '（按商品名末尾推算，不是平台货号）' : '（卡片商品 ID）');
+                  (r.from === 'guess' ? '（按商品名末尾推算，不是平台货号）' : '（卡片上显示的号）');
       copyText(r.code, function (ok) {
         flash(btn, ok ? '已复制' : '复制失败', !ok);
         if (!ok) {

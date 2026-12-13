@@ -45,7 +45,7 @@
  *   （格式：版本+r序号，序号 = 本版本的第几轮内容脚本改动）。
  *   自测 scripts/自测-素材页商品名与货号.js 会断言它存在且格式正确。
  * ========================================================== */
-var DYC_BUILD_TAG = '26.12.13.1+r69';
+var DYC_BUILD_TAG = '26.12.13.2+r70';
 try { window.__DYC_BUILD__ = DYC_BUILD_TAG; } catch (e) { /* 非 window 环境忽略 */ }
 
 /* ==========================================================
@@ -335,12 +335,13 @@ var DYC_PAGE_PATTERNS = {
 var DYC_FLAG_GROUPS = [
   { id: 'live', title: '中控台', theme: 'blue' },
   { id: 'shop', title: '抖店', theme: 'amber' },
-  // 千川投放后台(2026-12-10 用户令):单独一张卡,排在「抖店」正下方。
+  // 巨量千川投放后台(2026-12-10 用户令):单独一张卡,排在「抖店」正下方。
+// 卡名 2026-12-13 用户令由「千川」改为「巨量千川」(平台正式名)。
   // 为什么单开一张:千川是投放后台,不是抖店商品后台;混进「抖店」以后
   //   开关越加越乱,用户在弹窗里也分不清哪条管哪个后台。
   // 配色 olive —— 现有 9 个主题(blue/amber/green/violet/slate/rose/magenta/teal/cyan)
   //   都不撞;自测守「全弹窗主题唯一 + popup.html 里必须有定义」。
-  { id: 'qc', title: '千川', theme: 'olive' },
+  { id: 'qc', title: '巨量千川', theme: 'olive' },
   { id: 'wx', title: '微信小店', theme: 'green' },
   // 视频号助手（2026-12-10 用户令）：`channels.weixin.qq.com/platform/*`
   // 是**另一套后台**（直播中控台、橱窗…），跟微信小店、达人侧带货助手都不是一回事。
@@ -394,7 +395,7 @@ var DYC_PLATFORM_ENTRIES = [
     url: 'https://fxg.jinritemai.com/ffa/g/list'
   },
   {
-    group: 'qc', label: '打开千川投放管理',
+    group: 'qc', label: '打开巨量千川投放管理',
     url: 'https://qianchuan.jinritemai.com/uni-prom'
   },
   {
@@ -592,7 +593,7 @@ var DYC_FLAGS_META = [
     group: 'live',
     label: '全能搜索',
     // 父开关只解释控制范围与关闭结果;子项配置详见各自面板与 README。
-    desc: '增强商品搜索，支持款号、价格和多关键词。',
+    desc: '按款号、价格或多关键词查商品，只扫当前列表。',
     // note 用**单串**而不是拼接:文案是产品对外的话,拆成两段既难核对
     // (自检脚本按单引号取值,拼接会让它只读到前半句),也容易漏改一半。
     note: '关闭后停用搜索增强和扫描白幕。',
@@ -605,8 +606,9 @@ var DYC_FLAGS_META = [
   {
     key: 'liveLocate',
     group: 'live',
-    label: '中控台商品定位',
-    desc: '在工具栏输入商品序号，定位到对应商品。',
+    label: '商品序号定位',
+    desc: '在工具栏输入商品序号，滚到对应商品。',
+    note: '只滚动定位，不点开商品。',
     default: true,
     pages: ['liveCtrl']
   },
@@ -614,7 +616,8 @@ var DYC_FLAGS_META = [
     key: 'liveNameWrap',
     group: 'live',
     label: '商品名完整显示',
-    desc: '小黄车商品名自动换行显示。',
+    desc: '小黄车商品名不再截断，自动换行显示。',
+    note: '名称较长时，商品行会增高。',
     default: true,
     pages: ['liveCtrl']
   },
@@ -627,8 +630,8 @@ var DYC_FLAGS_META = [
     // (2026-11-12 #137) —— 所以文案只写「商品名末尾的款号」,不许写「优先平台货号」。
     key: 'liveCopyCode',
     group: 'live',
-    label: '复制货号按钮',
-    desc: '点击商品旁的「货号」按钮，复制货号。',
+    label: '复制货号',
+    desc: '商品旁加「货号」按钮，点一下复制货号。',
     note: '货号按商品名末尾的款号取。',
     default: true,
     pages: ['liveCtrl']
@@ -651,8 +654,8 @@ var DYC_FLAGS_META = [
     group: 'live',
     label: '页面滚动按钮',
     // 父开关只解释控制范围与关闭结果,不罗列子项教程。
-    desc: '显示回到顶部和滚到底部按钮。',
-    note: '关闭后隐藏两类按钮，保留各按钮设置。',
+    desc: '显示回到顶部和滚到底部两枚按钮。',
+    note: '关闭后隐藏两枚按钮，保留各自设置。',
     foldHost: 'scroll',
     default: true,
     pages: ['liveCtrl']
@@ -690,8 +693,8 @@ var DYC_FLAGS_META = [
     group: 'live',
     label: '回车搜索方式',
     // 用户 2026-10-18 原话:「问号也要改一下,写的默认回车键使用原生搜索」。
-    desc: '选择按回车时使用平台搜索或全能搜索。',
-    note: '关闭后隐藏全能搜索按钮，保留平台搜索。',
+    desc: '选择按回车时走平台搜索还是全能搜索。',
+    note: '关闭后隐藏全能搜索按钮，只保留平台搜索。',
     default: true,
     pages: ['liveCtrl'],
     panel: 'omniSearch',
@@ -706,8 +709,8 @@ var DYC_FLAGS_META = [
     key: 'scanShade',
     group: 'live',
     label: '搜索扫描白幕',
-    desc: '扫描时遮住列表与滚动条，减少画面跳动。',
-    note: '白幕可选不透明或半透明。',
+    desc: '扫描时用白幕遮住列表与滚动条，减少跳动。',
+    note: '可选不透明白或半透明两档。',
     default: false,
     pages: ['liveCtrl'],
     foldGroup: 'search',
@@ -727,7 +730,7 @@ var DYC_FLAGS_META = [
      * 千川…）：draggable 元素、平台写了 grab 或 move 的地方一律换猫爪。
      * 开关位置与键名不动 —— 只扩范围，老用户不用重新找。 */
     desc: '拖拽排序时显示猫爪光标，按住时爪子收拢。',
-    note: '抖店全站生效，包括表格、图片、弹窗里的拖动。',
+    note: '抖店全站生效，含表格、图片和弹窗内的拖动。',
     default: true,
     pages: ['list', 'liveCtrl', 'shopAll']
   },
@@ -737,8 +740,8 @@ var DYC_FLAGS_META = [
     key: 'clearStock',
     group: 'shop',
     label: '商品库存清零',
-    desc: '在商品列表中添加「清空库存」按钮。',
-    note: '清零前确认，只处理各规格普通库存。',
+    desc: '在商品列表加「清空库存」按钮，一键清零。',
+    note: '清零前需确认，只处理各规格普通库存。',
     default: true,
     pages: ['list']
   },
@@ -752,9 +755,9 @@ var DYC_FLAGS_META = [
     //   分组放「抖店」:罗盘属抖店全域,不是中控台。
     key: 'compassCopyCode',
     group: 'shop',
-    label: '直播明细复制货号',
-    desc: '直播明细显示完整商品名，并添加货号复制按钮。',
-    note: '无法识别时显示「无货号」。',
+    label: '明细商品名与货号',
+    desc: '直播明细完整显示商品名，并可复制货号。',
+    note: '货号取名称末尾；取不到显示「无货号」。',
     default: true,
     pages: ['compassLive']
   },
@@ -784,8 +787,8 @@ var DYC_FLAGS_META = [
     // 「复制链接」内部会短暂打开平台的分享面板读取链接 —— note 里写明。
     key: 'wxRowCopy',
     group: 'wx',
-    label: '复制货号和链接',
-    desc: '在商品行添加「货号」和「复制链接」按钮。',
+    label: '复制货号与链接',
+    desc: '商品行加「货号」和「复制链接」按钮。',
     note: '无法直接复制时，打开操作面板。',
     default: true,
     pages: ['wxGoodsList']
@@ -800,7 +803,7 @@ var DYC_FLAGS_META = [
     key: 'wxWindowNameWrap',
     group: 'wxTalent',
     label: '橱窗商品名完整显示',
-    desc: '带货助手橱窗中的商品名不再截成两行。',
+    desc: '带货助手橱窗的商品名完整显示，不再截成两行。',
     note: '名称较长时，商品行会增高。',
     default: true,
     pages: ['wxTalentWindow']
@@ -814,7 +817,7 @@ var DYC_FLAGS_META = [
     key: 'wxWindowCopyCode',
     group: 'wxTalent',
     label: '橱窗复制货号与商品ID',
-    desc: '在店铺名右侧添加「货号」「商品ID」按钮。',
+    desc: '店铺名右侧加「货号」「商品ID」按钮。',
     note: '按名称末尾取号；取不到显示「无货号」。',
     default: true,
     pages: ['wxTalentWindow']
@@ -878,7 +881,7 @@ var DYC_FLAGS_META = [
     desc: '显示扩展调试信息，用于排查问题。',
     // 2026-10-18:原来面板顶部那段灰字提示已搬进这里（用户定「备注放进问号里」）。
     // 2026-12-13:补上圆球入口,否则用户不知道面板从哪打开。
-    note: '开启后左侧出「调」圆球，点开看日志。',
+    note: '开启后页面左侧出现「调」圆球，点开看日志。',
     default: false,
     // 2026-10-30:作用页追加 wxAll —— 微信小店整域也能用调试模式。
     // 本期微信侧**只**铺了基础设施(标记/调试/诊断/消息盒子),没有业务开关,
@@ -1033,8 +1036,8 @@ var DYC_FLAGS_META = [
   {
     key: 'liveDetailAutoTab',
     group: 'shop',
-    label: '自动切商品页',
-    desc: '打开直播明细后，切到商品并下滑至「商品明细」。',
+    label: '明细自动切商品页',
+    desc: '打开直播明细后，切到商品并下滑到「商品明细」。',
     note: '只自动执行一次，手动操作后不再介入。',
     default: true,
     pages: ['compassLive']
@@ -1051,7 +1054,7 @@ var DYC_FLAGS_META = [
     key: 'channelOfflineDelete',
     group: 'shop',
     label: '渠道品下架并删除',
-    desc: '在渠道品列表中单个或批量下架并删除商品。',
+    desc: '单个或批量下架渠道品并删除。',
     note: '删除无法恢复，下架后还会执行删除。',
     default: true,
     pages: ['channelGoods']
@@ -1066,8 +1069,8 @@ var DYC_FLAGS_META = [
     key: 'campaignChannelTick',
     group: 'shop',
     label: '活动广场渠道品勾选',
-    desc: '活动报名页提供按钮，补勾已选商品的适用渠道品。',
-    note: '选好商品后点击按钮，仅补勾，不取消。',
+    desc: '活动报名页选好商品后，点按钮补勾渠道品。',
+    note: '只补勾，不取消已勾的。',
     default: true,
     pages: ['campaignSignup']
   },
@@ -1148,7 +1151,7 @@ var DYC_FLAGS_META = [
     key: 'shopListNameWrap',
     group: 'shop',
     label: '商品名多行显示',
-    desc: '加宽商品名称列，最多显示三行名称。',
+    desc: '加宽商品名称列，最多显示三行。',
     note: '超出三行的部分仍会省略。',
     default: true,
     pages: ['list']
@@ -1272,7 +1275,7 @@ var DYC_FLAGS_META = [
     key: 'fabricSmartFill',
     group: 'shop',
     label: '面料材质快捷填写',
-    desc: '输入材质和比例填写面料，合计须 100%。',
+    desc: '输入材质和比例即可填写面料，合计须 100%。',
     note: '会覆盖原内容；无同名材质时按原名新建。',
     default: true,
     pages: ['goodsEdit']
@@ -1321,8 +1324,8 @@ var DYC_FLAGS_META = [
   {
     key: 'returnGoodsName',
     group: 'shop',
-    label: '退货地址商品名',
-    desc: '多地址退货页商品名完整显示，并加货号复制。',
+    label: '退货页商品名与货号',
+    desc: '多地址退货页完整显示商品名，并可复制货号。',
     note: '货号按商品名末尾的款号取。',
     default: true,
     pages: ['returnPolicy']
@@ -1401,22 +1404,23 @@ var DYC_FLAGS_META = [
      * 形态校验（字母数字 3~40 位整体匹配）不过关就用名称尾部兜底，都不行就报「未取到」。 */
     key: 'xhsCopyCode',
     group: 'xhsLive',
-    label: '复制货号按钮',
-    desc: '点击商品旁的「货号」按钮，复制商品 ID。',
-    note: '未显示 ID 时按名称尾部识别。',
+    label: '复制货号',
+    desc: '商品卡上加「货号」按钮，复制这一款的货号。',
+    note: '卡片上的号优先，取不到按名称末尾推算款号。',
     default: true,
     pages: ['xhsCtrl']
   },
   {
     /* 商品 ID 小按钮（2026-11-17 用户定：名字就叫「ID」）。
-     * 与「货号」按钮同源、同模块、各自独立开关：
+     * 与「货号」按钮同模块、各自独立开关，但取的东西不一样：
+     * 货号那枚取这一款的款号，这枚取平台完整商品ID，别当成一件事。
      *   货号按钮取「ID 行 → 名称末尾款号」，落名称块右下；
      *   ID 按钮只认商品 ID 行，落 ID 行最右端。 */
     key: 'xhsCopyId',
     group: 'xhsLive',
-    label: '复制商品 ID',
-    desc: '在商品 ID 右侧加「ID」小按钮，点一下复制商品 ID。',
-    note: '与「货号」按钮互不影响。',
+    label: '复制商品ID',
+    desc: '商品ID行右侧加「ID」按钮，复制完整商品ID。',
+    note: '和「货号」是两枚按钮，互不影响。',
     default: true,
     pages: ['xhsCtrl']
   },
@@ -1492,8 +1496,8 @@ var DYC_FLAGS_META = [
     key: 'xhsLoop',
     group: 'xhsLive',
     label: '循环讲解',
-    desc: '讲解中按设定间隔自动弹卡，让讲解卡不被平台收走。',
-    note: '平台限制 15 秒一次，间隔最低 15 秒。',
+    desc: '讲解中按设定间隔自动弹卡，避免讲解卡被平台收走。',
+    note: '平台限制每次至少间隔 15 秒。',
     default: true,
     pages: ['xhsCtrl']
   },
@@ -1501,8 +1505,8 @@ var DYC_FLAGS_META = [
     key: 'xhsCartPaste',
     group: 'xhsLive',
     label: '粘贴加车',
-    desc: '读取剪贴板中的小红书商品 ID，直接加入小黄车并定位。',
-    note: '商品需在售；待上架或商品池搜不到的商品不支持。',
+    desc: '读剪贴板里的小红书商品ID，直接加车并定位。',
+    note: '商品需在售；待上架或搜不到的不支持。',
     default: true,
     pages: ['xhsCtrl']
   },
@@ -1511,7 +1515,7 @@ var DYC_FLAGS_META = [
     group: 'xhsLive',
     label: '自动刷新',
     desc: '确认未开播时，每 10 秒刷新商品列表。',
-    note: '开播或状态不明时暂停。强制档仍会刷新。',
+    note: '开播或状态不明时暂停；强制档仍刷新。',
     default: true,
     pages: ['xhsCtrl']
   },
@@ -1617,7 +1621,7 @@ var DYC_FLAGS_META = [
   {
     key: 'qcCopyCode',
     group: 'qc',
-    label: '复制货号按钮',
+    label: '复制货号',
     desc: '商品名旁加「货号」按钮，点一下复制。',
     note: '平台有货号取官方值，没有则取名称末尾款号。',
     default: true,
@@ -1627,8 +1631,8 @@ var DYC_FLAGS_META = [
     key: 'qcDrawerWide',
     group: 'qc',
     label: '商品抽屉伪全屏',
-    desc: '右侧商品抽屉铺满屏幕，左边留出关闭 X 的位置。',
-    note: '宽度 = 视口宽 - 64px；关闭即还原。',
+    desc: '右侧商品抽屉铺满屏幕，左侧留出关闭按钮。',
+    note: '宽度随窗口自适应，关闭开关即还原。',
     default: true,
     pages: ['qc']
   },
@@ -1645,8 +1649,8 @@ var DYC_FLAGS_META = [
     key: 'wxScrollBtns',
     group: 'wxChannels',
     label: '页面滚动按钮',
-    desc: '在商品表格右下角显示上滑到顶和下滑到底两个圆钮。',
-    note: '只滚商品表格这一路，不动左侧菜单栏。',
+    desc: '商品表格右下角显示上滑到顶、下滑到底两枚圆钮。',
+    note: '只滚商品表格，不动左侧菜单栏。',
     foldHost: 'wxScroll',
     default: true,
     pages: ['wxChannelsPlatform']
@@ -1664,7 +1668,7 @@ var DYC_FLAGS_META = [
     key: 'wxBackToBottom',
     group: 'wxChannels',
     label: '下滑到底',
-    desc: '点击圆钮，把商品列表滚到最后一商品。',
+    desc: '点击圆钮，把商品列表滚到最后一件。',
     default: true,
     pages: ['wxChannelsPlatform'],
     foldGroup: 'wxScroll'
@@ -1677,7 +1681,7 @@ var DYC_FLAGS_META = [
     group: 'wxChannels',
     label: '商品序号定位',
     desc: '输入商品序号，滚到那一行并闪三下。',
-    note: '按行内序号框的值定位，读不到就明说，不按位次猜。',
+    note: '只认行内序号；读不到就提示，不按顺序猜。',
     default: true,
     pages: ['wxChannelsPlatform']
   },
@@ -1688,7 +1692,7 @@ var DYC_FLAGS_META = [
     key: 'wxSearchFlash',
     group: 'wxChannels',
     label: '搜索后高亮',
-    desc: '搜索商品后，让结果闪三下并把关键词涂黄底。',
+    desc: '搜索商品后，结果闪三下，关键词涂黄底。',
     note: '只在按回车或点搜索后触发，不改搜索结果。',
     default: true,
     pages: ['wxChannelsPlatform']
@@ -1701,7 +1705,7 @@ var DYC_FLAGS_META = [
     key: 'wxOmniSearch',
     group: 'wxChannels',
     label: '全能搜索',
-    desc: '加搜索按钮，点开就能在已加载商品里自己搜。',
+    desc: '加搜索按钮，按关键词查找本页商品。',
     note: '只在本页已加载的商品里找，不改平台结果。',
     default: true,
     pages: ['wxChannelsPlatform']
@@ -1714,7 +1718,7 @@ var DYC_FLAGS_META = [
     key: 'wxOnsaleRowCopy',
     group: 'wxChannels',
     label: '复制货号与商品ID',
-    desc: '在售商品行添加「货号」「商品ID」按钮。',
+    desc: '在售商品行加「货号」「商品ID」按钮。',
     note: '货号按商品名末尾款号取；取不到显示「无货号」。',
     default: true,
     pages: ['wxChannelsPlatform']
@@ -1730,7 +1734,7 @@ var DYC_FLAGS_META = [
     key: 'wxCartPaste',
     group: 'wxChannels',
     label: '粘贴加车',
-    desc: '读剪贴板，款号/商品ID/关键词/链接自动分流加车。',
+    desc: '读剪贴板，按款号、商品ID、关键词或链接分流加车。',
     note: '搜索一次≤2个；链接≤30条；款号多命中不加。',
     default: true,
     pages: ['wxChannelsPlatform']
@@ -1765,8 +1769,8 @@ var DYC_FLAGS_META = [
     key: 'liveKeywordReply',
     group: 'wxChannels',
     label: '回评助手',
-    desc: '按关键词自动回复直播评论；点哪条就填进输入框，改完自己发。',
-    note: '同人 15 秒一回；改内容点「编辑」，完成才存。',
+    desc: '按关键词自动回复评论；评论卡加按钮，点开才回。',
+    note: '菜单关过再开需重新开启；同人 15 秒一回。',
     default: false,
     pages: ['wxChannelsPlatform']
   }
@@ -2188,7 +2192,7 @@ var DYC_HIDE_TARGETS = [
   {
     id: 'aiAssistant',
     label: '中控台智能助手',
-    desc: '直播间中控台里的「智能助手」浮层区块',
+    desc: '直播间中控台里的「智能助手」浮层。',
     selector: '.index_wrapper__3UiS6',
     pages: ['liveCtrl'],
     defaultOn: true,
@@ -2198,7 +2202,7 @@ var DYC_HIDE_TARGETS = [
   {
     id: 'shopAiAssistant',
     label: '抖店智能助手',
-    desc: '抖店各页面(含电商罗盘)里的智能助手浮层区块',
+    desc: '抖店各页（含电商罗盘）的智能助手浮层。',
     selector: '.index_wrapper__3UiS6',
     pages: ['shopAll'],
     defaultOn: true,
@@ -2236,7 +2240,7 @@ var DYC_HIDE_TARGETS = [
      * ──────────────────────────────────────────────────────── */
     id: 'feedbackBar',
     label: '右侧客服/反馈浮条',
-    desc: '页面右侧竖排的客服 / 反馈 / 调研入口浮条(罗盘直播明细、百应经营页、直播大屏等)',
+    desc: '页面右侧竖排的客服、反馈、调研入口浮条。',
     selector: '.feedbackEntrance-Okk7KM, .athena-survey-entry__inner, [class*="summon"], [id*="summon"]',
     // 用户 2026-10-18 定:抖店全域 + 中控台两个入口一起藏。
     pages: ['shopAll', 'liveCtrl'],
@@ -2307,7 +2311,7 @@ var DYC_HIDE_TARGETS = [
      * ──────────────────────────────────────────────────────── */
     id: 'liveCtrlOpsBar',
     label: '中控台运营提示浮条',
-    desc: '中控台右上「推荐使用超级福袋 / 发布预告留住长效流量」这类带更新时间的运营提示浮条(开播后才出现,出现即隐藏)',
+    desc: '中控台右上的运营提示浮条，开播后出现即隐藏。',
     pages: ['liveCtrl'],
     defaultOn: true,
     // 无 selector:类名未采集(浮条开播后才存在)。隐藏手法固定走 BAR_CSS

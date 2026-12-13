@@ -83,7 +83,11 @@ class FlowTests(unittest.TestCase):
         self.write('.self-review-ok', '自审通过')
         self.write('.gitee-url.bak', 'offline-test.git')
         self.write('pending', '待推送内容')
-        self.write('scripts/计点.sh', '#!/bin/bash\n[ "$SCENARIO" = "points-fail" ] && exit 1\nprintf "5\\n"\n')
+        self.write('scripts/计点.sh',
+                   '#!/bin/bash\n'
+                   '# 门槛判定（无参数）按场景失败；--count 永远给数，真实脚本也是这样退出 0\n'
+                   'if [ "$SCENARIO" = "points-fail" ] && [ "$1" != "--count" ]; then exit 1; fi\n'
+                   'printf "5\\n"\n')
         self.fake_py = self.write('fake-python', r'''#!/bin/bash
 case "$*" in
   *reset-pending.py*)
@@ -128,6 +132,10 @@ exit 0
     def publish(self, scenario):
         source = (ROOT / 'publish.sh').read_text(encoding='utf-8')
         preflight = source.split('TAG_VER="v${LOCAL_VER}"', 1)[1].split('# 输出完整变更清单', 1)[0]
+        # 攒批门槛段落在 preflight 截断点之后，单独摘出来拼回去 ——
+        # 否则「门槛只提示 / STRICT_BATCH 硬拦」这两条断言会被跳过（2026-12-13 补）。
+        gate = source[source.index('echo "===== 附加闸门 · 攒批门槛'):
+                      source.index('echo "===== 6/6')]
         tail = source[source.index('echo "----- 建立并校验本地发布标签 -----"'):]
         header = f'''#!/bin/bash
 set -e
@@ -141,7 +149,7 @@ URL_FILE="$REPO/.gitee-url.bak"
 BACKUP_BUNDLE=offline.bundle
 REMOTE=gitee
 '''
-        return self.run_script(self.write('publish-case.sh', header + preflight + tail), scenario)
+        return self.run_script(self.write('publish-case.sh', header + preflight + gate + tail), scenario)
 
     def trace(self):
         path = self.path / 'git.log'
@@ -156,12 +164,31 @@ REMOTE=gitee
     def test_publish_failures_preserve_review_and_pending(self):
         for scenario in ('main-push-fail', 'tag-push-fail', 'main-wrong', 'tag-wrong',
                          'short-sha', 'remote-read-fail', 'missing-tag', 'sync-fail', 'local-wrong',
-                         'points-fail', 'reset-fail'):
+                         'reset-fail'):
             with self.subTest(scenario=scenario):
                 self.assertNotEqual(self.publish(scenario), 0, self.output)
                 self.assert_preserved()
                 self.assertNotIn('已推送完成', self.output)
                 self.assertNotIn('tag -d', self.trace())
+
+    def test_points_gate_only_warns_and_still_publishes(self):
+        # 2026-12-13 修：攒批门槛只提示、不中止（铁律 1 原文「门槛只作提示」）。
+        # 旧写法在这里 exit 1，用户每次下令推送都被拦一次、还得补 FORCE_PUSH 重跑。
+        self.assertEqual(self.publish('points-fail'), 0, self.output)
+        self.assertIn('只提示，不阻断', self.output)
+        self.assertIn('已推送完成', self.output)
+        self.assertTrue((self.path / 'reset-called').exists(), self.output)
+        self.assertFalse((self.path / '.self-review-ok').exists(), self.output)
+
+    def test_strict_batch_still_blocks_below_gate(self):
+        # 显式 STRICT_BATCH=1 时仍硬拦，且拦住时不动自审标记与待推送清单。
+        self.env['STRICT_BATCH'] = '1'
+        try:
+            self.assertNotEqual(self.publish('points-fail'), 0, self.output)
+        finally:
+            self.env.pop('STRICT_BATCH', None)
+        self.assert_preserved()
+        self.assertNotIn('已推送完成', self.output)
 
     def test_publish_pushes_only_main_and_target_tag_after_tag_creation(self):
         self.assertEqual(self.publish('success'), 0, self.output)

@@ -374,7 +374,7 @@ const btns = (doc) => Array.from(doc.querySelectorAll('[data-dyc-rg-btn]'));
   {
     const C = boot({ cards: 2, flags: { materialGoodsName: true, returnGoodsName: false } });
     const ok = await waitFor(() => btns(C.doc).length === 2, 2000);
-    check('素材页不受「退货地址商品名」开关影响', () => {
+    check('素材页不受「退货页商品名与货号」开关影响', () => {
       assert.ok(ok, '退货页开关关了，素材页也跟着不动 —— 键没分开');
     });
   }

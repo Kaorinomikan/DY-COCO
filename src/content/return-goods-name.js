@@ -129,7 +129,7 @@
     material: /^https:\/\/(?:[a-z0-9-]+\.)*jinritemai\.com\/ffa\/creative\//
   };
   var PAGE_FLAG = { returnPolicy: 'returnGoodsName', material: 'materialGoodsName' };
-  var PAGE_LABEL = { returnPolicy: '退货地址商品名', material: '素材页商品名' };
+  var PAGE_LABEL = { returnPolicy: '退货页商品名与货号', material: '素材页商品名' };
 
   /** 当前命中哪一页；不在作用页返回 '' */
   function pageKey() {

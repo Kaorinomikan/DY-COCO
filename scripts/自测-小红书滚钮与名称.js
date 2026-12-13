@@ -676,7 +676,7 @@ async function testCopyCode() {
     win.close();
   });
 
-  await check('点击复制：来源是 subtitle-row 的商品 ID', async () => {
+  await check('点击复制：复制的是卡片上那串号', async () => {
     const { win, doc } = makeDom('<!doctype html><body></body>');
     buildCardWithId(doc, '748392');
     win.__flags = { xhsCopyCode: true };
@@ -685,7 +685,7 @@ async function testCopyCode() {
     const btn = doc.querySelector('.dyc-xhs-copycode');
     btn.click();
     await sleep(20);
-    assert.equal(win.__copied, '748392', '复制的内容必须就是商品 ID');
+    assert.equal(win.__copied, '748392', '复制的内容必须就是卡片上那串号');
     assert.equal(btn.textContent, '已复制', '按钮应原地反馈（与百应同文案）');
     win.close();
   });
@@ -755,13 +755,13 @@ async function testCopyCodeUI() {
     loadCopy(win);
     await sleep(500);
     const btn = doc.querySelector('.dyc-xhs-copycode');
-    assert.ok(/优先取卡片上的商品 ID/.test(btn.title), '初始态要讲清取号规则');
+    assert.ok(/优先取卡片上这一款的号/.test(btn.title), '初始态要讲清取号规则');
     assert.ok(/商品名末尾/.test(btn.title), '初始态要点明兜底来源');
 
     btn.click();
     await sleep(20);
-    assert.ok(/748392/.test(btn.title) && /卡片商品 ID/.test(btn.title),
-      '取到时要标明来源是商品 ID');
+    assert.ok(/748392/.test(btn.title) && /卡片上显示的号/.test(btn.title),
+      '取到时要标明来源是卡片上的号');
 
     // 推算档：来源必须标成「推算」，不能让用户以为是平台货号
     const name = card.querySelector('.--color-text-title');

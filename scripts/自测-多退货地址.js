@@ -499,12 +499,12 @@ function rootOf(scene) {
     assert.equal(String(nm.style.display || ''), '', '商品名被改动了');
   });
   check('诊断里留痕（按动作名断言，不绑自己写的正文文案）', () => {
-    /* 断言结构：只有一条动作轨迹就叫「退货地址商品名」，且本轮名称数为 0
+    /* 断言结构：只有一条动作轨迹就叫「退货页商品名与货号」，且本轮名称数为 0
      * —— 绑动作名而不是绑句子，改措辞不会误红 */
     const st = D.win.__DYC_RETURN_GOODS_NAME_API__.state();
     assert.equal(st.names, 0, '名称数应为 0：' + st.names);
     const acts = D.diagNotes.map((n) => n.action);
-    assert.ok(acts.indexOf('退货地址商品名') > -1, '没有留痕：' + JSON.stringify(acts));
+    assert.ok(acts.indexOf('退货页商品名与货号') > -1, '没有留痕：' + JSON.stringify(acts));
   });
 
   console.log('\n【六·二】列表容器不能被当成一张卡（卡片外的截断文字不许被拉进来）');
