@@ -1,0 +1,193 @@
+<!DOCTYPE html>
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>可可助手 · 功能全景扫描与扩展建议 · 2026-12-13</title>
+<style>
+  :root{--ink:#1d2129;--sub:#4e5969;--line:#e5e6eb;--soft:#f7f8fa;--accent:#0b6bcb;--warn:#b54708;--good:#0f7b46}
+  *{box-sizing:border-box}
+  body{margin:0;background:#fff;color:var(--ink);font:14px/1.65 -apple-system,"Segoe UI","Microsoft YaHei",sans-serif}
+  .wrap{max-width:1180px;margin:0 auto;padding:40px 28px 72px}
+  h1{font-size:24px;margin:0 0 6px;letter-spacing:.2px}
+  .lead{color:var(--sub);margin:0 0 26px}
+  .stat{display:flex;flex-wrap:wrap;gap:10px;margin:0 0 30px}
+  .stat div{border:1px solid var(--line);border-radius:8px;padding:10px 14px;min-width:140px}
+  .stat b{display:block;font-size:20px;line-height:1.2}
+  .stat span{color:var(--sub);font-size:12px}
+  h2{font-size:17px;margin:38px 0 10px;padding-bottom:8px;border-bottom:1px solid var(--line)}
+  h3{font-size:14px;margin:22px 0 8px;color:var(--sub);font-weight:600}
+  p{margin:8px 0}
+  ul{margin:8px 0 8px 20px;padding:0}
+  li{margin:5px 0}
+  table{width:100%;border-collapse:collapse;table-layout:fixed}
+  th,td{border-bottom:1px solid var(--line);padding:9px 10px;vertical-align:top;text-align:left;font-size:13px}
+  th{background:var(--soft);font-weight:600;color:var(--sub)}
+  td.c,th.c{text-align:center}
+  .yes{color:var(--good);font-weight:600}
+  .no{color:#c9cdd4}
+  .na{color:#e3e5e8}
+  .note{background:var(--soft);border-left:3px solid var(--accent);padding:12px 14px;margin:14px 0;font-size:13px;color:var(--sub)}
+  .warn{background:#fff;border-left:3px solid var(--warn);padding:12px 14px;margin:14px 0;font-size:13px;color:var(--sub)}
+  .tag{display:inline-block;border:1px solid var(--line);border-radius:999px;padding:1px 8px;font-size:12px;color:var(--sub);margin-right:6px}
+  .p0{border-color:#0b6bcb;color:#0b6bcb}
+  .p1{border-color:#ad6800;color:#ad6800}
+  .p2{border-color:#c9cdd4;color:#86909c}
+  td b{font-weight:600}
+  footer{margin-top:44px;padding-top:16px;border-top:1px solid var(--line);color:#86909c;font-size:12px}
+</style></head><body><div class="wrap">
+<h1>可可助手 · 功能全景扫描与扩展建议</h1>
+<p class="lead">扫描对象：<code>src/</code> 下 110 个脚本、<code>manifest.json</code> 的 16 组页面匹配、<code>flags.js</code> 的 72 个可见开关（另 1 个隐藏开关）、使用手册与最近三个版本的发布记录。目的只有一个：找出「现有能力覆盖不到、但直播中控每天真会碰到」的空位。</p>
+<div class="stat">
+  <div><b>72</b><span>个可见开关</span></div>
+  <div><b>16</b><span>组页面匹配</span></div>
+  <div><b>4</b><span>个平台（1 个空壳）</span></div>
+  <div><b>3</b><span>处系统性空位</span></div>
+</div>
+
+<h2>一、现状：四张卡的真实厚度</h2>
+<p>按弹窗里的卡片统计（同一开关只算一次）：</p>
+<table>
+  <colgroup><col style="width:170px"><col style="width:70px"><col></colgroup>
+  <thead><tr><th>卡片</th><th class="c">开关数</th><th>已经做到的事</th></tr></thead>
+  <tbody>
+    <tr><td>抖音 · 中控台</td><td class="c">14</td><td>全能搜索、序号定位、商品名换行、复制货号、滚动两钮、回车方式、扫描白幕、猫爪光标、自动刷新、粘贴加车、循环讲解、福袋</td></tr>
+    <tr><td>抖音 · 抖店</td><td class="c">15</td><td>库存清零、渠道品下架删除、活动勾选、罗盘/明细/大屏/退货/素材页取号、加宽名称、粘贴加橱窗、批量复制链接、面料与尺码图填写</td></tr>
+    <tr><td>抖音 · 巨量千川</td><td class="c">3</td><td>名称折行、复制货号、抽屉伪全屏</td></tr>
+    <tr><td>微信 · 微信小店</td><td class="c">4</td><td>商品名换行、复制货号与链接、猫爪光标、库存清零</td></tr>
+    <tr><td>微信 · 视频号助手</td><td class="c">11</td><td>布局三档、滚动两钮、序号定位、搜索后高亮、全能搜索、复制货号与商品ID、粘贴加车、商品名换行、回评助手</td></tr>
+    <tr><td>微信 · 带货助手</td><td class="c">3</td><td>橱窗名称与取号、合作选品一键加橱窗</td></tr>
+    <tr><td>小红书 · 中控台</td><td class="c">14</td><td>滚动两钮、名称、货号与ID、猫爪、定位、循环讲解、粘贴加车、自动刷新、搜索高亮、开播自动刷新、回复聚焦</td></tr>
+    <tr><td>小红书 · 千帆</td><td class="c">1</td><td>商品名换行</td></tr>
+    <tr><td>其他 / 通用</td><td class="c">7</td><td>隐藏元素、调试、两平台回放下载、跳转服务平台、两平台粘贴图片</td></tr>
+  </tbody>
+</table>
+<p class="note">「其他」里两枚回放开关按平台独占（抖音、小红书各一枚），所以抖音卡片实际露出 38 行。<br>
+最直接的结论：<b>抖音侧 38 行、微信侧 18 行、小红书 15 行</b>。视频号中控是三者里唯一「有加车、没有刷新」的半套中控，而它正是你这两周的落点。</p>
+
+<h2>二、能力矩阵：哪一格是空的</h2>
+<p>● 已有开关　○ 该页有对应对象、但还没做　— 页面没有这个东西</p>
+<table>
+  <colgroup><col style="width:150px"><col class="c"><col class="c"><col class="c"><col class="c"><col class="c"><col class="c"></colgroup>
+  <thead><tr><th>能力</th><th class="c">抖音中控</th><th class="c">视频号中控</th><th class="c">小红书中控</th><th class="c">微信小店</th><th class="c">千帆</th><th class="c">千川</th></tr></thead>
+  <tbody>
+    <tr><td>列表搜索增强</td><td class="c yes">●</td><td class="c yes">●</td><td class="c no">○</td><td class="c no">○</td><td class="c na">—</td><td class="c no">○</td></tr>
+    <tr><td>序号定位</td><td class="c yes">●</td><td class="c yes">●</td><td class="c yes">●</td><td class="c no">○</td><td class="c na">—</td><td class="c na">—</td></tr>
+    <tr><td>货号 / ID 复制</td><td class="c yes">●</td><td class="c yes">●</td><td class="c yes">●</td><td class="c yes">●</td><td class="c no">○</td><td class="c yes">●</td></tr>
+    <tr><td>商品名完整显示</td><td class="c yes">●</td><td class="c yes">●</td><td class="c yes">●</td><td class="c yes">●</td><td class="c yes">●</td><td class="c yes">●</td></tr>
+    <tr><td>滚动按钮</td><td class="c yes">●</td><td class="c yes">●</td><td class="c yes">●</td><td class="c no">○</td><td class="c no">○</td><td class="c na">—</td></tr>
+    <tr><td>自动刷新</td><td class="c yes">●</td><td class="c no">○</td><td class="c yes">●</td><td class="c na">—</td><td class="c na">—</td><td class="c na">—</td></tr>
+    <tr><td>粘贴加车</td><td class="c yes">●</td><td class="c yes">●</td><td class="c yes">●</td><td class="c na">—</td><td class="c na">—</td><td class="c na">—</td></tr>
+    <tr><td>循环讲解</td><td class="c yes">●</td><td class="c no">○</td><td class="c yes">●</td><td class="c na">—</td><td class="c na">—</td><td class="c na">—</td></tr>
+    <tr><td>福袋监视</td><td class="c yes">●</td><td class="c no">○</td><td class="c no">○</td><td class="c na">—</td><td class="c na">—</td><td class="c na">—</td></tr>
+    <tr><td>库存清零</td><td class="c no">○</td><td class="c no">○</td><td class="c no">○</td><td class="c yes">●</td><td class="c na">—</td><td class="c na">—</td></tr>
+    <tr><td>低库存 / 断码预警</td><td class="c no">○</td><td class="c no">○</td><td class="c no">○</td><td class="c no">○</td><td class="c no">○</td><td class="c na">—</td></tr>
+    <tr><td>列表导出成表</td><td class="c no">○</td><td class="c no">○</td><td class="c no">○</td><td class="c no">○</td><td class="c no">○</td><td class="c no">○</td></tr>
+    <tr><td>关键词自动回评</td><td class="c no">○</td><td class="c yes">●</td><td class="c no">○</td><td class="c na">—</td><td class="c na">—</td><td class="c na">—</td></tr>
+    <tr><td>批量下架 / 删除</td><td class="c yes">●</td><td class="c no">○</td><td class="c no">○</td><td class="c no">○</td><td class="c no">○</td><td class="c na">—</td></tr>
+  </tbody>
+</table>
+
+<h3>一眼能看出的三件事</h3>
+<ul>
+  <li><b>视频号缺四项「抖音早已有」的同类能力</b>：自动刷新、循环讲解、福袋、库存（清零与预警都没有）。加车、搜索、定位这些「搬过来」的活已经做完，剩下的是按母版再走一遍。</li>
+  <li><b>评论运营只有视频号一处在做</b>，且只做到「关键词 → 一句话」；抖音和小红书连常用语填入都没有（小红书只有「回复后自动聚焦」一枚）。</li>
+  <li><b>所有平台都没有「数据出口」</b>：72 个开关全在「改页面、点按钮、读单个值」，没有一条把当前列表变成一张表，也没有一条盯着库存看。你每晚手工做的销量表、调样表，恰好卡在这个空位上。</li>
+</ul>
+
+<h2>三、候选功能池</h2>
+<p>按「值不值得做」分四组。优先级：<span class="tag p0">P0</span>下一个版本就该排　<span class="tag p1">P1</span>一两个版本内　<span class="tag p2">P2</span>有空再说。工作量 S ≤ 半天、M 一到两天、L 需要取样与多轮真机。</p>
+
+<h3>A. 平台对齐：把抖音验证过的母版搬到视频号</h3>
+<table>
+  <colgroup><col style="width:200px"><col style="width:180px"><col><col style="width:120px"><col style="width:78px"></colgroup>
+  <thead><tr><th>建议</th><th>落点</th><th>为什么值得 / 复用什么</th><th>风险</th><th>优先级</th></tr></thead>
+  <tbody>
+    <tr><td><b>视频号 · 小黄车自动刷新</b></td><td>在售页「刷新」旁一枚状态圆钮</td><td>直播时列表是快照，库存与价格不会自己变；抖音有 <code>auto-refresh.js</code>、小红书有 <code>xhs-auto-refresh.js</code>，开播判据 <code>live-state.js</code> 已抽出共享。视频号只需补一组开播文案判据。</td><td>低：只点原生按钮，不改数据</td><td><span class="tag p0">P0</span> M</td></tr>
+    <tr><td><b>视频号 · 循环讲解</b></td><td>商品行「讲解 · 更多」区，胶囊式面板</td><td>女装讲解节奏基本靠人盯；抖音 <code>auto-loop-lecture.js</code>、小红书 <code>xhs-auto-loop.js</code> 两套母版可选，交互口径也统一。</td><td>中：讲解中 / 已取消的判据要靠文案，平台改版会漂</td><td><span class="tag p0">P0</span> M</td></tr>
+    <tr><td><b>视频号 · 福袋监视</b></td><td>右下角圆钮，同抖音</td><td>抖音那套已稳定（倒计时 + 参与人数播报）。视频号也有超级福袋，但抽屉结构要重新取样。</td><td>中：依赖抽屉与文案判据</td><td><span class="tag p2">P2</span> L</td></tr>
+    <tr><td><b>视频号 · 批量下架</b></td><td>在售页多选后工具条</td><td>参照抖店 <code>channelOfflineDelete</code>，但视频号下架接口尚未取样，第一版只能模拟点击，稳定性一般。</td><td>高：会改店铺数据，且不可撤销</td><td><span class="tag p2">P2</span> L</td></tr>
+  </tbody>
+</table>
+
+<h3>B. 数据出口：把「看一眼」变成「一张表」</h3>
+<table>
+  <colgroup><col style="width:200px"><col style="width:180px"><col><col style="width:120px"><col style="width:78px"></colgroup>
+  <thead><tr><th>建议</th><th>落点</th><th>为什么值得 / 复用什么</th><th>风险</th><th>优先级</th></tr></thead>
+  <tbody>
+    <tr><td><b>当前列表一键导出</b></td><td>抖音小黄车、视频号在售、小红书商品卡、微信小店商品列表、千帆</td><td>导出「序号 / 商品名 / 商品ID / 货号 / 价格 / 库存 / 销量」为表格，浏览器本地生成、不联网。货号取数规则、逐屏扫描（<code>row-scan.js</code> 虚拟滚动那套）都是现成的。直接替掉每晚手工做表。</td><td>低：纯读，不改任何数据</td><td><span class="tag p0">P0</span> M</td></tr>
+    <tr><td><b>低库存 / 断码预警</b></td><td>在售页行级标色 + 顶部「断码 N 款」角标</td><td>视频号在售行的元信息行本来就带库存数字（<code>wx-onsale-copy.js</code> 注释里画过结构）。阈值可设（默认 ≤3），只标色不改数。女装直播最怕卖超和断码，这是唯一能提前看见的口子。</td><td>低</td><td><span class="tag p0">P0</span> S</td></tr>
+    <tr><td><b>库存体检 / 款号级汇总</b></td><td>微信小店、视频号在售、千帆</td><td>按款号聚合各尺码库存，一眼看「哪款只剩一个码」。微信小店的库存四接口已取样（<code>wx-stock-main.js</code>），比读 DOM 准。</td><td>低到中：接口改动即失效，需 DOM 兜底</td><td><span class="tag p1">P1</span> M</td></tr>
+    <tr><td><b>价格与库存一致性核对</b></td><td>在售页 / 商品列表</td><td>到手价与划线价是否倒挂、SKU 库存合计是否等于行库存。纯读 + 红标，开播前扫一遍。</td><td>低</td><td><span class="tag p2">P2</span> M</td></tr>
+  </tbody>
+</table>
+
+<h3>C. 评论与讲解：把「一次性话术」变成「一套话术库」</h3>
+<table>
+  <colgroup><col style="width:200px"><col style="width:180px"><col><col style="width:120px"><col style="width:78px"></colgroup>
+  <thead><tr><th>建议</th><th>落点</th><th>为什么值得 / 复用什么</th><th>风险</th><th>优先级</th></tr></thead>
+  <tbody>
+    <tr><td><b>话术库分组 + 导入导出</b></td><td>视频号回评助手面板</td><td>现在是「一串词配一段话」，改一句要逐条点编辑，换浏览器要重配。加分组（尺码 / 发货 / 催单 / 搭配）、一键导出 JSON、支持 <code>{昵称}</code> 变量，成本很小。</td><td>低：只动本地存储</td><td><span class="tag p1">P1</span> S</td></tr>
+    <tr><td><b>评论筛选</b></td><td>视频号评论卡顶部</td><td>直播评论刷得比人看得快。按「问尺码 / 问价 / 问发货 / 含关键词」过滤或高亮，自动回复没命中时也能一眼看到该回谁。</td><td>低</td><td><span class="tag p1">P1</span> S</td></tr>
+    <tr><td><b>抖音 / 小红书 · 常用语填入</b></td><td>两平台中控评论卡</td><td>先只做「点一条 → 填进输入框、不代发」，把 <code>wx-live-reply.js</code> 的面板与话术库复用过去。跨平台自动发评论的判据与风控差异大，分两步走。</td><td>中：评论结构与回复入口各平台不同</td><td><span class="tag p1">P1</span> M</td></tr>
+    <tr><td><b>讲解节奏计时</b></td><td>中控台角落常驻条</td><td>比自动循环更轻：只记「这件讲了几分钟」，到点变色提醒，不替你点任何按钮。适合不想把讲解交给脚本的场次。</td><td>低</td><td><span class="tag p2">P2</span> S</td></tr>
+  </tbody>
+</table>
+
+<h3>D. 底座与收尾</h3>
+<table>
+  <colgroup><col style="width:200px"><col style="width:180px"><col><col style="width:120px"><col style="width:78px"></colgroup>
+  <thead><tr><th>建议</th><th>落点</th><th>为什么值得</th><th>风险</th><th>优先级</th></tr></thead>
+  <tbody>
+    <tr><td><b>淘宝空卡处置</b></td><td>弹窗平台宫格</td><td>四个平台里「淘宝」是 0 个开关的空壳，点进去一片空白，也没有任何页面匹配。建议直接删卡（要接再重开），比留个空房间干净。</td><td>低：只动 <code>DYC_PLATFORMS</code> 一行</td><td><span class="tag p1">P1</span> S</td></tr>
+    <tr><td><b>快捷键</b></td><td>全局 / 页面内</td><td>录入序号、加车、唤起全能搜索，这三件事一天要按几十次。给三条可改键位，比再加三个按钮有用。</td><td>低：避开平台自带快捷键即可</td><td><span class="tag p2">P2</span> S</td></tr>
+    <tr><td><b>设置一键导出 / 导入</b></td><td>弹窗底部</td><td>开关、话术库、友军名单、阈值打包成一个文件；换电脑、给同事装、出错回滚都用得上。数据本来就全在本地。</td><td>低</td><td><span class="tag p2">P2</span> S</td></tr>
+    <tr><td><b>安装自检页</b></td><td>装完首次打开</td><td>逐项检查：哪几个站已授权、内容脚本注入了没有、构建号对不对。现在这些问题全靠「左下角有没有 DY-COCO」肉眼判断。</td><td>低</td><td><span class="tag p2">P2</span> S</td></tr>
+    <tr><td><b>「会改数据」统一角标</b></td><td>弹窗 12 个提交类开关</td><td>清库存、下架删除、加车、讲解、福袋、活动勾选这些一按就落到平台。给一个统一的小标记，比在每条备注里各写一遍更可靠。</td><td>低</td><td><span class="tag p2">P2</span> S</td></tr>
+  </tbody>
+</table>
+
+<h2>四、如果只做三个</h2>
+<p>按「确定性 × 每天用得上」排，我只会先做这三个：</p>
+<ul>
+  <li><b>① 视频号自动刷新</b> —— 母版现成，开播判据现成，做完当天就能感觉到差别；也是视频号与另外两个平台最后一块明显缺口。</li>
+  <li><b>② 当前列表一键导出</b> —— 不碰任何平台数据，却直接砍掉你每晚手工做表的一段时间；一次做好，四个平台同时受益。</li>
+  <li><b>③ 低库存 / 断码预警</b> —— 纯读、单文件、半天量级，防的是「卖超了才发现」这种真金白银的损失。</li>
+</ul>
+<p class="note">没把福袋和跨平台回评放进第一梯队，理由很实在：福袋依赖抽屉结构与文案判据，平台一改就哑；跨平台自动回评的评论结构差异大、还有账号风险。这两个都该做，但应该排在「确定不会翻车」的三件之后。</p>
+
+<h2>五、不建议做</h2>
+<ul>
+  <li><b>批量改价 / 批量报名活动</b>：直接动钱和平台规则，出错一次的解释成本远高于省下的点击。现在的「活动勾选」只补勾不取消，就是这条边界。</li>
+  <li><b>无人值守自动发评论</b>：跳过手动闸门，等于把账号交给关键词表。现在的两级门控（菜单开关 + 面板开启）不是麻烦，是保险。</li>
+  <li><b>接淘宝 / 快手</b>：店不在这两个平台，维护成本全落在改版适配上，收益接近零。淘宝卡建议直接撤掉。</li>
+  <li><b>话术库云同步</b>：项目没有后端，反馈服务也不该承担用户数据。导出成文件、换机器导入，已经够用且没有隐私负担。</li>
+</ul>
+
+<h2>六、工程面顺带看到的三件事</h2>
+<ul>
+  <li><b><code>flags.js</code> 已经 140KB / 2590 行。</b>「开关唯一真源」这个设计是对的，别推翻；但体量到了该拆的时候——元数据表、读取层、页面匹配三块可以拆成三个文件，靠 <code>manifest.json</code> 的注入顺序保证依赖。不拆的话，以后每加一个开关都要在这个文件里滚很久，多 agent 并行时也更容易撞车。</li>
+  <li><b>使用手册落后两个版本。</b>手册头部写「对应版本 26.12.10.5」，实际已是 26.12.13.2；第一节的页面表也还缺「巨量千川」一行。手册是商家唯一的说明书，建议跟每个推送版一起同步，而不是攒着改。</li>
+  <li><b>风险提示目前散落在 12 条备注里。</b>清库存、下架删除、加车、讲解、福袋、活动勾选，每条的备注各写一句「会改数据」。这层信息值得收敛成一个统一角标，新人上手时不必逐条读问号。</li>
+</ul>
+
+<h2>七、附：各平台开关清单（只列名字）</h2>
+<table>
+  <colgroup><col style="width:170px"><col></colgroup>
+  <thead><tr><th>卡片</th><th>开关</th></tr></thead>
+  <tbody>
+    <tr><td>抖音 · 中控台</td><td>全能搜索、商品序号定位、商品名完整显示、复制货号、页面滚动按钮（上滑到顶 / 下滑到底）、回车搜索方式、搜索扫描白幕、拖拽猫爪光标、小黄车自动刷新、小黄车粘贴加车、自动循环讲解、福袋监视与自动发送</td></tr>
+    <tr><td>抖音 · 抖店</td><td>商品库存清零、明细商品名与货号、罗盘商品表复制货号、明细自动切商品页、渠道品下架并删除、活动广场渠道品勾选、大屏商品名与货号、商品名多行显示、粘贴加橱窗、店铺名称完整显示、商品批量复制链接、面料材质快捷填写、退货页商品名与货号、素材页商品名与货号、粘贴尺码图</td></tr>
+    <tr><td>抖音 · 巨量千川</td><td>商品名完整显示、复制货号、商品抽屉伪全屏</td></tr>
+    <tr><td>微信 · 微信小店</td><td>商品名完整显示、复制货号与链接、拖拽猫爪光标、商品库存清零</td></tr>
+    <tr><td>微信 · 视频号助手</td><td>中控台布局设置、页面滚动按钮（上滑到顶 / 下滑到底）、商品序号定位、搜索后高亮、全能搜索、复制货号与商品ID、粘贴加车、商品名完整显示、回评助手</td></tr>
+    <tr><td>微信 · 带货助手</td><td>橱窗商品名完整显示、橱窗复制货号与商品ID、全场商品一键加橱窗</td></tr>
+    <tr><td>小红书 · 中控台</td><td>页面滚动按钮（上滑到顶 / 下滑到底）、商品名完整显示、复制货号、复制商品ID、拖拽猫爪光标、商品序号定位、循环讲解、粘贴加车、自动刷新、搜索后高亮、开播自动刷新、回复自动聚焦</td></tr>
+    <tr><td>小红书 · 千帆</td><td>商品名完整显示</td></tr>
+    <tr><td>其他 / 通用</td><td>隐藏页面元素、调试模式、直播回放下载（抖音）、直播回放下载（小红书）、跳转服务平台、粘贴图片（抖音）、粘贴图片（微信）</td></tr>
+  </tbody>
+</table>
+<p class="note">另有 1 个隐藏开关 <code>replayResume</code>（回放续传），按设计恒定开启、不在菜单里露出。</p>
+
+<footer>
+扫描依据：<code>src/content/flags.js</code>（DYC_FLAGS_META / DYC_FLAG_GROUPS / DYC_PLATFORMS）、<code>manifest.json</code>、
+<code>使用手册.md</code>、<code>docs/agents/当前状态.md</code>、<code>开发日志.md</code>。本页只做盘点与建议，未改动任何代码。
+</footer>
+</div></body></html>

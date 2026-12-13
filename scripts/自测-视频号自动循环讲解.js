@@ -1,0 +1,402 @@
+/**
+ * 视频号 · 自动循环讲解（2026-12-13 建）
+ * ============================================================
+ * 被测文件：src/live/wx-auto-loop.js、src/content/flags.js（wxAutoLoop）、
+ *           manifest.json（微信条目的注入顺序）
+ *
+ * 覆盖：
+ *   A. 清单与开关 —— 脚本进微信条目、wxAutoLoop 默认开且只属于微信、
+ *      作用页是全平台作用域（不是只写死 liveBuild）
+ *   B. 落点 —— 贴片左缘 = 定位盒右缘 + 12、200×34；粘贴加车让位到贴片右 8px；
+ *      平台控件（结束直播）零位移；没有定位时退到结束直播左边 12；两个都没有就不挂
+ *   C. 计时口径 —— 实际间隔 = 档位 + 1~3 秒（15 档跑 16~18），分钟档整分钟 +1~3
+ *   D. 一轮续讲 —— 结束讲解 → 翻转 → 讲解 → 翻转；三段式消息；轮次累加；重新排期
+ *   E. 失败路径 —— 连续 3 次熔断自动停止；退避 30/60 秒
+ *   F. 找货 —— 本地筛（名 / ID / 价格三组并集、空格 AND、子串）；
+ *      全程不碰平台搜索框（不聚焦、不写词、不发事件）
+ *   G. 换品 —— 换了一个在讲的商品要重新计时
+ *
+ * 用法：node scripts/自测-视频号自动循环讲解.js（退出码 0 = 全绿）
+ * ============================================================
+ */
+'use strict';
+
+const fs = require('fs');
+const path = require('path');
+const assert = require('assert/strict');
+const { JSDOM } = require('jsdom');
+
+const ROOT = path.join(__dirname, '..');
+const read = (p) => fs.readFileSync(path.join(ROOT, p), 'utf8');
+const LOOP = read('src/live/wx-auto-loop.js');
+const MANIFEST = JSON.parse(read('manifest.json'));
+const FLAGS_CODE = read('src/content/flags.js');
+
+const URL_LIVE = 'https://channels.weixin.qq.com/platform/live/liveBuild';
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+let pass = 0;
+async function check(name, fn) {
+  try { await fn(); pass++; console.log('  ✓ ' + name); }
+  catch (e) {
+    console.log('  ✗ ' + name + '\n     ' + (e && e.message));
+    process.exitCode = 1;
+  }
+}
+
+function rect(el, x, y, w, h) {
+  el.getBoundingClientRect = () => ({
+    left: x, top: y, right: x + w, bottom: y + h, width: w, height: h, x, y
+  });
+  return el;
+}
+
+/* ---------- 页面模型（按现网实测尺寸：顶栏 1707×58、定位盒 116×34） ---------- */
+
+function pageHtml(o) {
+  const rows = (o.rows || []).map((r, i) => {
+    const btn = r.live
+      ? '<button data-role="stop" data-i="' + i + '">结束讲解</button>'
+      : '<div class="split"><div class="l" data-role="start" data-i="' + i + '">讲解</div>'
+        + '<div class="d">▾</div></div>';
+    return '<div class="table-row-wrap" data-i="' + i + '">'
+      + '<div class="textoverflow-popover-wrap">' + r.name + '</div>'
+      + '<span>ID:' + r.id + '</span>'
+      + '<span>¥' + r.price + '</span>'
+      + '<span>' + (r.live ? '00:31' : '00:00') + '</span>'
+      + btn + '</div>';
+  }).join('');
+
+  return '<!doctype html><body><div class="topbar">'
+    + '<div class="tb-title">直播中控台</div>'
+    + (o.noBar ? '' :
+      '<div class="cluster" id="dyc-wx-tb-cluster">'
+      + (o.noLocate ? '' : '<div class="locate" id="dyc-wx-locate">'
+        + '<input id="dyc-wx-locate-input"><button id="dyc-wx-locate-go">定位</button></div>')
+      + '<button id="dyc-wxcartpaste-btn">粘贴加车 <span>0</span></button>'
+      + '</div>'
+      + '<button class="endlive" id="endlive">结束直播</button>')
+    + '</div>'
+    + '<div class="cart"><div class="rows">' + rows + '</div></div>'
+    + '<input id="platform-search" placeholder="请输入商品名称">'
+    + '</body>';
+}
+
+function makeDom(o) {
+  o = o || {};
+  const dom = new JSDOM(pageHtml(o), {
+    url: o.url || URL_LIVE, pretendToBeVisual: true, runScripts: 'outside-only'
+  });
+  const win = dom.window;
+  const doc = win.document;
+
+  /* jsdom 没有排版：注入的贴片按内联样式给出几何，
+   * 否则模块自己的「贴片必须真在顶栏里」几何校验会把它当场拦掉。 */
+  win.Element.prototype.getBoundingClientRect = function () {
+    const s = this.style || {};
+    const w = parseFloat(s.width) || 0;
+    const h = parseFloat(s.height) || 0;
+    const l = parseFloat(s.left) || 0;
+    const t = parseFloat(s.top);
+    const top = isFinite(t) ? t : 12;
+    return { left: l, top, right: l + w, bottom: top + h, width: w, height: h, x: l, y: top };
+  };
+
+  /* 几何 */
+  const bar = doc.querySelector('.topbar');
+  rect(bar, 0, 0, 1707, 58);
+  if (!o.noBar) {
+    rect(doc.querySelector('.cluster'), 470, 12, 620, 34);
+    const loc = doc.getElementById('dyc-wx-locate');
+    if (loc) rect(loc, 700, 12, 116, 34);          // 右缘 816 → 贴片应左 828
+    rect(doc.getElementById('dyc-wxcartpaste-btn'), 824, 12, 120, 34);
+    const end = doc.getElementById('endlive');
+    if (end) rect(end, 1285, 12, 96, 34);
+  }
+  doc.querySelectorAll('.table-row-wrap').forEach((row, i) => {
+    rect(row, 0, 120 + i * 110, 670, 104);
+    row.querySelectorAll('*').forEach((el, j) => rect(el, 300 + j * 10, 130 + i * 110, 60, 24));
+  });
+
+  /* 平台搜索框：记所有交互，最后断言一次都没有 */
+  win.__searchTouched = 0;
+  const ps = doc.getElementById('platform-search');
+  ['focus', 'input', 'keydown'].forEach((t) => ps.addEventListener(t, () => { win.__searchTouched += 1; }));
+  rect(ps, 1000, 300, 300, 32);
+
+  /* 点击行为：真机形态 —— 点完按钮文案原地翻转 */
+  win.__clicks = { start: 0, stop: 0 };
+  const wire = (btn) => {
+    btn.addEventListener('click', () => {
+      const role = btn.getAttribute('data-role');
+      win.__clicks[role] += 1;
+      if (o.dead) return;                                  // 模拟平台没反应
+      const i = btn.getAttribute('data-i');
+      if (role === 'stop') {
+        btn.textContent = '讲解';
+        btn.setAttribute('data-role', 'start');
+        rect(btn, 620, 130 + i * 110, 60, 24);
+      } else if (role === 'start') {
+        btn.textContent = '结束讲解';
+        btn.setAttribute('data-role', 'stop');
+        rect(btn, 620, 130 + i * 110, 60, 24);
+      }
+    });
+  };
+  doc.querySelectorAll('[data-role]').forEach(wire);
+
+  /* flags / storage / 消息 */
+  win.__status = [];
+  win.setStatus = (m, t, opt) => { win.__status.push({ m, t, o: opt || {} }); };
+  win.__flags = Object.assign({ wxAutoLoop: true }, o.flags || {});
+  win.dycReadFlags = () => Promise.resolve(win.__flags);
+  win.dycWatchFlags = (cb) => { win.__watchFlags = cb; };
+  win.dycWatchPageScope = (m, cb) => { win.__scopeCb = cb; cb(true); return () => {}; };
+
+  const store = o.store === undefined ? { dybWxAutoLoopOn: false } : o.store;
+  win.__store = store;
+  win.chrome = {
+    runtime: { onMessage: { addListener() {} }, lastError: null },
+    storage: { local: {
+      get(keys, cb) {
+        const out = {};
+        (Array.isArray(keys) ? keys : [keys]).forEach((k) => { if (k in store) out[k] = store[k]; });
+        setTimeout(() => cb(out), 0);
+      },
+      set(obj) { Object.assign(store, obj); }
+    } }
+  };
+
+  return { dom, win, doc };
+}
+
+async function boot(o) {
+  const env = makeDom(o);
+  env.win.eval(LOOP);
+  await sleep(300);                     // 等 flags / settings 落地
+  env.api = env.win.__DYC_WX_LOOP__;
+  return env;
+}
+
+/* ---------- A. 清单与开关 ---------- */
+
+console.log('\n【A】清单与开关');
+
+const wxEntry = MANIFEST.content_scripts.find((c) =>
+  c.js && c.js.indexOf('src/live/wx-auto-loop.js') >= 0);
+
+check('脚本已进微信条目，且排在公共底座之后', () => {
+  assert.ok(wxEntry, 'manifest 里没有 src/live/wx-auto-loop.js');
+  const at = wxEntry.js.indexOf('src/live/wx-auto-loop.js');
+  assert.ok(wxEntry.js.indexOf('src/content/flags.js') < at, '开关定义必须在最前');
+  assert.ok(wxEntry.js.indexOf('src/content/debug-panel.js') < at, '调试面板要先于功能');
+});
+
+check('wxAutoLoop 只属于视频号、默认开、进视频号组', () => {
+  const dom = new JSDOM('<!doctype html><body></body>', { url: URL_LIVE, runScripts: 'outside-only' });
+  dom.window.eval(FLAGS_CODE);
+  const meta = dom.window.DYC_FLAGS_META.filter((m) => m.key === 'wxAutoLoop')[0];
+  assert.ok(meta, 'DYC_FLAGS_META 里没有 wxAutoLoop');
+  assert.equal(meta.group, 'wxChannels');
+  assert.equal(meta['default'], true);
+  assert.ok(!meta.platforms || !meta.platforms.length, '一个开关只属于一个平台，不该声明 platforms');
+});
+
+check('直播中控台与直播控制台两个界面都认', async () => {
+  const a = await boot();
+  assert.ok(a.doc.getElementById('dyc-wx-loop'), 'liveBuild 没挂上');
+  const b = await boot({ url: 'https://channels.weixin.qq.com/platform/live/liveControl' });
+  assert.ok(b.doc.getElementById('dyc-wx-loop'), '直播控制台没挂上');
+});
+
+/* ---------- B. 落点 ---------- */
+
+console.log('\n【B】落点');
+
+check('贴片紧贴定位右缘 +12，200×34', async () => {
+  const env = await boot();
+  const slot = env.doc.getElementById('dyc-wx-loop');
+  assert.ok(slot, '贴片没挂上');
+  const r = slot.getBoundingClientRect();
+  assert.equal(Math.round(r.width), 200);
+  assert.equal(Math.round(r.height), 34);
+  assert.equal(Math.round(parseFloat(slot.style.left)), 828, '左缘应 = 定位右缘 816 + 12');
+  assert.equal(slot.parentNode, env.doc.querySelector('.topbar'), '必须注进顶栏那一行');
+});
+
+check('粘贴加车让到贴片右边 8px，平台控件零位移', async () => {
+  const env = await boot();
+  const paste = env.doc.getElementById('dyc-wxcartpaste-btn');
+  const slot = env.doc.getElementById('dyc-wx-loop');
+  /* 自然位置 824（定位右 816 + 集群 gap 8）→ 目标 828+200+8 = 1036 */
+  assert.equal(paste.style.marginLeft, '212px');
+  const want = 824 + parseInt(paste.style.marginLeft, 10);
+  assert.equal(want, Math.round(parseFloat(slot.style.left)) + 200 + 8);
+  const end = env.doc.getElementById('endlive');
+  assert.equal(Math.round(end.getBoundingClientRect().left), 1285, '结束直播不许被推');
+});
+
+check('没有定位盒 ⇒ 贴到结束直播左边 12；连锚点都没有就不挂', async () => {
+  const a = await boot({ noLocate: true });
+  const slot = a.doc.getElementById('dyc-wx-loop');
+  assert.ok(slot, '有集群、有结束直播时应挂上');
+  assert.equal(Math.round(parseFloat(slot.style.left)), 1285 - 12 - 200);
+
+  const b = await boot({ noBar: true });
+  assert.equal(b.doc.getElementById('dyc-wx-loop'), null, '没有锚点绝不摆到屏幕角上');
+});
+
+/* ---------- C. 计时口径 ---------- */
+
+console.log('\n【C】计时口径');
+
+check('秒档：实际间隔 = 档位 + 1~3 秒', async () => {
+  const env = await boot();
+  const api = env.api;
+  api._setGroup('sec');
+  api._setSec(15);
+  const seen = new Set();
+  for (let i = 0; i < 200; i++) seen.add(api.intervalSec());
+  seen.forEach((v) => assert.ok(v >= 16 && v <= 18, '15 档只能跑 16~18 秒，实测 ' + v));
+  assert.equal(seen.size, 3, '1~3 秒三档都应出现过');
+});
+
+check('分钟档：整分钟 + 1~3 秒', async () => {
+  const env = await boot();
+  const api = env.api;
+  api._setGroup('min');
+  api._setMin(5);
+  for (let i = 0; i < 60; i++) {
+    const v = api.intervalSec();
+    assert.ok(v >= 301 && v <= 303, '5 分钟档应为 301~303 秒，实测 ' + v);
+  }
+});
+
+/* ---------- D. 一轮续讲 ---------- */
+
+console.log('\n【D】一轮续讲');
+
+check('结束讲解 → 翻转 → 讲解 → 翻转，一轮成功并重新排期', async () => {
+  const env = await boot({
+    rows: [
+      { name: '【月落】针织毛衣Y8913', id: '10002053165270', price: '279.00', live: true },
+      { name: '【暖冬】阔腿卫裤K610', id: '10002048898914', price: '269.00' }
+    ],
+    store: { dybWxAutoLoopOn: true }
+  });
+  const api = env.api;
+  api._setGroup('sec');
+  api._setSec(15);
+  api._setOn(true);
+  assert.equal(api._state().phase, 'run');
+
+  api._state().remain = 1;
+  api._tick();                                  // remain → 0 → 开跑
+  await sleep(900);
+
+  assert.equal(env.win.__clicks.stop, 1, '应只点一次结束讲解');
+  assert.equal(env.win.__clicks.start, 1, '应接着点一次讲解');
+  const s = api._state();
+  assert.equal(s.rounds, 1);
+  assert.equal(s.phase, 'run');
+  assert.ok(s.remain >= 16 && s.remain <= 18, '成功后按新档位重排，实测 ' + s.remain);
+  const last = env.win.__status[env.win.__status.length - 1];
+  assert.equal(last.o.source, '自动循环讲解');
+  assert.ok(/已续讲/.test(last.m), '消息值段应写结论：' + last.m);
+  assert.ok(/第 1 轮/.test(last.o.count), '结果数段应是轮次：' + last.o.count);
+});
+
+/* ---------- E. 失败路径 ---------- */
+
+console.log('\n【E】失败路径');
+
+check('连续 3 次没接上 ⇒ 自动停止；中间退避 30/60 秒', async () => {
+  const env = await boot();
+  const api = env.api;
+  const finish = api._finishCycle;
+  assert.equal(typeof finish, 'function', '需要暴露 finishCycle 给自测');
+
+  finish(false, '模拟：按钮没翻转');
+  let s = api._state();
+  assert.equal(s.phase, 'err');
+  assert.equal(s.fails, 1);
+  assert.equal(s.remain, 30, '第一次失败退避 30 秒');
+
+  finish(false, '模拟：按钮没翻转');
+  s = api._state();
+  assert.equal(s.remain, 60, '第二次失败退避 60 秒');
+
+  finish(false, '模拟：按钮没翻转');
+  s = api._state();
+  assert.equal(s.on, false, '第三次必须自动停止');
+  const last = env.win.__status[env.win.__status.length - 1];
+  assert.equal(last.t, 'error');
+  assert.ok(/自动停止/.test(last.m));
+});
+
+/* ---------- F. 找货 ---------- */
+
+console.log('\n【F】找货：本地筛，不碰平台搜索框');
+
+check('名 / ID / 价格三组并集；空格 AND；子串命中', async () => {
+  const env = await boot({
+    rows: [
+      { name: '【月落清叙】羊驼毛菱格纹针织毛衣Y8913-8', id: '10002053165270', price: '279.00', live: true },
+      { name: '【暖冬絮语】绵羊毛垂感阔腿休闲裤K610Y0948', id: '10002048898914', price: '269.00' }
+    ]
+  });
+  const api = env.api;
+  assert.equal(api.searchRows('Y8913').length, 1, '款号子串应命中');
+  assert.equal(api.searchRows('10002048898914').length, 1, '商品ID 应命中');
+  assert.equal(api.searchRows('269').length, 1, '价格应命中');
+  assert.equal(api.searchRows('月落 269').length, 0, '空格 = AND，跨商品不该命中');
+  assert.equal(api.searchRows('月落 279').length, 1);
+  assert.equal(api.searchRows('不存在的款').length, 0);
+});
+
+check('全程不聚焦、不写词、不派发事件到平台搜索框', async () => {
+  const env = await boot({
+    rows: [{ name: '针织毛衣Y8913', id: '10002053165270', price: '279.00', live: true }]
+  });
+  env.api.searchRows('Y8913');
+  env.api.searchRows('279');
+  assert.equal(env.win.__searchTouched, 0, '平台搜索框被碰过 ' + env.win.__searchTouched + ' 次');
+  assert.equal(env.doc.getElementById('platform-search').value, '');
+});
+
+/* ---------- G. 换品 ---------- */
+
+console.log('\n【G】换品');
+
+check('换了一个在讲的商品 ⇒ 重新计时', async () => {
+  const env = await boot({
+    rows: [
+      { name: '商品甲A', id: '100000000001', price: '99', live: true },
+      { name: '商品乙B', id: '100000000002', price: '88' }
+    ],
+    store: { dybWxAutoLoopOn: true }
+  });
+  const api = env.api;
+  api._setGroup('sec');
+  api._setSec(60);
+  api._setOn(true);
+  const s = api._state();
+  s.remain = 5;
+  api._tick();
+  assert.ok(s.remain >= 4, '同品应正常倒计时');
+
+  /* 平台切到第二件 */
+  const rows = env.doc.querySelectorAll('.table-row-wrap');
+  rows[0].innerHTML = rows[0].innerHTML.replace('结束讲解', '讲解');
+  rows[1].innerHTML = rows[1].innerHTML.replace('>讲解<', '>结束讲解<');
+  api._tick();
+  assert.equal(s.target, '100000000002');
+  assert.ok(s.remain >= 61 && s.remain <= 63, '换品后应按新档重新排期，实测 ' + s.remain);
+});
+
+setTimeout(() => {
+  console.log('\n自动循环讲解：' + pass + ' 条通过' + (process.exitCode ? '（有失败）' : ''));
+  process.exit(process.exitCode || 0);
+}, 2500);
+
+
