@@ -48,7 +48,7 @@
 // │ 发布会被直接中止。不需要靠人记。                                 │
 // └──────────────────────────────────────────────────────────────────┘
 // 全面整改：后台统一设置写入、私有历史与反馈来源截图，更新导入的开关定义。
-var DYC_BUILD = '26.12.13.4+sw72';
+var DYC_BUILD = '26.12.14.1+sw73';
 
 // classic worker，可以 importScripts（manifest 里没有设 type: module）
 importScripts('../shared/gitee.js', '../content/flags.js', '../shared/live-control-assets.js');
@@ -1931,6 +1931,20 @@ async function openFeedbackPanel(mode) {
       + '&why=' + encodeURIComponent(why)
       + '&tab=' + encodeURIComponent(mode || 'feedback')
       + (tabs[0] && Number.isInteger(tabs[0].id) ? '&sourceTabId=' + tabs[0].id + '&sourceWindowId=' + tabs[0].windowId : ''));
+
+    /* 2026-12-13（用户反馈）：更新日志是只读的，注入不了的时候（chrome:// 这类特权页、
+     * 没装脚本的站点）不要再开独立小窗 —— 那样会凭空多一个飘在屏幕上的窗口，很突兀。
+     * 改成当前窗口里开一个普通标签页，内容一模一样，关掉就是关一个页签。
+     * 反馈仍走小窗：要输入正文、要截图、提交后还得留着手改。 */
+    if ((mode || '') === 'changelog') {
+      try {
+        await chromeCb(function (done) {
+          chrome.tabs.create({ url: url + '&as=tab', active: true }, done);
+        }, 4000);
+        return { ok: true, injected: false, tab: true, error: why };
+      } catch (eTab) { /* 标签页也开不了 → 落回下面小窗兜底 */ }
+    }
+
     await chromeCb(function (done) {
       chrome.windows.create({ url: url, type: 'popup', width: 430, height: 660 }, done);
     }, 6000);

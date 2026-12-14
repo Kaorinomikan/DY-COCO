@@ -26,7 +26,15 @@
  *   report(extra)                 出 Markdown 诊断报告 → Promise(字符串)  ★2026-10-16 新增
  *   clear()                       清空报错与轨迹缓冲                        ★2026-10-16 新增
  *   countText()                   一行计数(面板上显示用,同步、不生成快照)
+ *   markPaste(说明)                标注「这次粘贴被扩展接管了」       ★2026-12-14 新增
  *   why                           兜底小窗的降级原因(由调用方写入)
+ *
+ * ★ 2026-12-14:补「粘不进去」专用探针(pasteProbe)。起因是 #145:
+ *   中控台官方搜索框 Ctrl+V 带格式内容整段丢失、Ctrl+Shift+V 能进。
+ *   当时那份诊断包里**没有任何粘贴侧证据** —— 连「粘贴有没有到达页面」都看不出,
+ *   只能靠问用户。现在自动记:粘贴事件的剪贴板分支与字数、平台有没有先拦、
+ *   扩展有没有接手、框内字数「事件刚结束 / 220ms 后」两个读数。只记结构与长度,
+ *   **不记剪贴板正文**(与三条硬约束①一致)。
  *
  * ★ 2026-10-16:report() / clear() 是为「调试面板一键复制诊断报告」加的。
  *   报告 = 人类可读的 Markdown 摘要 + 末尾完整原始 JSON,
@@ -50,6 +58,9 @@
   var DET_MAX = 140;
   var URL_MAX = 300;
   var WIDGET_MAX = 40;        // 控件分组上限
+  var PASTE_CAP = 40;         // 粘贴记录内部硬上限(环形,先保内存)
+  var MAX_PASTE = 12;         // 快照里最多带 12 条粘贴(一次排查够用,又不撑体积)
+  var MAX_KEYV = 8;           // Ctrl+V 按键记录上限(与粘贴记录配对看)
 
   var extPage = false;
   try { extPage = location.protocol === 'chrome-extension:'; } catch (e) {}
@@ -189,6 +200,177 @@
       } catch (_) {}
       inHook = false;
     }, true);
+  }
+
+  /* ---------- 自动监听:「粘不进去」类反馈的粘贴探针(2026-12-14,#145) ----------
+   *
+   * 为什么需要这一层:
+   *   #145 用户报「表格里复制的款号粘不进官方搜索框」,当时诊断包里**一个字都没有**
+   *   能回答「粘贴到底发生了什么」,只能靠反复追问用户。这类问题的失败点有四种可能,
+   *   而它们在页面上的表现一模一样(框里没字):
+   *     ① 按键就被拦死 —— 平台在 keydown 上 preventDefault,连 paste 事件都不发;
+   *     ② 粘贴到了但平台不认 —— 事件发了,平台的分支把带 HTML 的内容丢掉;
+   *     ③ 扩展自己接错 —— 我方接管了但没写进去 / 写错位置;
+   *     ④ 写完又被清 —— 值确实进了框,随后平台重渲染或清空。
+   *   所以这里同时记「按键」与「粘贴」两条,并且**回读两次框内字数**
+   *   (事件刚结束 / 220ms 后),④ 才分辨得出来。
+   *
+   * 隐私边界(与三条硬约束①一致):只记 types、字符数、元素形状与前后字数,
+   *   **绝不读也不存剪贴板正文**,不把框里的 value 抄进快照。
+   *
+   * 字段:
+   *   tg  目标形状 i/t/c + |own(我方已打接管标记)+ |row(祖先类名含 search)
+   *   ty  clipboardData.types —— html 在不在,一眼分清 Ctrl+V 与 Ctrl+Shift+V
+   *   tl/hl/fl  text/plain 字数 / text/html 字数 / 文件数(-1 = 读不到)
+   *   pre 我们这个监听进场前,**别人**是否已 preventDefault(平台抢先拦)
+   *   dp  事件结束时 defaultPrevented 的最终值(含我方)
+   *   own 我方 markPaste 是否标记了这一次(1 = 扩展接手)
+   *   bv  粘贴前框内字数;c0 = 事件刚结束就变了;a0 = 那时的字数
+   *   av  220ms 后字数;ch = 最终有没有变(0 但 c0=1 ⇒ 写完被清掉)
+   *   kd  对应 keydown 记录:mod(c/m,+s/+a)/dk(按键被 preventDefault 了吗)/pa(有没有跟随 paste)
+   */
+  var pasteEvents = [];
+  var keyvEvents = [];
+  var pasteMark = null;
+
+  /** 目标元素的**形状**描述(不含任何文本内容) */
+  function shapeOf(el) {
+    if (!el || el.nodeType !== 1) return '?';
+    var tag = String(el.tagName || '').toLowerCase();
+    var k = tag === 'input' ? 'i' : (tag === 'textarea' ? 't' : (el.isContentEditable ? 'c' : clamp(tag, 6)));
+    if (safe(function () { return el.getAttribute('data-dyc-search') === '1'; }, false)) k += '|own';
+    var p = el, d = 0;
+    while (p && d < 6 && p.nodeType === 1 && p !== document.body && p !== document.documentElement) {
+      var cls = safe(function () { return String(p.getAttribute('class') || ''); }, '');
+      if (/search/i.test(cls)) { k += '|row'; break; }
+      p = p.parentElement;
+      d++;
+    }
+    return k;
+  }
+
+  /** 框内字数(input/textarea 取 value 长度,contenteditable 取文本长度;-1 = 读不到) */
+  function valLen(el) {
+    if (!el || el.nodeType !== 1) return -1;
+    if (typeof el.value === 'string') return el.value.length;
+    if (el.isContentEditable) return safe(function () { return String(el.textContent || '').length; }, -1);
+    return -1;
+  }
+
+  /** 记一笔「这次粘贴被扩展接管了」—— 由 live/search.js 的粘贴兜底调用 */
+  function markPaste(what) {
+    try {
+      pasteMark = { at: Date.now(), w: clamp(what || '', 40), used: 0 };
+      note('粘贴接管', pasteMark.w);
+    } catch (e) { /* 标记失败不能影响粘贴本身 */ }
+  }
+
+  /** 读剪贴板分支:只要类型与字数,不取正文 */
+  function clipboardShape(cd) {
+    var out = { ty: '', tl: -1, hl: -1, fl: 0 };
+    try {
+      var types = (cd && cd.types) ? Array.prototype.slice.call(cd.types) : [];
+      out.ty = clamp(types.join(','), 60);
+    } catch (e1) { out.ty = ''; }
+    try { out.tl = String(cd.getData('text/plain') || '').length; } catch (e2) { out.tl = -1; }
+    try { out.hl = String(cd.getData('text/html') || '').length; } catch (e3) { out.hl = -1; }
+    try { out.fl = (cd.files && cd.files.length) ? cd.files.length : 0; } catch (e4) { out.fl = 0; }
+    return out;
+  }
+
+  if (!extPage) {
+    document.addEventListener('paste', function (e) {
+      try {
+        if (pasteEvents.length >= PASTE_CAP) pasteEvents.shift();
+        var t = realTarget(e);
+        var cs = clipboardShape(e.clipboardData);
+        var rec = {
+          t: Date.now(),
+          tg: shapeOf(t),
+          ty: cs.ty,
+          tl: cs.tl,
+          hl: cs.hl,
+          fl: cs.fl,
+          pre: e.defaultPrevented ? 1 : 0,   // 进场前别人已经拦了吗
+          bv: valLen(t),
+          dp: 0, own: 0,
+          c0: 0, a0: -1,
+          av: -1, ch: 0
+        };
+        pasteEvents.push(rec);
+        if (pasteEvents.length > MAX_PASTE) pasteEvents.splice(0, pasteEvents.length - MAX_PASTE);
+
+        // 第一拍:同步派发结束后的状态(我方/平台的处理都已跑完)
+        setTimeout(function () {
+          try {
+            rec.dp = e.defaultPrevented ? 1 : 0;
+            rec.a0 = valLen(t);
+            rec.c0 = (rec.a0 !== rec.bv) ? 1 : 0;
+            /* 一条标记只认一次:连粘两下时,第二下若我方没接管(别的框 / 开关关)
+             * 不能被上一个标记误标成 own —— 那会把排查结论带偏。 */
+            var m = pasteMark;
+            if (m && !m.used && rec.t >= m.at - 5 && rec.t <= m.at + 900) {
+              rec.own = 1; rec.mk = m.w; m.used = 1;
+            }
+          } catch (_) {}
+        }, 0);
+
+        // 第二拍:220ms 后还在不在(区分「写了」与「写了又被平台清掉」)
+        setTimeout(function () {
+          try {
+            rec.av = valLen(t);
+            rec.ch = (rec.av !== rec.bv) ? 1 : 0;
+          } catch (_) {}
+        }, 220);
+      } catch (_) {}
+    }, true);
+
+    // 键盘侧:Ctrl/Cmd+V 的按键有没有被拦死(拦死时连 paste 都不会来)
+    document.addEventListener('keydown', function (e) {
+      try {
+        var k = String(e.key || '').toLowerCase();
+        if (k !== 'v' || !(e.ctrlKey || e.metaKey)) return;
+        if (keyvEvents.length >= MAX_KEYV) keyvEvents.shift();
+        var mod = (e.metaKey ? 'm' : 'c') + (e.shiftKey ? '+s' : '') + (e.altKey ? '+a' : '');
+        var rec = { t: Date.now(), mod: mod, tg: shapeOf(realTarget(e)), dk: 0, pa: 0 };
+        keyvEvents.push(rec);
+        var t0 = rec.t;
+        setTimeout(function () {
+          try {
+            rec.dk = e.defaultPrevented ? 1 : 0;
+            for (var i = 0; i < pasteEvents.length; i++) {
+              var p = pasteEvents[i];
+              if (p.t >= t0 && p.t <= t0 + 600) { rec.pa = 1; break; }
+            }
+          } catch (_) {}
+        }, 400);
+      } catch (_) {}
+    }, true);
+  }
+
+  /** 我方标记过的搜索框现在的状态(readonly/disabled 这类「永远粘不进」的硬原因) */
+  function collectSearchBox() {
+    var el = safe(function () { return document.querySelector('input[data-dyc-search="1"]'); }, null);
+    if (!el) return { found: 0 };
+    return {
+      found: 1,
+      ro: el.readOnly ? 1 : 0,
+      dis: el.disabled ? 1 : 0,
+      ce: safe(function () { return String(el.getAttribute('contenteditable') || ''); }, ''),
+      ph: safe(function () { return el.hasAttribute('placeholder') ? 1 : 0; }, 0),
+      len: valLen(el),
+      cls: clamp(safe(function () { return String(el.getAttribute('class') || ''); }, ''), 40)
+    };
+  }
+
+  function collectPasteProbe() {
+    if (extPage) return null;
+    return {
+      ev: pasteEvents.slice(),          // 前 12 条(已裁剪)
+      key: keyvEvents.slice(),
+      box: collectSearchBox(),
+      mark: pasteMark ? { t: pasteMark.at, w: pasteMark.w } : null
+    };
   }
 
   /* ---------- 自动监听:开关切换 ---------- */
@@ -478,6 +660,13 @@
     if (sizeOf(snap) <= BUDGET) return snap;
     snap.errors = snap.errors.slice(-5);
     if (sizeOf(snap) <= BUDGET) return snap;
+    /* 粘贴探针体积小(12 条 × 约 140 字符),但整包真爆时它是「历史」而不是「环境」,
+     * 先削到最近 4 条、按键清零 —— 保住框状态(box)与最近一次粘贴才是关键。 */
+    if (snap.pasteProbe && snap.pasteProbe.ev) {
+      snap.pasteProbe.ev = snap.pasteProbe.ev.slice(-4);
+      snap.pasteProbe.key = [];
+    }
+    if (sizeOf(snap) <= BUDGET) return snap;
     snap.errors = snap.errors.slice(-2).map(function (e) { delete e.k; return e; });
     return snap;
   }
@@ -608,6 +797,9 @@
         wxDiag: collectWxDiag(),
         wxLayout: collectWxLayout(),
         wxCartPaste: collectWxCartPaste(),
+        /* 粘贴探针(2026-12-14,#145):「粘不进去」类反馈的核心证据。
+         * 没有它就只能回头问用户「框里到底有没有字」。 */
+        pasteProbe: collectPasteProbe(),
         /* 中控台作用域与补注入凭据（2026-11-05）。用户报「侧栏切进中控台
          * 功能全不出现」时，这份报告要能直接回答三件事：探子装没装、脚本包
          * 装没装、补注入报了什么错。只有布尔与一句原因，不含页面内容。 */
@@ -1570,6 +1762,46 @@
       L.push('');
     }
 
+    /* ---- 六·九、粘贴入框（2026-12-14，#145）---- */
+    var pp = snap.pasteProbe;
+    if (pp) {
+      L.push('## 六·九、粘贴入框自查(' + (pp.ev.length + pp.key.length) + ' 条记录)');
+      var bx = pp.box || {};
+      if (!bx.found) {
+        L.push('- 我方搜索框:本页**没有**打接管标记的官方框(全能搜索未接管;下面只看通用粘贴)');
+      } else {
+        L.push('- 我方搜索框:readonly ' + (bx.ro ? '**是**' : '否')
+          + ' · disabled ' + (bx.dis ? '**是**' : '否')
+          + ' · 框内字数 ' + bx.len
+          + (bx.ce ? ' · contenteditable=' + bx.ce : '')
+          + (bx.cls ? ' · class=`' + bx.cls + '`' : ''));
+      }
+      if (!pp.ev.length && !pp.key.length) {
+        L.push('- 本次会话**没有**任何粘贴 / Ctrl+V 记录：要么没粘过,要么本页没装到探针(先确认上面「控件挂载」非空)');
+      }
+      (pp.key || []).slice(-MAX_KEYV).forEach(function (k) {
+        L.push('- `' + hhmmss(k.t) + '` Ctrl+V(' + k.mod + ') 目标 `' + k.tg + '`'
+          + ' · 按键被 preventDefault:' + (k.dk ? '**是**' : '否')
+          + ' · 跟随 paste:' + (k.pa ? '有' : '**没有**'));
+      });
+      (pp.ev || []).slice(-MAX_PASTE).forEach(function (p) {
+        var verdict = p.ch ? '✓ 字进去了' : (p.c0 ? '⚠ 进去又被清掉' : '✗ 始终没进去');
+        if (!p.ch && !p.c0) {
+          verdict = (p.tl === 0 && !p.fl) ? '✗ 剪贴板无纯文本,没有字可写' : '✗ 始终没进去';
+        }
+        L.push('- `' + hhmmss(p.t) + '` 目标 `' + p.tg + '`'
+          + ' · types[' + (p.ty || '(空)') + ']'
+          + ' · 纯文本 ' + p.tl + ' 字 / HTML ' + p.hl + ' 字 / 文件 ' + p.fl
+          + ' · 进场前已被拦:' + (p.pre ? '**是**' : '否')
+          + ' · 最终 preventDefault:' + p.dp
+          + ' · 扩展接管:' + (p.own ? '**是**' : '否')
+          + ' · 框内字数 ' + p.bv + ' → ' + p.a0 + '(立即) → ' + p.av + '(220ms)'
+          + ' · ' + verdict);
+      });
+      if (pp.mark) L.push('- 最近一次接管标记:' + pp.mark.w + '(' + hhmmss(pp.mark.t) + ')');
+      L.push('');
+    }
+
     L.push('## 七、环境');
     L.push('- 作用域:' + (env.scope === 'extPage' ? '扩展页面' : '页面内容脚本'));
     if (env.url) L.push('- 地址:' + env.url);
@@ -1642,12 +1874,20 @@
     report: report,
     clear: clear,
     countText: countText,
+    // 粘贴接管标记（2026-12-14，#145）：live/search.js 真正接手时调一次
+    markPaste: markPaste,
     // 页面结构导出（2026-10-22 新增，反馈可选项「导出页面结构」）
     domStructure: domStructure,       // Promise<对象>，失败 resolve {ok:false,why}
     domCountText: domCountText,       // 同步一行汇总（面板汇总行用）
     domTreeText: domTreeText,         // 结构树 → 缩进文本（预览框用）
     why: '',
     // 调试用:看当前缓冲(不对外承诺)
-    _dump: function () { return { errors: errors.slice(), timeline: timeline.slice() }; }
+    _dump: function () {
+      return {
+        errors: errors.slice(),
+        timeline: timeline.slice(),
+        paste: collectPasteProbe()
+      };
+    }
   };
 })();

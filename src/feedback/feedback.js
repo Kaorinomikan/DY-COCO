@@ -53,12 +53,17 @@
   }
   var sourceTabId = sourceId('sourceTabId');
   var sourceWindowId = sourceId('sourceWindowId');
+  // 2026-12-13：本页也可能以「普通标签页」形态打开（特权页点更新日志的兜底，见后台
+  // openFeedbackPanel）。标签页里 window.close() 是空操作，X 会变成死按钮，得改成关页签。
+  var openedAsTab = qs.get('as') === 'tab';
+  if (openedAsTab) document.documentElement.classList.add('as-tab');
 
   if (why) {
     var fb = $('fallback');
     fb.hidden = false;
-    fb.innerHTML = '<b>当前页面无法显示悬浮反馈面板</b>,已改用独立窗口(原因:'
-      + esc(why) + ')。功能完全一致。';
+    fb.innerHTML = '<b>当前页面无法显示悬浮反馈面板</b>,已改用'
+      + (openedAsTab ? '新标签页' : '独立窗口')
+      + '(原因:' + esc(why) + ')。功能完全一致。';
   }
   // 版本号行(#106 · 2026-10-24 迭代):标题栏改双 Tab 后,版本号挪到 Tab 行下。
   // 标题栏改双 Tab 后,「抖音可可助手」名号由降级黄条与窗口标题承担,这里只留版本号。
@@ -524,7 +529,16 @@
   }
 
   // ---- 只保留「点 X 才关」;不再监听 blur 自动关(见文件头第 1 条) ----
-  $('xbtn').addEventListener('click', function () { window.close(); });
+  // 标签页形态（as=tab）里 window.close() 不生效，改为关掉自己这个页签。
+  $('xbtn').addEventListener('click', function () {
+    if (!openedAsTab) { window.close(); return; }
+    try {
+      chrome.tabs.getCurrent(function (tab) {
+        void chrome.runtime.lastError;
+        if (tab && tab.id != null) chrome.tabs.remove(tab.id);
+      });
+    } catch (e) { window.close(); }
+  });
   ['content', 'contact'].forEach(function (id) {
     $(id).addEventListener('input', saveDraft);
   });

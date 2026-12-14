@@ -10,6 +10,9 @@
     font-size: 13px; color: #1f2329; background: #fff;
     display: flex; flex-direction: column;
   }
+  /* 2026-12-13：本页也会以普通标签页打开（特权页点更新日志的兜底，URL 带 as=tab）。
+     标签页里不再是一个 430 宽的小窗，把内容收成居中一列，免得长句横贯整屏。 */
+  html.as-tab body { max-width: 680px; margin: 0 auto; }
   /* 标题栏:可拖拽区域(app-region) + X 关闭键 */
   /* 标题栏(#106 · 2026-10-24 迭代):「反馈/更新日志」双 Tab 平分一行,
      ✕ 固定右端;版本号挪到 Tab 行下的小灰字行(与页面内浮层同款)。 */

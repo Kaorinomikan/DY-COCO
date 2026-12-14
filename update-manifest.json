@@ -1,5 +1,5 @@
 {
-  "version": "26.12.13.4",
+  "version": "26.12.14.1",
   "algorithm": "sha256",
   "files": [
     {
@@ -45,12 +45,12 @@
     {
       "path": "manifest.json",
       "size": 19173,
-      "sha256": "92037fb32baa64f57e545744f27ecdb27aebb8bc2a6a025cad4fca65a48147e5"
+      "sha256": "6c6d79719a6655acc09f9e2b942aa8cd62f2a363ab9a8ce89c02acaa2d51f6da"
     },
     {
       "path": "src/background/service-worker.js",
-      "size": 96145,
-      "sha256": "a96161522f820d9c52811a40128b63594b4719e0471a513a0619f695eb595add"
+      "size": 96935,
+      "sha256": "e7255c5e8702a0527d0acfba6870cf0c4717c5d258e90d3feb9977a52680a3b1"
     },
     {
       "path": "src/content/anchor.js",
@@ -109,8 +109,8 @@
     },
     {
       "path": "src/content/diag.js",
-      "size": 77567,
-      "sha256": "75faba9b0f10eb4dd08f46df84b50e577221b6fdc7a49df82f2744c65ee95c20"
+      "size": 89176,
+      "sha256": "32352a58d0282ccd32d2144fd9e54c88cf87fee8932cf76879eb7488cf2823fa"
     },
     {
       "path": "src/content/dialog.js",
@@ -135,7 +135,7 @@
     {
       "path": "src/content/flags.js",
       "size": 141256,
-      "sha256": "cc9d511870e0f755468410f5d3a7a2597d52887f40d145ec7374767c4863d80b"
+      "sha256": "02d1075376d45f127e77944393190963d7ce9276f86e083803eac81989363908"
     },
     {
       "path": "src/content/goods-batch-copy.js",
@@ -339,13 +339,13 @@
     },
     {
       "path": "src/feedback/feedback.html",
-      "size": 15871,
-      "sha256": "3a2b42a10134bd5cfa18a0cff7c4efcc1a978f851ab7b455fefde439a12fde2a"
+      "size": 16155,
+      "sha256": "f53c55b9e47ed9de0d4dbde889595ee1f0553527a8c1bacfe5955293ee1f64d8"
     },
     {
       "path": "src/feedback/feedback.js",
-      "size": 41019,
-      "sha256": "44e278594d594cd418ceaf06b4d4a329abaea91ebf22da69556e07843d3872bd"
+      "size": 41752,
+      "sha256": "c1ce4e53329f3795e418d3de1b9f75ac89c372aaf66fff1d5308ff7bb13739dd"
     },
     {
       "path": "src/feedback/panel.js",
@@ -449,8 +449,8 @@
     },
     {
       "path": "src/live/search.js",
-      "size": 220711,
-      "sha256": "241a55236edf62962408f9963592d66c71cca6a629a8cec728b0281671073939"
+      "size": 225459,
+      "sha256": "ff780c11daf668b1f55cccbdd1d9cc56bfcad938687f9afa93d966706ce8479d"
     },
     {
       "path": "src/live/tool-slots.js",
@@ -644,5 +644,5 @@
     }
   ],
   "sigAlg": "ECDSA-P256-SHA256",
-  "sig": "PlXnkHP5jpviX/fQFMtxx5FupjZon1j64V2NliYQjh6Th5bzERNgwSFNQLgR6cc/25qVbBOKjdxLfYDis24tsg=="
+  "sig": "Nc7dr3NvP68M/PJ14iJsclYb9vPwO+S6H8CUGIwTijLChDdLow2OXilVZ/m2FL/1KGpFi5Q6aUKbtzmxtkTNrw=="
 }

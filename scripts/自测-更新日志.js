@@ -214,11 +214,17 @@ async function test(name, fn) {
 
 /* ---------------- ① 首屏落错 Tab ---------------- */
 
-function makeOpenContext() {
+function makeOpenContext(opts) {
+  const opt = opts || {};
   const sent = [];
-  const state = { injected: false, tries: 0 };
+  // failInjection：模拟特权页 / 没装脚本的站点 —— sendMessage 连不上、executeScript 也报错
+  const state = { injected: false, tries: 0, createdTabs: [], createdWindows: [] };
   const chrome = {
-    runtime: { lastError: null, getManifest: () => ({ version: '26.11.03.1' }) },
+    runtime: {
+      lastError: null,
+      getManifest: () => ({ version: '26.11.03.1' }),
+      getURL: (p) => 'chrome-extension://dyc/' + String(p).replace(/^\/+/, '')
+    },
     tabs: {
       sendMessage(tabId, msg, cb) {
         state.tries++;
@@ -230,10 +236,28 @@ function makeOpenContext() {
         }
         sent.push({ tabId, msg });
         cb({ ok: true });
+      },
+      create(info, cb) {
+        state.createdTabs.push(info);
+        if (cb) cb({ id: 99 });
       }
+    },
+    windows: {
+      getAll(info, cb) { cb([]); },
+      create(info, cb) {
+        state.createdWindows.push(info);
+        if (cb) cb({ id: 5 });
+      },
+      update(id, info, cb) { if (cb) cb({ id: id }); }
     },
     scripting: {
       executeScript(spec, cb) {
+        if (opt.failInjection) {
+          chrome.runtime.lastError = { message: 'Cannot access a chrome:// URL' };
+          cb();
+          chrome.runtime.lastError = null;
+          return;
+        }
         state.injected = true;
         state.injectedFiles = spec && spec.files;
         cb([{ result: null }]);
@@ -277,6 +301,28 @@ async function testOpenPanel() {
     assert.equal(sent.length, 1);
     assert.equal(sent[0].msg.mode, 'feedback');
     assert.equal(state.injectedFiles, undefined, '复用路径不应再次注入');
+  });
+
+  // 2026-12-13 用户反馈：在不支持的网页上点「更新日志」会凭空弹一个独立小窗，很突兀。
+  // 更新日志是只读的 —— 注入不了就开普通标签页，绝不再开窗口。
+  await test('特权页点「更新日志」：开标签页，不开独立小窗', async () => {
+    const { ctx, state } = makeOpenContext({ failInjection: true });
+    const result = await ctx.openFeedbackPanel('changelog');
+    assert.equal(result.ok, true);
+    assert.equal(result.tab, true, '应走标签页兜底');
+    assert.equal(state.createdWindows.length, 0, '不允许再开独立小窗');
+    assert.equal(state.createdTabs.length, 1, '应恰好开一个标签页');
+    assert.ok(/\/src\/feedback\/feedback\.html/.test(state.createdTabs[0].url), 'URL 应是反馈/日志页');
+    assert.ok(/[?&]tab=changelog/.test(state.createdTabs[0].url), '标签页仍要落在「更新日志」Tab');
+  });
+
+  await test('特权页点「反馈」：仍开独立小窗（要输入正文、要截图）', async () => {
+    const { ctx, state } = makeOpenContext({ failInjection: true });
+    const result = await ctx.openFeedbackPanel('feedback');
+    assert.equal(result.ok, true);
+    assert.equal(state.createdTabs.length, 0, '反馈不走标签页');
+    assert.equal(state.createdWindows.length, 1, '反馈保留小窗');
+    assert.equal(state.createdWindows[0].type, 'popup');
   });
 }
 

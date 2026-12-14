@@ -29,6 +29,30 @@ const MANIFEST_GEN = path.join(__dirname, 'make-update-manifest.py');
 const GITEE_RAW = 'https://gitee.com/lyrical-adagio/DY-COCO/raw/';
 const CDN_FASTLY = 'https://fastly.jsdelivr.net/gh/Kaorinomikan/DY-COCO';
 
+/**
+ * 找得到、真能跑的 python。
+ * ★ 为什么不能写裸 `python`（2026-12-14 发布期实测）：publish.sh 用的是
+ *   收窄过的 PATH（/usr/bin:/bin:<PortableGit>/cmd:System32:Windows），里面没有
+ *   python —— spawnSync 一路失败，status=null，用例只报「退出码 null」，
+ *   看着像脚本崩了，实际是环境问题，直接把整轮发布拦下。
+ *   所以这里按「环境变量 → PATH 上的 python/python3 → 本机固定路径」依次试跑。
+ */
+const PY_BIN = (function () {
+  const cands = [process.env.PYTHON, process.env.PY, 'python', 'python3'];
+  if (process.platform === 'win32') {
+    cands.push('C:/Users/79412/.workbuddy/binaries/python/versions/3.13.12/python.exe');
+  }
+  for (const c of cands) {
+    if (!c) continue;
+    try {
+      const r = spawnSync(c, ['-c', 'import sys; sys.exit(0)'], { encoding: 'utf8', timeout: 15000 });
+      if (!r.error && r.status === 0) return c;
+    } catch (_) { /* 换下一个 */ }
+  }
+  return 'python';   // 都试不出来就原样报错，由 py() 给出「起不来解释器」的明确信息
+})();
+console.log('python 解释器：' + PY_BIN);
+
 const tmpBase = fs.mkdtempSync(path.join(os.tmpdir(), 'dyc-sig-'));
 const KEY_A = path.join(tmpBase, 'key-a.json');
 const KEY_B = path.join(tmpBase, 'key-b.json');
@@ -137,10 +161,15 @@ async function expectExitCode(fn, nonzero) {
 
 /** 跑 Python 命令行（始终指定临时仓库根），非零退出时抛错（stdout+stderr 都带出来）。 */
 function py(dir, args, env) {
-  const r = spawnSync(process.env.PYTHON || 'python', [MANIFEST_GEN, '--root', dir].concat(args || []), {
+  const r = spawnSync(PY_BIN, [MANIFEST_GEN, '--root', dir].concat(args || []), {
     encoding: 'utf8', env: Object.assign({}, process.env, env || {})
   });
   const out = (r.stdout || '') + (r.stderr || '');
+  if (r.error) {
+    // spawn 本身失败（PATH 里没有解释器）与「脚本跑完返回非零」必须分开报，
+    // 否则一律显示「退出码 null」，看起来像脚本崩了，实际是环境缺 python。
+    throw new Error('起不来 python 解释器（' + PY_BIN + '）：' + r.error.message);
+  }
   if (r.status !== 0) throw new Error('make-update-manifest.py 退出码 ' + r.status + '\n' + out);
   return out;
 }

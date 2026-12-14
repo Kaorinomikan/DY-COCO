@@ -1191,6 +1191,90 @@
   }
   document.addEventListener('input', dycMirrorToPill, true);
 
+  /* ---------- 官方搜索框：只取纯文本粘贴(2026-12-14 反馈 #145) ----------
+   *
+   * 【用户原话】「只要我按 CTRL+Shift+V 这样子去粘贴就百分百能进。但是如果是 Ctrl+V 的话,
+   *   带有格式的就粘贴不进去。」「我只希望你是只取纯文本,不要做一些什么去除全角空格啊,
+   *   这些自动去除的操作千万不要做,你只要改变成只取纯文本这个方法就行了。其他的不要做。」
+   *
+   * 【为什么要有它】平台官方框对**含 text/html 的粘贴**整段丢掉(纯文本键能进 ⇒ 只差这一路)。
+   *   扩展侧原本零涉入:全仓持久 paste 监听 0 个、beforeinput 0 命中、Ctrl 组合键 0 命中
+   *   —— 所以这是「平台拒收 HTML 分支」,不是我们吞了。这里补一条**只作用于已接管搜索框**的兜底。
+   *
+   * 【边界 —— 用户 2026-12-14 明确划死,改前先看】
+   *   · **不做任何内容加工**:不 trim、不去全角空格、不去零宽字符、不规整换行/制表符 ——
+   *     写进框里的字与剪贴板 text/plain **逐字一致**。要不要清理是用户自己的事。
+   *   · 剪贴板**只有** text/plain 时**完全不接管**(放行平台),纯文本粘贴行为零变化。
+   *   · text/plain 为空(纯 HTML 剪贴板)**不接管** —— 无字可写,也不擅自去 HTML 里提正文。
+   *   · 只认打了 ATTR_OURS 标记的 input(接管过的平台搜索框);别的输入框/浮层一律不碰。
+   *   · 开关跟 liveSearch 走:模块停用即不接管。
+   *
+   * 【为什么挂在 document 上】与 dycMirrorToPill 同口径:平台重建搜索区换掉 input 节点,
+   *   节点级监听会随之消失,文档级捕获委托断不了链。
+   */
+  /** 给诊断包留一句「这次粘贴我方接没接」(诊断包不在场时静默跳过)。
+   *  2026-12-14 #145 补:再复发时要能区分「没接管 / 接管了没写进 / 写完被清掉」。 */
+  function markPasteDiag(text) {
+    try {
+      const d = window.__dycDiag;
+      if (d && typeof d.markPaste === 'function') d.markPaste(text);
+    } catch (e1) { /* 诊断失败绝不影响粘贴本身 */ }
+  }
+
+  function dycPastePlain(e) {
+    const t = e.target;
+    if (!t || t.tagName !== 'INPUT') return;
+    if (t.getAttribute(ATTR_OURS) !== '1') return;   // 只管已接管的搜索框
+    if (!enabled()) return;
+    const cd = e.clipboardData;
+    if (!cd) return;
+    let types = [];
+    try { types = Array.prototype.slice.call(cd.types || []); } catch (e1) { types = []; }
+    if (types.indexOf('text/html') < 0) return;      // 纯文本粘贴:原样交给平台
+    let txt = '';
+    try { txt = cd.getData('text/plain') || ''; } catch (e2) { txt = ''; }
+    if (!txt) {                                      // 没有纯文本可写:不接管
+      markPasteDiag('未接管:只有 HTML,无纯文本');
+      return;
+    }
+    e.preventDefault();
+    e.stopImmediatePropagation();                    // 平台那条丢字的 HTML 分支不必再跑
+    /* 诊断包留一条「这次是我接的」——「粘不进去」再复发时,一眼分清
+     * 是没接管、接管了没写进、还是写完被平台清掉(2026-12-14 #145)。 */
+    markPasteDiag('接管:只取纯文本 ' + txt.length + ' 字');
+    pastePlainInto(t, txt);
+  }
+  document.addEventListener('paste', dycPastePlain, true);
+
+  /**
+   * 把纯文本**原样**写进搜索框(按光标插入,尊重选区)。
+   * 先试 execCommand('insertText') —— 保留撤销栈、与真人打字同路径;
+   * 写不进去(value 没变成期望值)再退回原生 setter + input 事件(React 认账的写法)。
+   * ⚠️ 全程不加工 text:不加不减,不 trim。
+   */
+  function pastePlainInto(input, text) {
+    const before = input.value || '';
+    let s = null, e = null;
+    try {
+      if (typeof input.selectionStart === 'number') { s = input.selectionStart; e = input.selectionEnd; }
+    } catch (e0) { s = null; e = null; }
+    const from = (s === null) ? before.length : s;
+    const to = (e === null) ? before.length : e;
+    const expect = before.slice(0, from) + text + before.slice(to);
+    try {
+      if (typeof document.execCommand === 'function') {
+        try { input.focus(); } catch (e1) { /* 焦点在粘贴时本就在框里 */ }
+        try { input.setSelectionRange(from, to); } catch (e2) { /* 尽力而为 */ }
+        if (document.execCommand('insertText', false, text) && (input.value || '') === expect) return;
+      }
+    } catch (e3) { /* 落到直接写入 */ }
+    mirrorToPlatformInput(input, expect);
+    try {
+      const p = from + text.length;
+      input.setSelectionRange(p, p);
+    } catch (e4) { /* 尽力而为 */ }
+  }
+
   /* ---------- 平台自带「搜索结果导航」按钮(2026-10-14 用户定) ----------
    *
    * 用户原话:「原生输入框放着左右两个按钮,那么回车键 = 按钮右键,
