@@ -112,6 +112,11 @@ exit 0
 ''')
         self.env = dict(os.environ, CASE_ROOT=self.path.as_posix(), SHA=SHA,
                         OTHER=OTHER, TAG_OBJECT=TAG_OBJECT, TAG=TAG)
+        # 用例必须自持环境：发布期 publish.sh 自己会导出 FORCE_PUSH=1（用户口令越过门槛）
+        # 并原样传给全量自测，继承下来会让「门槛只提示、不阻断」那条文案变成
+        # 「FORCE_PUSH=1 —— 按用户明确口令越过」，用例假红。逐条用例按需自己设这两个变量。
+        for inherited in ('FORCE_PUSH', 'STRICT_BATCH', 'DYC_SMOKE_OK', 'GITHUB_SYNC'):
+            self.env.pop(inherited, None)
 
     def tearDown(self):
         pass  # 沙箱保留在项目 .tmp/，不在测试阶段执行目录删除。

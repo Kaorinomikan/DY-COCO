@@ -48,7 +48,7 @@
 // │ 发布会被直接中止。不需要靠人记。                                 │
 // └──────────────────────────────────────────────────────────────────┘
 // 全面整改：后台统一设置写入、私有历史与反馈来源截图，更新导入的开关定义。
-var DYC_BUILD = '26.12.14.1+sw73';
+var DYC_BUILD = '26.12.14.2+sw74';
 
 // classic worker，可以 importScripts（manifest 里没有设 type: module）
 importScripts('../shared/gitee.js', '../content/flags.js', '../shared/live-control-assets.js');
@@ -547,7 +547,7 @@ chrome.runtime.onMessage.addListener(function (msg, sender, sendResponse) {
   //   application/json + x-wb-webapp-access-key 两个非简单头 → 一定触发预检 →
   //   在页面里提交必然卡死。后台有 host_permissions,跨源请求不受此限。
   if (msg.type === 'dyc:submitFeedback') {
-    submitFeedback(msg.record).then(function (r) {
+    submitFeedback(msg.record, sender).then(function (r) {
       sendResponse(r);
     });
     return true;
@@ -803,7 +803,48 @@ function newClientKey() {
   }
 }
 
-async function submitFeedback(record) {
+/* ---------- 来源网址（2026-12-14 新增，用户定） ----------
+ * 为什么必须有：反馈表原先没有任何来源列，出处只藏在 diag.env.url 里；
+ * 用户一旦取消勾选「附带诊断信息」，这条反馈就彻底查不到是在哪个页面提的。
+ * 2026-12-14 就因认错平台（把抖店百应中控台当成微信）整轮归因跑偏 ——
+ * 来源必须是**独立字段**，不依赖任何可选载荷。
+ * 口径：只存 origin + pathname，查询串与锚点一律丢弃（可能带订单号/会话 id）；
+ * 非 http(s)（扩展页、chrome:// 等）一律不记。 */
+function scrubPageUrl(raw) {
+  try {
+    var u = new URL(String(raw || ''));
+    if (u.protocol !== 'http:' && u.protocol !== 'https:') return '';
+    return (u.origin + u.pathname).slice(0, 300);
+  } catch (e) { return ''; }
+}
+
+/** 解析本条反馈的来源页面。
+ *  ① 调用方已带 source_url → 只做脱敏；
+ *  ② sender.tab 是宿主页面（页面内面板提交）→ 直接用；
+ *  ③ 是扩展页（独立小窗/标签页）→ 按 URL 里的 sourceTabId 回查那个标签页，
+ *     **绝不拿 chrome-extension:// 地址冒充来源**。 */
+async function resolveSourceUrl(sender, record) {
+  if (record && record.source_url) return scrubPageUrl(record.source_url);
+  var tabUrl = (sender && sender.tab && sender.tab.url) || '';
+  var own = scrubPageUrl(tabUrl);
+  if (own) return own;
+  try {
+    var id = Number(new URL(tabUrl).searchParams.get('sourceTabId'));
+    if (Number.isInteger(id) && id > 0) {
+      var t = await chromeCb(function (done) { chrome.tabs.get(id, done); }, 2000);
+      var fromTab = scrubPageUrl(t && t.url);
+      if (fromTab) return fromTab;
+    }
+  } catch (e) { /* 标签页已关 / 没权限 → 留空，不阻断提交 */ }
+  return '';
+}
+
+async function submitFeedback(record, sender) {
+  // 来源网址：缺失就补（已有则尊重调用方）。补不到也照发，不阻断反馈本身。
+  if (!record.source_url) {
+    var src = await resolveSourceUrl(sender, record);
+    if (src) record.source_url = src;
+  }
   // 客户端 ID：已有则尊重调用方给的值；没有就补一个。
   if (!record.client_key) {
     var ck = await getClientKey();

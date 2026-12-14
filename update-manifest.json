@@ -1,5 +1,5 @@
 {
-  "version": "26.12.14.1",
+  "version": "26.12.14.2",
   "algorithm": "sha256",
   "files": [
     {
@@ -45,12 +45,12 @@
     {
       "path": "manifest.json",
       "size": 19173,
-      "sha256": "6c6d79719a6655acc09f9e2b942aa8cd62f2a363ab9a8ce89c02acaa2d51f6da"
+      "sha256": "c7fdfaba86911ff4d2612b01887d1456f29f766d144a168c6f2b37aa167fb8a0"
     },
     {
       "path": "src/background/service-worker.js",
-      "size": 96935,
-      "sha256": "e7255c5e8702a0527d0acfba6870cf0c4717c5d258e90d3feb9977a52680a3b1"
+      "size": 99015,
+      "sha256": "e2ab01b2b59cdac7c58540abf0c5d5aa0338523dbde37c05218791ff57b9bf04"
     },
     {
       "path": "src/content/anchor.js",
@@ -109,8 +109,8 @@
     },
     {
       "path": "src/content/diag.js",
-      "size": 89176,
-      "sha256": "32352a58d0282ccd32d2144fd9e54c88cf87fee8932cf76879eb7488cf2823fa"
+      "size": 89485,
+      "sha256": "894fed73ac10934befefa700e9c0e67148cd4d90f10cee4b6df35676fe57e52a"
     },
     {
       "path": "src/content/dialog.js",
@@ -135,7 +135,7 @@
     {
       "path": "src/content/flags.js",
       "size": 141256,
-      "sha256": "02d1075376d45f127e77944393190963d7ce9276f86e083803eac81989363908"
+      "sha256": "fc5d509865a3f07ecc5fe0b323a96ce0e54f6f4da20db94a5c8dcf65f4f3e912"
     },
     {
       "path": "src/content/goods-batch-copy.js",
@@ -644,5 +644,5 @@
     }
   ],
   "sigAlg": "ECDSA-P256-SHA256",
-  "sig": "Nc7dr3NvP68M/PJ14iJsclYb9vPwO+S6H8CUGIwTijLChDdLow2OXilVZ/m2FL/1KGpFi5Q6aUKbtzmxtkTNrw=="
+  "sig": "oxAmxADpd50PAZHynM500PHXtrg/QnS9iMgf9E/PG5yDqsx7NO01U8bKeId72gBowPaytolNG/eq1j6f+ZQdlQ=="
 }
