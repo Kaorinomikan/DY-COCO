@@ -17,6 +17,11 @@
  *   接口取样语义：全部清零 = 对每个批次「基准 0 + 增量 = 负的当前库存」；
  *   inventory_type 与 arrive_time 对应（0=现货，>0=预售）。
  *
+ *   ②-1 仅现货形态（所有 SKU 的 batch_stock_list 都为空，2026-12-16 补）不发批次体，
+ *      改发平台编辑库存同款扁平体：
+ *      {"stock_list":[{sku_id, stock_base_num:当前库存, stock_incr_num:-当前库存, product_id}…]}
+ *      有任一 SKU 带批次（混合形态）时整单仍走上面的批次体。
+ *
  * 【铁律】
  *   - 任何一步失败（明细拉不到 / 特殊库存形态 / 提交被拒）→ 返回 ok:false，
  *     由 clear-stock.js **静默回退**到原点击链路（用户 2026-10-21 拍板口径），
@@ -70,6 +75,17 @@
     if (data.forbid_edit) return null;
     if (data.stock_level !== undefined && Number(data.stock_level) !== 0) return null;
 
+    /* 2026-12-16:整品是否批次库存形态。
+       全是「仅现货」(batch_stock_list 为 null / 空)时改发平台编辑库存同款扁平体
+       (sku_id / stock_base_num=当前库存 / stock_incr_num=-当前库存 / product_id),
+       不再硬塞批次结构 —— 旧版把无批次的老商品伪造成单一现货批次体,提交会被平台拒掉;
+       只要有任一 SKU 带批次(混合形态),整单仍走原来的批次体。 */
+    var hasBatch = false;
+    for (var hb = 0; hb < skuList.length; hb++) {
+      var hbb = skuList[hb] && skuList[hb].batch_stock_list;
+      if (Array.isArray(hbb) && hbb.length) { hasBatch = true; break; }
+    }
+
     var stockList = [];
     for (var i = 0; i < skuList.length; i++) {
       var sku = skuList[i];
@@ -77,6 +93,18 @@
       if (sku.status !== undefined && Number(sku.status) !== 0) return null;
       if (sku.stock_type !== undefined && Number(sku.stock_type) !== 0) return null;
       if (sku.warehouse_stock_list && sku.warehouse_stock_list.length) return null;
+
+      if (!hasBatch) {
+        var nowStock = Number(sku.total_stock_num || 0);
+        if (!Number.isFinite(nowStock) || nowStock < 0) return null;
+        stockList.push({
+          sku_id: String(sku.sku_id),
+          stock_base_num: nowStock,
+          stock_incr_num: -nowStock,
+          product_id: String(productId)
+        });
+        continue;
+      }
 
       var batches = Array.isArray(sku.batch_stock_list) ? sku.batch_stock_list : [];
       var items = batches.length ? batches

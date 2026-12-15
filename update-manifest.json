@@ -1,5 +1,5 @@
 {
-  "version": "26.12.16.1",
+  "version": "26.12.16.2",
   "algorithm": "sha256",
   "files": [
     {
@@ -45,12 +45,12 @@
     {
       "path": "manifest.json",
       "size": 19173,
-      "sha256": "648b0029970c3b009f23383a481cd79a90eff1128134e475c00c38906dff6e16"
+      "sha256": "730be52c1da88ac24ed98a8bfe03d1fc783fd9a7a2a18615707b11de9867f318"
     },
     {
       "path": "src/background/service-worker.js",
       "size": 99015,
-      "sha256": "3a9bbd74367717f70805186c931c8e4e7d7a100112f9607e3def0f8c77268b01"
+      "sha256": "4e2e214a664f2ba3f98f96445025a9c780c9e0d1ca9da2b23779074401ac214a"
     },
     {
       "path": "src/content/anchor.js",
@@ -135,7 +135,7 @@
     {
       "path": "src/content/flags.js",
       "size": 141256,
-      "sha256": "a332e04e0d74bc0eba4830406a02d7bc339e215515e34a569a7a05f9d341ba4c"
+      "sha256": "45dd889d481c63679770b8e2adcb1bcdced2ad7804647eff341b19a5abd21a0b"
     },
     {
       "path": "src/content/goods-batch-copy.js",
@@ -239,8 +239,8 @@
     },
     {
       "path": "src/content/stock-direct.js",
-      "size": 10158,
-      "sha256": "5bedf000f26d0ccc6c8c257341a9630040133ee8d4b79c17f652e29c7526300a"
+      "size": 11556,
+      "sha256": "47d3d22dc7ae616db2137c2f49ee7471a9f2c6a8a9c53a974738e48802c4097b"
     },
     {
       "path": "src/content/stock-net-probe-main.js",
@@ -644,5 +644,5 @@
     }
   ],
   "sigAlg": "ECDSA-P256-SHA256",
-  "sig": "TKmOF8weaYUR4amAd82xscG8ZexRsmU69TT69JhftuPFEt5MOlL7EwIm9k5+hlXyoPKLTyZJoANrtwgZ0btFnA=="
+  "sig": "ynwbtNqZYGzIJvz2/Mpai6FwpXgkM1CIS7/uTGFGfzdzXqk674APrnkfzaK5Rjtrbp5lnRRH75lPr4nu46mvsA=="
 }
