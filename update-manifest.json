@@ -1,5 +1,5 @@
 {
-  "version": "26.12.14.2",
+  "version": "26.12.16.1",
   "algorithm": "sha256",
   "files": [
     {
@@ -45,12 +45,12 @@
     {
       "path": "manifest.json",
       "size": 19173,
-      "sha256": "c7fdfaba86911ff4d2612b01887d1456f29f766d144a168c6f2b37aa167fb8a0"
+      "sha256": "648b0029970c3b009f23383a481cd79a90eff1128134e475c00c38906dff6e16"
     },
     {
       "path": "src/background/service-worker.js",
       "size": 99015,
-      "sha256": "e2ab01b2b59cdac7c58540abf0c5d5aa0338523dbde37c05218791ff57b9bf04"
+      "sha256": "3a9bbd74367717f70805186c931c8e4e7d7a100112f9607e3def0f8c77268b01"
     },
     {
       "path": "src/content/anchor.js",
@@ -129,13 +129,13 @@
     },
     {
       "path": "src/content/fabric-smart-fill.js",
-      "size": 76291,
-      "sha256": "0f17b33888595acef91187691fb69a4411a337718a0ec10f448d65f96d3bd8b0"
+      "size": 85196,
+      "sha256": "9ce08a6f6a6ec7ed21cfc800d5d598f631db3c1c546ac12d9767b2ad8fadcc74"
     },
     {
       "path": "src/content/flags.js",
       "size": 141256,
-      "sha256": "fc5d509865a3f07ecc5fe0b323a96ce0e54f6f4da20db94a5c8dcf65f4f3e912"
+      "sha256": "a332e04e0d74bc0eba4830406a02d7bc339e215515e34a569a7a05f9d341ba4c"
     },
     {
       "path": "src/content/goods-batch-copy.js",
@@ -644,5 +644,5 @@
     }
   ],
   "sigAlg": "ECDSA-P256-SHA256",
-  "sig": "oxAmxADpd50PAZHynM500PHXtrg/QnS9iMgf9E/PG5yDqsx7NO01U8bKeId72gBowPaytolNG/eq1j6f+ZQdlQ=="
+  "sig": "TKmOF8weaYUR4amAd82xscG8ZexRsmU69TT69JhftuPFEt5MOlL7EwIm9k5+hlXyoPKLTyZJoANrtwgZ0btFnA=="
 }

@@ -63,6 +63,10 @@
   /* 挂载时认定的控件。点按钮时优先用它 —— 再跑一次发现逻辑有可能认到别的
      同构控件(一个页面不止一处 select),那就填到别的地方去了。 */
   var lastControl = null;
+  /* 最近一次认定控件走的哪条路(类名/芯片/标签),只进调试日志,方便回查误挂 */
+  var lastHitBy = '';
+  /* 连续几次扫描没找到可用控件的计数(用于防重渲染瞬间误摘、又把旧框撤干净) */
+  var controlMisses = 0;
   /* 疑似笔误提示行(挂在自建框里的第二行) */
   var hintNode = null;
   /* 说明面板的「点外面收起」监听是否已绑(开关来回切时避免重复绑) */
@@ -209,13 +213,34 @@
    * 二、找控件
    * ========================================================== */
 
+  /* 标签只认「单独一块短标签」:去掉空白、必填星号、末尾冒号后必须恰好是
+     「面料材质」。旧版用「包含」在整页文本里找,一段说明/提示里带这几个字
+     也算标签,再往上随便抓一个下拉就挂上了 —— 2026-12-16 用户反馈
+     「不用填面料的品类也冒出一个大框」,误挂的根子就在这里。
+     同时排除屏幕阅读器隐藏(clip)的 1px 文本。 */
+  function labelLike(text) {
+    var s = String(text || '').replace(/\s+/g, '').replace(/^[*＊※]+/, '').replace(/[:：]$/, '');
+    return s === LABEL_TEXT;
+  }
+
   function findLabelNode() {
-    if (typeof findAllByText !== 'function') return null;
-    var nodes = [];
-    try { nodes = findAllByText(LABEL_TEXT, { exact: false }) || []; } catch (e) { nodes = []; }
-    for (var i = 0; i < nodes.length; i++) {
-      var el = nodes[i].nodeType === 1 ? nodes[i] : nodes[i].parentElement;
-      if (el && visible(el)) return el;
+    var root = document.body || document.documentElement;
+    if (!root || !document.createTreeWalker) return null;
+    var walker = null;
+    try { walker = document.createTreeWalker(root, 4); } catch (e) { walker = null; } // 4 = SHOW_TEXT
+    if (!walker) return null;
+    var node;
+    while ((node = walker.nextNode())) {
+      if (!labelLike(node.nodeValue)) continue;
+      var el = node.parentElement;
+      if (!el || !visible(el) || !inFormArea(el)) continue;
+      var own = String(el.textContent || '').replace(/\s+/g, '');
+      if (own.length > 16) continue;                  // 整段文案里碰巧有这几个字的不算标签
+      try {
+        var cs = window.getComputedStyle(el);
+        if (cs && (/^rect\(0/.test(String(cs.clip || '')) || String(cs.clipPath || '') === 'inset(50%)')) continue;
+      } catch (e2) { /* 取不到样式就按可见算 */ }
+      return el;
     }
     return null;
   }
@@ -256,7 +281,104 @@
   }
 
   /** 控件本体:优先结构报告里那套类名,再退回「从标签往下找 select」 */
-  function findControl() {
+  /* 控件必须「真的能用」:在表单里、看得见、没被禁用。
+     禁用/不可用的属性（不适用当前类目）旁边不该出现智能填写。 */
+  function controlDisabled(el) {
+    var node = el;
+    var guard = 0;
+    while (node && node.nodeType === 1 && guard < 5) {
+      if (node.disabled === true) return true;
+      if (node.hasAttribute && node.hasAttribute('disabled')) return true;
+      if (node.getAttribute && node.getAttribute('aria-disabled') === 'true') return true;
+      var cls = typeof node.className === 'string' ? node.className : '';
+      if (/(^|[\s_-])disabled(\s|$)/i.test(cls)) return true;
+      node = node.parentElement;
+      guard++;
+    }
+    return false;
+  }
+
+  function usableControl(el) {
+    if (!el || el.nodeType !== 1) return false;
+    if (el.getAttribute && el.getAttribute(BOX_ATTR)) return false;
+    try { if (el.closest && el.closest('[' + BOX_ATTR + ']')) return false; } catch (e) { /* 老内核 */ }
+    if (!inFormArea(el)) return false;              // 弹窗里的「新建材质」输入框不挂
+    if (!visible(el)) return false;
+    var r = null;
+    try { r = el.getBoundingClientRect(); } catch (e) { r = null; }
+    if (r && r.height > 120) return false;          // 浮层容器会被算成「高」
+    if (controlDisabled(el)) return false;
+    return true;
+  }
+
+  /* 标签回溯用:控件要像个成分控件 —— 类名带 composition/percent 之类,
+     或者容器里有百分比/芯片。普通属性下拉（旁边恰好有「面料材质」字样）不算。 */
+  var ROW_SELECT_SEL = '[role="combobox"], .aurora-select, [class*="select"]';
+  var COMPOSITION_HINT = /composition|percent|fabric|material/i;
+
+  function looksCompositionControl(el) {
+    var cls = '';
+    try {
+      cls = String(el.className || '');
+      var inner = el.querySelectorAll('[class]');
+      for (var i = 0; i < inner.length && i < 24; i++) cls += ' ' + String(inner[i].className || '');
+    } catch (e) { cls = String(el.className || ''); }
+    if (COMPOSITION_HINT.test(cls)) return true;
+    try {
+      if (el.querySelector('[class*="percent"]')) return true;
+      if (/%/.test(String(el.textContent || ''))) return true;
+    } catch (e2) { /* 取不到结构就按不是成分控件算 */ }
+    return false;
+  }
+
+  function isSelectLike(el) {
+    if (!usableControl(el)) return false;
+    try {
+      if (el.matches('input, [role="combobox"]')) return true;
+      return !!el.querySelector('input, [role="combobox"]');
+    } catch (e) { return false; }
+  }
+
+  /**
+   * 从标签往上找它所在的那一个表单行:
+   *   · 行里必须**恰好只有一个**「带输入框的下拉」候选(最外层);
+   *   · 出现多个就说不上是哪一个 → 直接放弃,绝不继续往上抓同容器里别的下拉;
+   *   · 行文本超过 120 字说明已经爬到整块区域了 → 同样放弃;
+   *   · 这个控件还得像个成分控件(见 looksCompositionControl)。
+   */
+  function findControlNearLabel(label) {
+    if (!label) return null;
+    var node = label;
+    for (var depth = 0; node && depth < 6; depth++) {
+      if (node.nodeType === 1 && node !== document.body) {
+        var rowText = String(node.textContent || '').replace(/\s+/g, '');
+        if (rowText.length > 120) return null;
+        var list = [];
+        try { list = node.querySelectorAll(ROW_SELECT_SEL); } catch (e) { list = []; }
+        var cands = [];
+        for (var i = 0; i < list.length; i++) {
+          if (isSelectLike(list[i])) cands.push(list[i]);
+        }
+        var tops = [];
+        for (i = 0; i < cands.length; i++) {
+          var nested = false;
+          for (var j = 0; j < cands.length; j++) {
+            if (j !== i && cands[j].contains(cands[i])) { nested = true; break; }
+          }
+          if (!nested) tops.push(cands[i]);
+        }
+        if (tops.length > 1) return null;
+        if (tops.length === 1) {
+          return looksCompositionControl(tops[0]) ? tops[0] : null;
+        }
+      }
+      node = node.parentElement;
+    }
+    return null;
+  }
+
+  /** 找面料成分控件,并带回命中的路线(类名/芯片/标签,只用于日志) */
+  function findControlHit() {
     var cands = [];
     try { cands = document.querySelectorAll('[class*="composition-select"]'); } catch (e) { cands = []; }
 
@@ -265,33 +387,28 @@
       var el = cands[i];
       var cls = String(el.className || '');
       if (/option/i.test(cls)) continue;          // 下拉浮层不是控件本体
-      if (el.getAttribute(BOX_ATTR)) continue;
-      if (!inFormArea(el)) continue;              // 弹窗里的「新建材质」输入框不挂
-      if (!visible(el)) continue;
-      var r = el.getBoundingClientRect();
-      if (r.height > 120) continue;               // 浮层容器会被算成「高」
-      if (!best || r.top < best.getBoundingClientRect().top) best = el;
+      if (!usableControl(el)) continue;
+      if (!best || el.getBoundingClientRect().top < best.getBoundingClientRect().top) best = el;
     }
-    if (best) return best;
+    if (best) return { el: best, by: '类名' };
 
     /* 二路:不依赖标签与类名,凭「棉 97%」这种芯片文本反找(2026-11-08 加) */
     var byChip = findControlByChipText();
-    if (byChip) return byChip;
+    if (byChip) return { el: byChip, by: '芯片' };
 
     /* 三路:标签回溯 —— 只对「还没有任何已选材料」的空控件有效,
        那时页面里没有芯片文本可反找。 */
     var label = findLabelNode();
     if (label) {
-      var node = label;
-      var guard = 0;
-      while (node && guard < 6) {
-        guard++;
-        var box = node.querySelector('[role="combobox"], .aurora-select, [class*="select"]');
-        if (box && visible(box) && inFormArea(box) && box.getBoundingClientRect().height <= 120) return box;
-        node = node.parentElement;
-      }
+      var near = findControlNearLabel(label);
+      if (near) return { el: near, by: '标签' };
     }
     return null;
+  }
+
+  function findControl() {
+    var hit = findControlHit();
+    return hit ? hit.el : null;
   }
 
   /**
@@ -308,6 +425,35 @@
    *   ② 每个挂载周期最多跑一次(1.5 秒节流),避免重试期间反复全扫。
    */
   var lastChipScanAt = 0;
+
+  var CHIP_TEXT_RE = /^[\u4e00-\u9fa5A-Za-z·]{1,12}\s*\d+(\.\d+)?\s*%$/;
+
+  /**
+   * 「中文名 + 百分数」长得太通用 —— 页面上的「佣金 5%」「含绒量 90%」
+   * 也匹配。必须再有任一佐证才算成分芯片,否则宁可挂不上也不误挂:
+   *   ① 容器或芯片自己的类名带 composition;
+   *   ② 同一个父节点下还有至少 2 枚同形态的「名字 + 百分数」芯片。
+   */
+  function looksCompositionChips(container, chipEl) {
+    var cls = '';
+    try {
+      cls = String(container.className || '') + ' ' + String(chipEl.className || '');
+      var inner = container.querySelectorAll('[class]');
+      for (var k = 0; k < inner.length && k < 24; k++) cls += ' ' + String(inner[k].className || '');
+    } catch (e) { cls = String(container.className || ''); }
+    if (/composition/i.test(cls)) return true;
+
+    var parent = chipEl.parentElement;
+    if (!parent) return false;
+    var kids = parent.children || [];
+    var n = 0;
+    for (var i = 0; i < kids.length; i++) {
+      var kid = kids[i];
+      if (kid.children.length > 3) continue;
+      if (CHIP_TEXT_RE.test(String(kid.textContent || '').trim())) n++;
+    }
+    return n >= 2;
+  }
 
   function findControlByChipText() {
     var scope = null;
@@ -332,17 +478,21 @@
       if (el.children.length > 2) continue;           // 芯片是最小叶子级
       if (el.closest && el.closest('[' + BOX_ATTR + ']')) continue;
       var t = (el.textContent || '').trim();
-      if (!/^[\u4e00-\u9fa5A-Za-z·]{1,12}\s*\d+(\.\d+)?\s*%$/.test(t)) continue;
+      if (!CHIP_TEXT_RE.test(t)) continue;
 
       var node = el.parentElement;
       var guard = 0;
-      while (node && guard < 6) {
+      while (node && node !== document.body && guard < 6) {
         guard++;
         var inp = null;
         try { inp = node.querySelector('input, [role="combobox"]'); } catch (e) { inp = null; }
-        if (inp && inFormArea(node)) return visible(node) ? node : null;
+        if (inp) break;
         node = node.parentElement;
       }
+      if (!node || node === document.body) continue;
+      if (!usableControl(node)) continue;
+      if (!looksCompositionChips(node, el)) continue;
+      return node;
     }
     return null;
   }
@@ -449,17 +599,72 @@
     }
   }
 
+  /**
+   * 撤掉自建框(keep 传 null = 全撤)。
+   * 与 unmount 的区别:这里保留「点外面收起」监听状态判断,且能只清掉错位的旧框。
+   */
+  function removeBoxes(keep) {
+    var boxes = [];
+    try { boxes = document.querySelectorAll('[' + BOX_ATTR + ']'); } catch (e) { boxes = []; }
+    for (var i = 0; i < boxes.length; i++) {
+      if (keep && boxes[i] === keep) continue;
+      if (typeof dycOverlayGuard !== 'undefined' && dycOverlayGuard) dycOverlayGuard.unbind(boxes[i]);
+      var p = boxes[i].parentNode;
+      if (p) p.removeChild(boxes[i]);
+    }
+    if (hintNode && !document.contains(hintNode)) hintNode = null;
+    if (!mountedBox() && guideDocBound) {
+      document.removeEventListener('mousedown', onGuideDocDown, true);
+      guideDocBound = false;
+    }
+  }
+
   function mount() {
     if (!on || !inScope()) return;
 
     try { sweepForeignBoxes(); } catch (e) { /* 清扫失败不影响挂载 */ }
 
-    var control = findControl();
-    if (!control || !control.parentNode) return;
-
-    var exist = control.parentNode.querySelector('[' + BOX_ATTR + ']');
-    if (exist) { lastControl = control; place(exist, control); return; }
+    var hit = findControlHit();
+    var control = hit ? hit.el : null;
+    if (!control || !control.parentNode) {
+      /* 2026-12-16:控件没了(切了类目 / 字段被收走 / 被禁用)时,旧自建框必须一起撤掉。
+         旧版这里直接 return,框会留在页面上变成「不知道挂在哪的大框」。
+         上次认定的控件刚被重渲染摘掉时多等一拍(连 2 次都没找到才撤),防误摘。 */
+      controlMisses++;
+      var lost = !lastControl || !lastControl.isConnected
+        || !document.contains(lastControl) || !usableControl(lastControl);
+      if ((lost || controlMisses >= 2) && mountedBox()) {
+        removeBoxes(null);
+        log('智能填写:面料成分控件不在或不适用,已撤下自建框');
+      }
+      if (lost || controlMisses >= 2) { lastControl = null; lastHitBy = ''; }
+      return;
+    }
+    controlMisses = 0;
     lastControl = control;
+    lastHitBy = hit.by;
+
+    /* 控件包在 <label> 里时不把自建框塞进 label —— 否则点整行标签会被平台转发
+       聚焦到我们的输入框,说明面板自己就弹开了。挪到 label 外面挂。 */
+    var host = control;
+    try {
+      if (control.parentNode && control.parentNode.nodeType === 1
+        && String(control.parentNode.tagName || '').toUpperCase() === 'LABEL') {
+        host = control.parentNode;
+      }
+    } catch (e) { host = control; }
+    if (!host.parentNode) return;
+
+    var exist = null;
+    var boxes = [];
+    try { boxes = document.querySelectorAll('[' + BOX_ATTR + ']'); } catch (e) { boxes = []; }
+    for (var bi = 0; bi < boxes.length; bi++) {
+      if (boxes[bi].parentNode === host.parentNode && boxes[bi].previousElementSibling === host) {
+        exist = boxes[bi];
+        break;
+      }
+    }
+    if (exist) { removeBoxes(exist); place(exist, control); return; }
 
     var box = document.createElement('div');
     box.className = BOX_CLASS;
@@ -509,9 +714,11 @@
     var guide = buildGuide();
     box.appendChild(guide);
 
-    control.parentNode.insertBefore(box, control.nextSibling);
+    host.parentNode.insertBefore(box, host.nextSibling);
+    removeBoxes(box);                              // 同一控件别处残留的旧框顺手清掉,只留这一个
     if (typeof dycOverlayGuard !== 'undefined' && dycOverlayGuard) dycOverlayGuard.bind(box);
     place(box, control);
+    log('智能填写:已定位面料控件(命中' + hit.by + ')');
 
     input.addEventListener('focus', function () { guide.classList.add('is-open'); });
     input.addEventListener('click', function () { guide.classList.add('is-open'); });
@@ -558,16 +765,11 @@
   }
 
   function unmount() {
-    var boxes = document.querySelectorAll('[' + BOX_ATTR + ']');
-    for (var i = 0; i < boxes.length; i++) {
-      if (typeof dycOverlayGuard !== 'undefined' && dycOverlayGuard) dycOverlayGuard.unbind(boxes[i]);
-      if (boxes[i].parentNode) boxes[i].parentNode.removeChild(boxes[i]);
-    }
+    removeBoxes(null);
     hintNode = null;
-    if (guideDocBound) {
-      document.removeEventListener('mousedown', onGuideDocDown, true);
-      guideDocBound = false;
-    }
+    lastControl = null;
+    lastHitBy = '';
+    controlMisses = 0;
   }
 
   /**
@@ -1681,7 +1883,7 @@
     }
 
     if (mountedBox()) {
-      if (mountTries > 0) log('智能填写:已挂载(重试 ' + mountTries + ' 次后)');
+      if (mountTries > 0) log('智能填写:已挂载(重试 ' + mountTries + ' 次后' + (lastHitBy ? ',命中' + lastHitBy : '') + ')');
       mountTries = 0;
       return;
     }
