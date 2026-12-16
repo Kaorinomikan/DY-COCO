@@ -59,12 +59,13 @@
   var LOG_MAX = 200;
   var REPLY_MAX = 100;         // 中控台「发言」的字数上限，读不到输入框时按这个判
 
-  /* 设置默认值：同人冷却 15 秒（用户 2026-12-11 定稿） */
+  /* 设置默认值：同人冷却 15 秒（用户 2026-12-11 定稿）；
+   * 每分钟 / 单场上限默认 0 = 不限（用户 2026-12-17 定）。 */
   var DEFAULT_SETTINGS = {
     personCd: 15,
-    gap: 8,          // 两条之间至少隔 8 秒，避免连着刷
-    perMin: 3,       // 每分钟最多 3 条
-    perLive: 60,     // 单场上限（本场不设单人上限，这里只兜全局）
+    gap: 3,          // 两条回复至少隔 3 秒（用户 2026-12-17 定）；间隔内来的评论直接跳过、不补发
+    perMin: 0,       // 每分钟上限：0 = 不限（默认）
+    perLive: 0,      // 单场上限：0 = 不限（默认）
     delay: 1500      // 发出前留 1.5 秒，期间点暂停可以直接取消
   };
 
@@ -199,6 +200,9 @@
         data = { v: 1, active: false, items: cloneSeed(), settings: {} };
       }
       data.settings = Object.assign({}, DEFAULT_SETTINGS, data.settings || {});
+      /* 2026-12-17：两条间隔旧默认 8 秒随默认值一起改成 3 秒（旧存档一并迁） */
+      var gapMigrated = data.settings.gap === 8;
+      if (gapMigrated) data.settings.gap = 3;
       if (!Array.isArray(data.items)) data.items = cloneSeed();
 
       /* 旧版预置示例（id s1~s6）从已存内容里清掉，用户自己加的不动 */
@@ -219,7 +223,7 @@
       state.sent = sent;
       state.logs = Array.isArray(r[SK.log]) ? r[SK.log] : [];
       state.blocks = Array.isArray(r[SK.blk]) ? r[SK.blk] : [];
-      if (purged) saveData();
+      if (purged || gapMigrated) saveData();
 
       /* 本账号默认进黑名单：认不出账号名时先留空，由面板里手动加 */
       if (!state.blocks.length) {
@@ -495,20 +499,23 @@
 
     var key = personKey(p);
     var last = state.sent.cd[key] || 0;
-    if (now() - last < s.personCd * 1000) {
-      var left = Math.ceil((s.personCd * 1000 - (now() - last)) / 1000);
-      return { ok: false, reason: '同一个人 ' + left + ' 秒内已经回过一次' };
+    /* 节奏四项填 0 = 这一项不设限（用户 2026-12-17 定） */
+    if (s.personCd > 0) {
+      if (now() - last < s.personCd * 1000) {
+        var left = Math.ceil((s.personCd * 1000 - (now() - last)) / 1000);
+        return { ok: false, reason: '同一个人 ' + left + ' 秒内已经回过一次' };
+      }
     }
 
-    /* 全局节流：两条之间 8 秒；每分钟 3 条；单场 60 条 */
+    /* 全局节流：两条之间 / 每分钟 / 单场 —— 各自填 0 表示不限 */
     var recent = (state.sent.recent || []).filter(function (t) { return now() - t < 60000; });
-    if (recent.length >= s.perMin) return { ok: false, reason: '每分钟最多 ' + s.perMin + ' 条' };
+    if (s.perMin > 0 && recent.length >= s.perMin) return { ok: false, reason: '每分钟最多 ' + s.perMin + ' 条' };
     var lastAt = state.sent.recent && state.sent.recent.length
       ? state.sent.recent[state.sent.recent.length - 1] : 0;
-    if (lastAt && now() - lastAt < s.gap * 1000) {
+    if (s.gap > 0 && lastAt && now() - lastAt < s.gap * 1000) {
       return { ok: false, reason: '两条之间至少隔 ' + s.gap + ' 秒' };
     }
-    if ((state.sent.count || 0) >= s.perLive) {
+    if (s.perLive > 0 && (state.sent.count || 0) >= s.perLive) {
       return { ok: false, reason: '本场已经回了 ' + s.perLive + ' 条' };
     }
 
@@ -906,11 +913,14 @@
     '.pick input:disabled{cursor:not-allowed;opacity:.4}',
     '.mid{flex:1;min-width:0}',
     '.kw{display:flex;gap:5px;flex-wrap:wrap;align-items:center;margin-bottom:6px}',
-    '.kw span{display:inline-flex;align-items:center;font-size:11.5px;line-height:1.4;padding:2px 2px 2px 7px;',
-    'border-radius:4px;border:1px solid #ececec;background:#f6f7f8;color:#57606a}',
-    '.kw span.first{border-color:#c6ebd8;background:#f0faf4;color:#0a8f4b}',
-    '.kw span.quick{border-color:#e8e8e8;background:#f6f7f8;color:#9aa0a8;padding:2px 7px}',
-    '.kw .kx{border:0;background:transparent;color:#b0b6be;font:400 13px/1 inherit;padding:0 4px 0 3px;cursor:pointer}',
+    '.item.edit .kw{border:1px solid #dcdfe3;border-radius:6px;background:#fff;padding:5px 6px;',
+    'gap:4px;min-height:34px;margin-bottom:8px}',
+    '.item.edit .kw:focus-within{border-color:#07c160;box-shadow:0 0 0 2px rgba(7,193,96,.15)}',
+    '.kw span{display:inline-flex;align-items:center;height:24px;box-sizing:border-box;font-size:11.5px;line-height:1;',
+    'padding:0 3px 0 8px;border-radius:4px;border:1px solid #ececec;background:#f6f7f8;color:#57606a}',
+    '.kw span.quick{border-color:#e8e8e8;background:#f6f7f8;color:#9aa0a8;padding:0 8px}',
+    '.kw .kx{border:0;background:transparent;color:#b0b6be;font:400 13px/1 inherit;padding:0 4px 0 4px;',
+    'height:18px;line-height:18px;cursor:pointer}',
     '.kw .kx:hover{color:#fa5151}',
     '.kw .kwadd{flex:1 1 88px;min-width:88px;border:0;background:transparent;font:12px/1.4 inherit;color:#1f2329;padding:2px 2px}',
     '.kw .kwadd:focus{outline:none}',
@@ -939,6 +949,10 @@
     '.blr .del{margin-left:auto;color:#9aa0a8;cursor:pointer;border:0;background:transparent;font-size:12px}',
     '.blr .del:hover{color:#fa5151}',
     '.note{margin-top:12px;font-size:12px;line-height:1.7;color:#8a8f99;background:#f7f8f8;border-radius:6px;padding:10px 12px}',
+    '.badd{flex:1;min-width:0;height:32px;border:1px solid #dcdfe3;border-radius:6px;padding:0 9px;',
+    'font:13px inherit;color:#1f2329;box-sizing:border-box}',
+    '.badd:focus{outline:none;border-color:#07c160;box-shadow:0 0 0 2px rgba(7,193,96,.15)}',
+    '.blr .btn{padding:7px 12px}',
     '.ft{display:flex;align-items:center;gap:8px;padding:10px 16px;border-top:1px solid #f0f0f0;background:#fff}',
     '.ftg{display:flex;align-items:center;gap:8px;flex:1;min-width:0}',
     '.ftg .edtip{font-size:11px;color:#b2b6bd}',
@@ -948,13 +962,16 @@
     '.btn.pri{background:#07c160;border-color:#07c160;color:#fff;font-weight:500}',
     '.btn.pri:hover{background:#06ad56;border-color:#06ad56}',
     '.empty{font-size:12.5px;color:#a8aeb8;text-align:center;padding:28px 0}',
-    '.pop{position:absolute;right:14px;top:48px;width:256px;background:#fff;border:1px solid #ebedf0;',
+    '.pop{position:absolute;right:14px;top:48px;width:316px;background:#fff;border:1px solid #ebedf0;',
     'border-radius:8px;box-shadow:0 8px 24px rgba(0,0,0,.12);padding:14px;z-index:5}',
     '.pop h4{font-size:13px;font-weight:600;margin:0 0 12px;color:#1f2329}',
-    '.field{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:10px;',
-    'font-size:12.5px;color:#57606a}',
+    '.field{display:grid;grid-template-columns:1fr 64px 18px 58px;align-items:center;column-gap:6px;',
+    'margin-bottom:10px;font-size:12.5px;color:#57606a}',
+    '.field .lb{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}',
     '.field input{width:64px;height:30px;border:1px solid #dcdfe3;border-radius:4px;text-align:center;',
-    'font:13px inherit;color:#1f2329}',
+    'font:13px inherit;color:#1f2329;box-sizing:border-box}',
+    '.field .u{color:#8a8f99;white-space:nowrap}',
+    '.field .hint0{font-size:11px;color:#b2b6bd;white-space:nowrap}',
     '.field input:focus{outline:none;border-color:#07c160;box-shadow:0 0 0 2px rgba(7,193,96,.15)}',
     '.pop .tip{font-size:11.5px;color:#9aa0a8;line-height:1.6;margin:2px 0 0}',
     '.bd::-webkit-scrollbar{width:6px}',
@@ -1275,16 +1292,40 @@
       wrap.appendChild(row);
     });
 
-    var add = el('button', 'btn', '＋ 加一个人');
-    add.style.marginTop = '10px';
-    add.onclick = function () {
-      var name = window.prompt('要拉黑的名字（就是评论区显示的那个昵称）');
-      name = (name || '').trim();
+    /* 2026-12-17：加人改成页内输入框（不用 window.prompt：预览 iframe 里会被浏览器
+     * 静默拦掉、某些内核也会屏蔽弹窗，点了像没反应） */
+    function commitBlock(name) {
+      name = String(name || '').trim();
       if (!name) return;
-      state.blocks.push({ name: name, auto: false });
-      saveBlocks();
+      if (!state.blocks.some(function (x) { return x.name === name; })) {
+        state.blocks.push({ name: name, auto: false });
+        saveBlocks();
+      }
+      state.blockAdd = false;
       renderPane();
-    };
+    }
+    if (state.blockAdd) {
+      var irow = el('div', 'blr');
+      var ninp = document.createElement('input');
+      ninp.className = 'badd';
+      ninp.type = 'text';
+      ninp.placeholder = '昵称（评论区显示的名字）';
+      ninp.onkeydown = function (e) {
+        if (e.isComposing) return;
+        if (e.key === 'Enter') { e.preventDefault(); commitBlock(ninp.value); }
+        if (e.key === 'Escape') { state.blockAdd = false; renderPane(); }
+      };
+      var bok = el('button', 'btn pri', '添加');
+      bok.type = 'button';
+      bok.onclick = function () { commitBlock(ninp.value); };
+      irow.appendChild(ninp); irow.appendChild(bok);
+      wrap.appendChild(irow);
+      setTimeout(function () { try { ninp.focus(); } catch (e) { /* ignore */ } }, 0);
+    }
+
+    var add = el('button', 'btn', state.blockAdd ? '收起' : '＋ 加一个人');
+    add.style.marginTop = '10px';
+    add.onclick = function () { state.blockAdd = !state.blockAdd; renderPane(); };
     wrap.appendChild(add);
 
     var noteEl = el('div', 'note');
@@ -1301,28 +1342,46 @@
     pop.appendChild(el('h4', 'h4', '节奏'));
 
     var s = settings();
-    function field(label, key, unit) {
+    function field(label, key, unit, zeroHint) {
       var f = el('div', 'field');
-      f.appendChild(el('span', '', label));
+      f.appendChild(el('span', 'lb', label));
       var inp = document.createElement('input');
       inp.type = 'number';
       inp.min = '0';
-      inp.value = s[key];
+      /* delay 内部按毫秒存，显示一律用秒（2026-12-17 用户令：全部秒为单位） */
+      if (key === 'delay') {
+        inp.step = '0.1';
+        inp.value = Math.round(s[key] / 100) / 10;
+      } else {
+        inp.step = '1';
+        inp.value = s[key];
+      }
       inp.onchange = function () {
-        var v = parseInt(inp.value, 10);
-        if (isNaN(v) || v < 0) v = DEFAULT_SETTINGS[key];
-        state.data.settings[key] = v;
+        if (key === 'delay') {
+          var sec = parseFloat(inp.value);
+          if (isNaN(sec) || sec < 0) sec = DEFAULT_SETTINGS.delay / 1000;
+          state.data.settings.delay = Math.round(sec * 1000);
+        } else {
+          var v = parseInt(inp.value, 10);
+          if (isNaN(v) || v < 0) v = DEFAULT_SETTINGS[key];
+          state.data.settings[key] = v;
+        }
         saveData();
       };
       f.appendChild(inp);
-      var u = el('span', '', unit || '秒');
-      f.appendChild(u);
+      f.appendChild(el('span', 'u', unit || '秒'));
+      if (zeroHint) f.appendChild(el('span', 'hint0', zeroHint));
       pop.appendChild(f);
       return f;
     }
-    field('同一个人多久才再回', 'personCd');
+    /* 每个框右边直接标「0=…」，观众一眼能看到填 0 的含义（2026-12-17 用户令） */
+    field('同一个人多久才再回', 'personCd', '秒', '0=不冷却');
+    field('两条回复之间至少隔', 'gap', '秒', '0=不间隔');
+    field('每分钟最多回', 'perMin', '条', '0=不限');
+    field('单场最多回', 'perLive', '条', '0=不限');
+    field('发出前先等', 'delay', '秒', '0=不等');
 
-    var tip = el('p', 'tip', '15 秒是按「人」算的：他在冷却里再问别的，也先不回，免得像机器人。');
+    var tip = el('p', 'tip', '填 0 就是不限制这一项，比如「单场最多回」填 0 就整场不限条数。被冷却、间隔或上限拦住的那条评论，就直接不回了，也不会等几秒再补回。');
     pop.appendChild(tip);
     return pop;
   }
@@ -1379,6 +1438,11 @@
         var up = t.closest('[data-act]');
         act = up ? up.getAttribute('data-act') : null;
       }
+      /* 点设置浮层外面任意位置 → 自动收起设置浮层（点 ⚙ 由它自己开关） */
+      if (state.showSettings && act !== 'gear') {
+        var inPop = t && t.closest ? !!t.closest('.pop') : false;
+        if (!inPop) { state.showSettings = false; renderPane(); }
+      }
       if (tab) {
         if (!guardEdit()) return;          // 正在编辑又有改动：先问要不要放弃
         state.panelTab = tab;
@@ -1431,19 +1495,32 @@
     var host = state.panelHost;
     var trg = state.triggerHost;
     if (!host || !trg) return;
-    var tr = rectOf(trg) || { left: 0, right: 420, bottom: 40 };
+    var tr = rectOf(trg) || { left: 0, right: 420, bottom: 40, top: 20 };
     var vw = window.innerWidth || 1700;
     var vh = window.innerHeight || 900;
-    var w = 420;
-    var left = tr.left;
-    var rightSpace = vw - tr.left;
-    /* 右边放不下就往左展开（评论卡在左列时就是这种情况） */
-    if (rightSpace < w + 16) left = Math.max(8, tr.right - w);
-    var top = tr.bottom + 6;
-    var maxH = Math.min(560, vh - top - 16);
+    var w = 420, m = 8;
+    /* 2026-12-17 用户令：浮窗不许盖住评论卡（评论列表 + 输入框），
+     * 优先贴在评论卡右侧，右侧放不下再放左侧；两边都不够就夹在视口内。 */
+    var card = state.card && state.card.getBoundingClientRect ? rectOf(state.card) : null;
+    var left, top;
+    if (card && card.width > 0 && card.height > 0) {
+      var rightSide = card.right + 10;
+      var leftSide = card.left - w - 10;
+      if (rightSide + w <= vw - m) left = rightSide;
+      else if (leftSide >= m) left = leftSide;
+      else left = Math.max(m, Math.min(vw - w - m, rightSide));   // 窄屏兜底：仍在视口内
+      top = card.top;
+    } else {
+      left = Math.max(m, Math.min(vw - w - m, tr.left));
+      top = tr.bottom + 6;
+    }
+    left = Math.max(m, Math.min(vw - w - m, left));
+    if (top < m) top = m;
+    var maxH = Math.min(560, vh - top - m);
     if (maxH < 320) {
-      maxH = Math.min(560, vh - 24);
-      top = Math.max(8, vh - maxH - 8);
+      maxH = Math.min(560, vh - 2 * m);
+      top = Math.max(m, vh - maxH - m);
+      if (maxH < 160) maxH = Math.max(160, vh - 2 * m);
     }
     host.style.left = Math.round(left) + 'px';
     host.style.top = Math.round(top) + 'px';
@@ -1479,6 +1556,11 @@
     var path = e.composedPath ? e.composedPath() : [];
     if (path.indexOf(host) >= 0) return;
     if (trg && path.indexOf(trg) >= 0) return;
+    /* 点设置浮层外面（包括整个面板外面）先把设置浮层收起来 */
+    if (state.showSettings) { state.showSettings = false; renderPane(); }
+    /* 编辑态点外面不自动收起（用户 2026-12-17 定）：正在改内容，误点外面容易把面板收走；
+     * 要离开请点「取消」/「完成」或右上角 ✕（那两处仍会问是否放弃改动）。 */
+    if (state.editMode) return;
     closePanel();
   }
 

@@ -1,5 +1,5 @@
 {
-  "version": "26.12.16.3",
+  "version": "26.12.17.1",
   "algorithm": "sha256",
   "files": [
     {
@@ -45,12 +45,12 @@
     {
       "path": "manifest.json",
       "size": 19253,
-      "sha256": "76572aae66c09c2387e362653a41cf8e0c61ac9bd6cecaa8c570893708c73b7c"
+      "sha256": "01374c75a5cf74d46493a710af8866696d2174a9f5bbb210f78c4296f9475d3f"
     },
     {
       "path": "src/background/service-worker.js",
       "size": 99015,
-      "sha256": "8155c8fa309023c56777825c2cd9d96a4f371317c9ce167d1370216c8e29d91c"
+      "sha256": "4e77ed254441a42ee949c7ed7920806c4741f2fb36577c6a5812220879befb50"
     },
     {
       "path": "src/content/anchor.js",
@@ -135,7 +135,7 @@
     {
       "path": "src/content/flags.js",
       "size": 142112,
-      "sha256": "0a0a755cc76674ed360abd42f444af060e7714aecb061095e7a8d3a5adbe68b2"
+      "sha256": "1a2c210f5a4d0f465cea84159794a73278d234f0abb51622c03fda723bd67b1f"
     },
     {
       "path": "src/content/goods-batch-copy.js",
@@ -209,8 +209,8 @@
     },
     {
       "path": "src/content/return-goods-name.js",
-      "size": 70162,
-      "sha256": "c98992310a4843d8d86c6d83ca9699e6fc2267267b5cdb5f8283cc277d038241"
+      "size": 72627,
+      "sha256": "cbf5bb07de4c403c93c980351fe8d367b84f54442e5edf8917c48bbcf455d6a7"
     },
     {
       "path": "src/content/row-scan.js",
@@ -474,13 +474,13 @@
     },
     {
       "path": "src/live/wx-auto-loop.js",
-      "size": 71212,
-      "sha256": "111026ae305c94727100dac9e56ef93d115ca37bd9a90922898950496717fe4a"
+      "size": 71081,
+      "sha256": "abb7e16df8376e2fc6d3de927397ee6ebfda601e3105dd4c6c5352fb7f823827"
     },
     {
       "path": "src/live/wx-live-reply.js",
-      "size": 67675,
-      "sha256": "9e9a6f9ca0e9e3a49e3a14105ed8000b3782f7ccc12243689246f76f58679ffd"
+      "size": 72523,
+      "sha256": "1d443b3332fddfa3d6ae5a474d9414b6cc2602eda6ca00bda831a7ed05fea57b"
     },
     {
       "path": "src/live/xhs-ark-name-wrap.js",
@@ -654,5 +654,5 @@
     }
   ],
   "sigAlg": "ECDSA-P256-SHA256",
-  "sig": "jGz6XtCXDmtM25qOG2koqI4QKzBpK7MD1qEVcC132Iw2iVf0/niI+2fWJIGBk5EWAXwA28CgWvgOtYRW1m9PCA=="
+  "sig": "fqRicCg413SUspK9sERv1FqivnMLQlU7sHTPdB6zvqfwlaQQHAyFZSQoA/KOwjWafLNCMVnGHHe9LrKvm43X/Q=="
 }

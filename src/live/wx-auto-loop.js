@@ -65,7 +65,7 @@
   var PASTE_ID = 'dyc-wxcartpaste-btn';
 
   var SLOT_W = 200;
-  var SLOT_H = 34;
+  var SLOT_H = 36;
   var SLOT_W_NARROW = 176;
   var PANEL_W = 344;
   var GAP_LOCATE = 12;        // 贴片左缘 = 定位盒右缘 + 12
@@ -139,6 +139,7 @@
     sec: TIER_DEF,
     min: MIN_DEF,
     infinite: false,
+    halted: false,          // 故障停表（连续失败 / 找不到商品）：胶囊亮红，再开启即清
     phase: 'idle',          // idle / run / wait / busy / err
     remain: 0,              // 距下次续讲还有几秒（err 时是退避秒数）
     rounds: 0,
@@ -152,7 +153,6 @@
   };
 
   var panelOpen = false;
-  var searchHits = { list: [], at: 0, q: '' };
   var rowCache = { at: 0, list: [] };
   var anchorCache = { at: 0, end: null, locate: null };
   var glowTimers = [];
@@ -575,17 +575,26 @@
 
   var CAP_CSS = [
     '*{box-sizing:border-box;margin:0;padding:0;font-family:-apple-system,BlinkMacSystemFont,"PingFang SC","Microsoft YaHei",sans-serif}',
-    '.cap{position:absolute;inset:0;display:flex;align-items:center;height:34px;',
-    ' border:1px solid #e5e6eb;border-radius:999px;background:#fff;overflow:hidden;',
+    /* 2026-12-17 用户定：跟旁边「全能搜索 / 序号定位」同一套形状 —— 8px 圆角、36px 高、13px 字，
+     * 不做圆润胶囊；右段按钮也改成 6px 圆角。 */
+    '.cap{position:absolute;inset:0;display:flex;align-items:center;height:36px;',
+    ' border:1px solid #e5e6eb;border-radius:8px;background:#fff;overflow:hidden;',
     ' font-size:12px;color:#7f7f7f;white-space:nowrap;user-select:none;',
     ' box-shadow:0 1px 2px rgba(0,0,0,.03)}',
-    '.cap .main{display:flex;align-items:center;gap:6px;flex:1;min-width:0;height:100%;padding:0 10px;cursor:pointer}',
+    '.cap .main{display:flex;align-items:center;gap:4px;flex:1;min-width:0;height:100%;padding:0 8px;cursor:pointer}',
     '.cap .dot{width:8px;height:8px;border-radius:50%;background:#c9c9c9;flex:none}',
-    '.cap .lab{color:#191919;font-size:12px}',
+    '.cap .lab{color:#191919;font-size:13px}',
     '.cap .t{flex:1;min-width:0;text-align:right;font-variant-numeric:tabular-nums;',
-    ' font-weight:600;color:#a5a5a5;overflow:hidden}',
-    '.cap .pow{flex:none;margin:3px;height:26px;padding:0 10px;display:flex;align-items:center;',
-    ' cursor:pointer;font-weight:600;font-size:11.5px;border-radius:999px;',
+    ' font-weight:500;color:#8a8f99;font-size:12.5px;overflow:hidden}',
+    /* 2026-12-17 用户令：学抖音，收起态胶囊上挂一枚莫比乌斯环状态灯 ——
+     * 只显示状态、不可点：未开无限=灰，开无限=微信绿。矢量描边图形，避免字体基线错位。 */
+    '.cap .inf-mark{width:20px;height:10px;color:#b2b6bd;flex:none;display:block;',
+    ' pointer-events:none;user-select:none;margin-left:-1px}',
+    '.cap .inf-mark.on{color:#07C160}',
+    '.cap[data-narrow="1"] .lab{display:none}',
+    '.cap[data-narrow="1"] .inf-mark{width:16px;height:8px}',
+    '.cap .pow{flex:none;margin:3px;height:28px;padding:0 9px;display:flex;align-items:center;',
+    ' cursor:pointer;font-weight:500;font-size:12px;border-radius:6px;',
     ' background:#07C160;color:#fff}',
     '.cap .pow:hover{background:#06AD56}',
     '.cap.on{border-color:#c6efd7;background:#f7fdfa}',
@@ -596,10 +605,17 @@
     '.cap.wait .dot{background:#ff8f1f}',
     '.cap.wait .t{color:#c77800}',
     '.cap.wait .pow{background:#fff;color:#fa5151;box-shadow:inset 0 0 0 1px #f3e7d7}',
-    '.cap.err{border-color:#ffd4d4;background:#fff6f6}',
-    '.cap.err .dot{background:#fa5151}',
-    '.cap.err .t{color:#fa5151}',
-    '.cap.err .pow{background:#fff;color:#fa5151;box-shadow:inset 0 0 0 1px #f6dede}'
+    /* 2026-12-17 用户定状态色：绿=平稳运行；橙=待讲解/续讲中/重试中这类进展中；
+     * 红只留给故障（连续失败自动停止、找不到商品停止等）；灰=未开启。 */
+    '.cap.busy,.cap.err{border-color:#ffe2c2;background:#fffbf5}',
+    '.cap.busy .dot,.cap.err .dot{background:#ff8f1f;animation:dycblink 1s ease-in-out infinite}',
+    '.cap.busy .t,.cap.err .t{color:#c77800}',
+    '.cap.busy .pow,.cap.err .pow{background:#fff;color:#fa5151;box-shadow:inset 0 0 0 1px #f3e7d7}',
+    '.cap.fail{border-color:#ffd4d4;background:#fff6f6}',
+    '.cap.fail .dot{background:#fa5151}',
+    '.cap.fail .t{color:#fa5151}',
+    '.cap.fail .pow{background:#fff;color:#fa5151;box-shadow:inset 0 0 0 1px #f6dede}',
+    '@keyframes dycblink{0%,100%{opacity:1}50%{opacity:.35}}'
   ].join('');
 
   var PANEL_CSS = [
@@ -615,13 +631,6 @@
     ' color:#6b6b6b;font-size:11.5px;display:inline-flex;align-items:center;gap:4px;cursor:pointer;font-family:inherit}',
     '.inf .ig{font-size:14px;line-height:1}',
     '.inf[aria-pressed="true"]{border-color:#07C160;background:#07C160;color:#fff}',
-    '.srch{display:flex;align-items:center;gap:6px;height:30px;padding:0 9px;margin-bottom:9px;',
-    ' border:1px solid #e5e6eb;border-radius:6px;background:#fff}',
-    '.srch svg{width:13px;height:13px;flex:none;color:#a2a7ae}',
-    '.srch input{flex:1;min-width:0;height:100%;border:0;outline:0;background:transparent;',
-    ' font-size:12px;color:#191919;font-family:inherit}',
-    '.srch input::placeholder{color:#a2a7ae}',
-    '.srch .hits{flex:none;font-size:11px;color:#9a9a9a;font-variant-numeric:tabular-nums}',
     '.grp{border:1px solid #efefef;border-radius:8px;background:#fafafa;padding:9px 11px 10px;',
     ' margin-bottom:9px;cursor:pointer}',
     '.grp[aria-pressed="true"]{border-color:#07C160;background:#fff;cursor:default}',
@@ -695,6 +704,11 @@
       '<span class="main">' +
         '<span class="dot"></span>' +
         '<span class="lab">循环讲解</span>' +
+        '<svg class="inf-mark" viewBox="0 0 28 14" fill="none" stroke="currentColor"' +
+        ' stroke-width="2" stroke-linecap="round" aria-hidden="true">' +
+        '<path d="M7 1.6C4 1.6 1.6 4 1.6 7S4 12.4 7 12.4' +
+        'c3 0 4.7-2.4 7-5.4 2.3-3 4-5.4 7-5.4 3 0 5.4 2.4 5.4 5.4S24 12.4 21 12.4' +
+        'c-3 0-4.7-2.4-7-5.4-2.3-3-4-5.4-7-5.4Z"/></svg>' +
         '<span class="t">未开启</span>' +
       '</span>' +
       '<span class="pow">开启</span>';
@@ -734,12 +748,6 @@
     p.innerHTML =
       '<div class="ph"><b>自动循环讲解</b>' +
         '<button class="inf" aria-pressed="false" title="接不上只守候，不停表"><span class="ig">∞</span><span>无限</span></button>' +
-      '</div>' +
-      '<div class="srch">' +
-        '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6">' +
-          '<circle cx="7" cy="7" r="4.4"/><path d="M10.4 10.4L14 14"/></svg>' +
-        '<input type="text" placeholder="找商品：名称 / ID / 价格" />' +
-        '<span class="hits"></span>' +
       '</div>' +
       '<div class="grp" data-g="sec" aria-pressed="true">' +
         '<div class="gh"><span class="rd"></span><span class="gt">秒档</span></div>' +
@@ -830,42 +838,9 @@
       st.infinite = !st.infinite;
       saveSetting(INF_KEY, st.infinite);
       paintPanel();
+      paint();
     });
 
-    /* 找商品：本地筛 */
-    var input = p.querySelector('.srch input');
-    var hitsEl = p.querySelector('.srch .hits');
-    var debounce = 0;
-    function runFind(commit) {
-      var q = input.value;
-      var hits = searchRows(q);
-      searchHits = { list: hits, at: Date.now(), q: q };
-      hitsEl.textContent = q ? (hits.length ? '1/' + hits.length : '0/0') : '';
-      if (commit) {
-        if (!clean(q)) return;
-        if (!hits.length) {
-          say('没找到「' + clean(q).slice(0, 14) + '」', 'warning', {
-            count: '0 个',
-            full: '在本页已加载的 ' + rows().length + ' 件商品里没找到这条关键词。'
-              + '\n只认商品名、商品ID、价格；没有就说明这件商品不在当前列表里。',
-            keepHistory: false
-          });
-          return;
-        }
-        scrollToRow(hits[0]);
-        glowRow(hits[0]);
-        if (hits.length > 1) hitsEl.textContent = '1/' + hits.length;
-      }
-    }
-    input.addEventListener('input', function () {
-      clearTimeout(debounce);
-      debounce = setTimeout(function () { runFind(false); }, 220);
-    });
-    input.addEventListener('keydown', function (e) {
-      e.stopPropagation();
-      if (e.key === 'Enter') { e.preventDefault(); runFind(true); }
-      if (e.key === 'Escape') { input.value = ''; hitsEl.textContent = ''; setPanelOpen(false); }
-    });
     p.addEventListener('click', function (e) { e.stopPropagation(); });
 
     panelEl = p;
@@ -1068,6 +1043,7 @@
 
     slotHost.style.width = w + 'px';
     slotHost.style.left = left + 'px';
+    if (capEl) capEl.setAttribute('data-narrow', w < SLOT_W ? '1' : '0');
 
     /* 粘贴加车（我们自己的控件）让到贴片右边 8px；平台控件一个不动 */
     applyPasteRoom(br, left, w, locRight);
@@ -1197,6 +1173,8 @@
 
     if (st.fails >= MAX_FAILS) {
       setOn(false, false);
+      st.halted = true;
+      paint();
       say('连续 ' + MAX_FAILS + ' 次没接上，已自动停止', 'error', {
         count: '已停止',
         full: '自动循环讲解 ｜ ' + (st.targetName || '当前商品') + ' ｜ 已停止'
@@ -1385,6 +1363,8 @@
     var gone = Date.now() - st.lostSince;
     if (!st.infinite && gone > LOST_GIVEUP) {
       setOn(false, false);
+      st.halted = true;
+      paint();
       say('15 分钟找不到原来那件商品，已停止', 'error', {
         count: '已停止',
         full: '自动循环讲解 ｜ ' + (st.targetName || '当前商品') + ' ｜ 已停止'
@@ -1487,6 +1467,7 @@
     saveSetting(ON_KEY, st.on);
     st.busy = false;
     st.fails = 0;
+    if (st.on) { st.halted = false; }
     if (st.on) {
       var live = lecturingRow();
       st.phase = live ? 'run' : 'wait';
@@ -1552,20 +1533,22 @@
   function paint() {
     if (!capEl) return;
     var cls = 'cap';
-    if (!st.on) cls += ' off';
+    if (!st.on) cls += st.halted ? ' fail' : ' off';
     else if (st.phase === 'run') cls += ' on';
     else if (st.phase === 'wait') cls += ' wait';
-    else if (st.phase === 'busy') cls += ' err';
+    else if (st.phase === 'busy') cls += ' busy';
     else cls += ' err';
     capEl.className = cls;
 
     var t = capEl.querySelector('.t');
-    if (!st.on) t.textContent = '未开启';
+    if (!st.on) t.textContent = st.halted ? '已停止' : '未开启';
     else if (st.phase === 'run') t.textContent = mmss(st.remain);
     else if (st.phase === 'wait') t.textContent = '待讲解';
     else if (st.phase === 'busy') t.textContent = '续讲中';
     else t.textContent = '重试中';
     capEl.querySelector('.pow').textContent = st.on ? '停止' : '开启';
+    var ring = capEl.querySelector('.inf-mark');
+    if (ring) ring.classList.toggle('on', !!st.infinite);
 
     if (panelOpen) paintPanel();
   }

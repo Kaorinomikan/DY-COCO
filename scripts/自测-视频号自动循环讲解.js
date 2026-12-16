@@ -7,7 +7,7 @@
  * 覆盖：
  *   A. 清单与开关 —— 脚本进微信条目、wxAutoLoop 默认开且只属于微信、
  *      作用页认中控台 / 直播控制台；直播商品在售页（commodity/*）不挂（2026-12-16 取消）
- *   B. 落点 —— 贴片左缘 = 定位盒右缘 + 12、200×34；粘贴加车让位到贴片右 8px；
+ *   B. 落点 —— 贴片左缘 = 定位盒右缘 + 12、200×36（2026-12-17 对齐邻居按钮 36 高）；粘贴加车让位到贴片右 8px；
  *      余量把加车宽度一起算，挤的时候贴片压窄到 176、加车离结束直播仍留 12；
  *      平台控件（结束直播）零位移；没有定位时整体排在结束直播左边（含加车）；
  *      顶栏集群右侧留 12px 断口（三份样式表同口径）；两个锚点都没有就不挂
@@ -255,13 +255,13 @@ check('直播商品在售页（commodity/onsale）取消自动循环讲解：不
 
 console.log('\n【B】落点');
 
-check('贴片紧贴定位右缘 +12，200×34', async () => {
+check('贴片紧贴定位右缘 +12，200×36', async () => {
   const env = await boot();
   const slot = env.doc.getElementById('dyc-wx-loop');
   assert.ok(slot, '贴片没挂上');
   const r = slot.getBoundingClientRect();
   assert.equal(Math.round(r.width), 200);
-  assert.equal(Math.round(r.height), 34);
+  assert.equal(Math.round(r.height), 36);
   assert.equal(Math.round(parseFloat(slot.style.left)), 828, '左缘应 = 定位右缘 816 + 12');
   assert.equal(slot.parentNode, env.doc.querySelector('.topbar'), '必须注进顶栏那一行');
 });

@@ -131,9 +131,19 @@ function boot(o) {
     nameOverflowY: 'visible',  // 真机素材页是 'hidden'
     nameOverflow: 'visible',   // 真机素材页 overflow 计算值是 'auto hidden'
     extraOutside: '',      // 塞进 productItem 之外的「像卡片」结构，测收窄
+    videoBlocks: false,    // 每张商品卡的 content 里再插一个带图素材块（无 ID 行）
     scrollH0: null,        // 覆盖第 0 张名称的自然高度
     clipAncestor: false    // 素材页真机形态：名称外层 .name-VOjSh9 定高 16，内容被它裁
   }, o || {});
+
+  /* 2026-12-16 用户反馈：加了「商品视频」后货号按钮跑到右边、复制不到货号。
+   * 素材块带自己的缩略图 + 名称文字、但**没有商品 ID 行** —— 形态上就是一张「卡」。
+   * 名称刻意写得比商品名长（33 字），旧逻辑「同卡取最长 / 各卡各插」会选中它。 */
+  const VIDEO_BLOCK = `
+    <div class="materialBlock-kX">
+      <img class="vthumb" width="64" height="64" src="v.png">
+      <div class="videoTitle-kY">商品实拍讲解视频 春季新款女装连帽外套 多角度细节展示 附尺码说明</div>
+    </div>`;
 
   const cards = [];
   for (let i = 0; i < opt.cards; i++) {
@@ -148,6 +158,7 @@ function boot(o) {
               ? `<div class="productIdWrapper-qrfq0t"><div class="idStyle-ZOA1Ba"><div data-pid="${i}">商品ID:35524304130478110${i}8</div></div></div>`
               : ''}
           </div>
+          ${opt.videoBlocks ? VIDEO_BLOCK : ''}
         </div>
       </div>`);
   }
@@ -674,7 +685,39 @@ const btns = (doc) => Array.from(doc.querySelectorAll('[data-dyc-rg-btn]'));
     });
   }
 
-  /* ========== 汇总 ========== */  process.stdout.write('\n────────────────────────────────────────\n');
+  /* ========== 十一、带商品视频素材的卡：素材块不许顶掉商品名 ========== */
+  {
+    console.log('\n【十一】素材页 · 商品视频（2026-12-16：加视频后按钮跑到右边、复制不到货号）');
+    const V = boot({ cards: 3, videoBlocks: true });
+    const okV = await waitFor(() => btns(V.doc).length === 3, 2000);
+    check('脚本无异常', () => {
+      assert.equal(V.error, null, '抛错：' + (V.error && V.error.message));
+    });
+    check('仍只有 3 枚按钮（视频素材块不另外插按钮）', () => {
+      assert.ok(okV, '出现 ' + btns(V.doc).length + ' 枚 —— 素材名被当成商品卡了');
+    });
+    check('按钮全部挂在商品名称容器里（不在视频素材块上）', () => {
+      const all = btns(V.doc);
+      assert.ok(all.length === 3, '按钮数不对');
+      all.forEach((b) => assert.ok(/name-VOjSh9/.test(b.parentElement.className),
+        '按钮挂到了 ' + (b.parentElement.className || b.parentElement.tagName) + ' —— 会绝对定位到单元格右边'));
+      assert.equal(V.doc.querySelectorAll('.materialBlock-kX [data-dyc-rg-btn], .videoTitle-kY [data-dyc-rg-btn]').length, 0,
+        '视频素材块里出现了货号按钮');
+    });
+    check('无商品 ID 的素材文字不进商品名候选（诊断留痕）', () => {
+      assert.ok(V.diagNotes.some((n) => /无商品 ID/.test(n.detail || '')),
+        '诊断里没有「忽略 N 处…」记录，真机无法判读');
+    });
+    await checkAsync('点商品名按钮复制的仍是商品名末尾款号（不是视频名）', async () => {
+      btns(V.doc)[0].click();
+      const got = await waitFor(() => V.copied.length > 0, 1500);
+      assert.ok(got, '点了没复制');
+      assert.ok(NAME_OK.endsWith(V.copied[0]), '复制的是 ' + V.copied[0]);
+    });
+  }
+
+  /* ========== 汇总 ========== */
+  process.stdout.write('\n────────────────────────────────────────\n');
   if (failures.length) {
     console.log('失败 ' + fail + ' 条，通过 ' + pass + ' 条：');
     failures.forEach((f) => console.log('  · ' + f));

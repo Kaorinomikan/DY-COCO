@@ -235,6 +235,8 @@
   var appliedAt = 0;
   /* 上一轮「名称数/按钮数」签名 —— 只有数字变化才写诊断，防每轮刷屏 */
   var lastStat = '';
+  /* 上一轮素材页被 ID 锚定淘汰掉的素材名/提示语条数（变化才记诊断） */
+  var lastForeign = -1;
   /* 上一次「一个都没认出来」的时刻 —— 退避用，防每 1.2 秒整页重扫 */
   var lastEmptyAt = 0;
   var EMPTY_BACKOFF = 1500;
@@ -565,9 +567,45 @@
     }
   }
 
+  /**
+   * 素材页：这个名称所在的**商品信息组**里有没有一行商品 ID（`ID:…`）。
+   *
+   * 2026-12-16 用户反馈：给商品加上「商品视频」之后，货号按钮跑到表格右边、
+   * 点了也复制不到货号。这一页每条素材（视频/图片）同样带缩略图 + 名称文字，
+   * 与商品卡的形态一模一样（缩略图 + 被截断的文字），但它**没有商品 ID 行**。
+   * 只靠「缩略图 + 像名字」认卡，素材名会顶掉商品名：按钮按右下角绝对定位
+   * 落到素材那一格上（表格最右侧），点出来是素材名末尾 ⇒ 无货号。
+   *
+   * 判据：从名称往上最多 3 层（到卡片为止）的容器里，必须有「ID:长数字」
+   * 这一行。真商品名在 detail 组内与 productIdWrapper 同级，往上两层就找得到；
+   * 素材块的父链里没有 ID 行，直接淘汰。只在素材页启用，退货页不动。
+   */
+  function hasIdGroup(el, card) {
+    var box = el && el.parentElement;
+    var depth = 0;
+    while (box && box.nodeType === 1 && depth < 3) {
+      var kids = box.children;
+      if (kids) {
+        for (var i = 0; i < kids.length; i++) {
+          var c = kids[i];
+          if (!c || c.nodeType !== 1 || isOurNode(c)) continue;
+          var t = textOf(c);
+          /* 同组的兄弟节点里有一块「只剩 ID 行」的容器（productIdWrapper 形态） */
+          if (t && t.length <= 48 && ID_LINE_RE.test(t)) return true;
+        }
+      }
+      if (box === card) break;
+      box = box.parentElement;
+      depth++;
+    }
+    return false;
+  }
+
   function collect() {
     var picked = [];       // [{card, el, len}]
     var loose = 0;         // 像名称但不在卡里的叶子数（诊断用：说明判据卡在哪一层）
+    var foreign = 0;       // 素材页：在卡里但旁边没有商品 ID 行的（素材名/提示语）
+    var isMaterial = pageKey() === 'material';
     function pick(el) {
       if (!isTextHolder(el)) return;               // 纯文本叶子，或「文字 + 行内 span」
       var t = textOf(el);
@@ -575,6 +613,8 @@
       if (inSelectContext(el)) return;
       var card = cardOf(el);
       if (!card) { loose++; return; }
+      /* 素材页（2026-12-16）：没有商品 ID 行的「卡」是素材/视频块，不是商品卡 */
+      if (isMaterial && !hasIdGroup(el, card)) { foreign++; return; }
       var at = -1;
       for (var k = 0; k < picked.length; k++) {
         if (picked[k].card === card) { at = k; break; }
@@ -593,6 +633,12 @@
     if (!picked.length && loose) {
       noteFact('识别不到商品卡（候选 ' + loose + ' 个），本轮不处理', '0/' + loose);
     }
+    /* 被 ID 锚定淘汰的素材名/提示语：数量变化时记一次（同 lastStat 思路，防刷屏） */
+    if (isMaterial && foreign && foreign !== lastForeign) {
+      lastForeign = foreign;
+      noteFact('忽略 ' + foreign + ' 处无商品 ID 的素材/提示文字（未当商品名处理）', 'skip');
+    }
+    if (isMaterial && !foreign) lastForeign = 0;
     var out = [];
     for (var j = 0; j < picked.length; j++) out.push({ el: picked[j].el, card: picked[j].card });
     return out;
