@@ -692,15 +692,38 @@
   function collectAutoLoop() {
     return safe(function () {
       var api = window.__DYC_AUTO_LOOP__;
-      if (!api || typeof api.probe !== 'function') return null;
-      var snap = typeof api.snapshot === 'function' ? api.snapshot() : null;
-      /* 2026-11-10:EMA 只说「单拍 82ms」,分段才说「贵在哪一步」。
-         这一步会真跑一遍各子函数(几百毫秒),只在用户主动点诊断时执行。 */
-      var prof = null;
-      if (typeof api.profile === 'function') {
-        try { prof = api.profile(); } catch (e) { prof = null; }
+      if (api && typeof api.probe === 'function') {
+        var snap = typeof api.snapshot === 'function' ? api.snapshot() : null;
+        /* 2026-11-10:EMA 只说「单拍 82ms」,分段才说「贵在哪一步」。
+           这一步会真跑一遍各子函数(几百毫秒),只在用户主动点诊断时执行。 */
+        var prof = null;
+        if (typeof api.profile === 'function') {
+          try { prof = api.profile(); } catch (e) { prof = null; }
+        }
+        return { '状态': snap, '现场': api.probe(), '分段': prof };
       }
-      return { '状态': snap, '现场': api.probe(), '分段': prof };
+      /* ★ 2026-12-16:视频号中控台没有抖店的 __DYC_AUTO_LOOP__,但有一枚只读钩子
+       * dycWxAutoLoopDiag(wx-auto-loop.js 暴露)。不接的话第五段永远显示
+       * 「本页没有自动循环讲解」,用户贴报告也看不出循环停在哪一步。 */
+      var wx = window.dycWxAutoLoopDiag;
+      if (typeof wx !== 'function') return null;
+      var d = wx();
+      if (!d) return null;      // 钩子说「本页不挂」（在售页等）→ 诊断不报这一段
+      var phaseZh = { run: '运行中', wait: '待讲解', busy: '续讲中', err: '重试中', idle: '已停' }[d.phase] || d.phase || '?';
+      return {
+        '状态': {
+          src: 'wx',
+          on: !!d.on, phase: phaseZh, group: d.mode === 'min' ? 'min' : 'sec',
+          seconds: d.sec, minutes: d.min, round: d.rounds, fails: d.fails,
+          busy: d.phase === 'busy', secondsLeft: d.remain,
+          key: d.target || '', product: d.targetName || ''
+        },
+        '现场': {
+          rows: d.rows || 0, marks: d.liveRow ? 1 : 0,
+          liveRow: d.liveRow || '', btn: d.btn || '',
+          recent: d.recent || []
+        }
+      };
     }, null);
   }
 
@@ -732,11 +755,14 @@
       var scrollFn = window.dycWxScrollDiag;
       var locateFn = window.dycWxLocateDiag;
       var omniFn = window.dycWxOmniDiag;
-      if (typeof scrollFn !== 'function' && typeof locateFn !== 'function' && typeof omniFn !== 'function') return null;
+      var topRowFn = window.dycWxTopRowDiag;
+      if (typeof scrollFn !== 'function' && typeof locateFn !== 'function'
+        && typeof omniFn !== 'function' && typeof topRowFn !== 'function') return null;
       return {
         scroll: typeof scrollFn === 'function' ? scrollFn() : null,
         locate: typeof locateFn === 'function' ? locateFn() : null,
-        omni: typeof omniFn === 'function' ? omniFn() : null
+        omni: typeof omniFn === 'function' ? omniFn() : null,
+        topRow: typeof topRowFn === 'function' ? topRowFn() : null
       };
     }, null);
   }
@@ -1394,11 +1420,15 @@
       /* 2026-11-01 统一闹钟:页面切到后台后靠离屏文档打拍子。
        * 这一行是「切走后还动不动」的唯一证据 —— 一拍没收到就直说,别静默。 */
       var bt = st.beat || {};
-      L.push('- 闹钟:' + (bt.n
-        ? ('已收 ' + bt.n + ' 拍 · 最近 ' + bt.last + ' 秒前' + (bt.last > 65 ? ' ⚠ 疑似停摆' : ''))
-        : '未收到拍点(切到后台后循环会失效)') +
-        ' · 注册=' + (bt.reg || '?') + ' · 监听=' + (bt.listen ? '是' : '否') +
-        ' · 代码=' + (bt.tag || '旧'));
+      /* 视频号那版是页面内 1 秒拍子（不是抖店的离屏闹钟），没有 beat 字段；
+         不跳过这行会误报「未收到拍点,切到后台后会失效」。 */
+      if (st.src !== 'wx') {
+        L.push('- 闹钟:' + (bt.n
+          ? ('已收 ' + bt.n + ' 拍 · 最近 ' + bt.last + ' 秒前' + (bt.last > 65 ? ' ⚠ 疑似停摆' : ''))
+          : '未收到拍点(切到后台后循环会失效)') +
+          ' · 注册=' + (bt.reg || '?') + ' · 监听=' + (bt.listen ? '是' : '否') +
+          ' · 代码=' + (bt.tag || '旧'));
+      }
       /* 2026-11-10 新增:三个热函数的实测耗时(EMA)。
        * 用户报「开了循环超级卡」时,这一行是唯一能区分「慢在哪一步」的证据 ——
        * check = 每拍状态判断(含行扫描),place = 胶囊跟位,paint = 胶囊重绘。 */
@@ -1678,6 +1708,16 @@
               ' · ' + c.kind + (c.rect ? ' · ' + c.rect.join(',') : ''));
           });
         }
+      }
+      var wt = wxd.topRow;
+      if (wt) {
+        L.push('- 顶栏排版:' + (wt.on
+          ? '已接管(' + (wt.mode === 'two' ? '两行' : '单行') + ') · 可用宽 ' + wt.avail +
+            ' · 集群 left ' + wt.left + ' top ' + wt.top + ' · 宽 ' + wt.width +
+            ' · 时间右缘 ' + wt.metaRight + ' · 结束直播左缘 ' + wt.endLeft +
+            (wt.spacerW ? ' · 占位宽 ' + wt.spacerW : '')
+          : '未接管' + (wt.reason ? '(' + wt.reason + ')' : '') +
+            (wt.avail != null ? ' · 可用宽 ' + wt.avail : '')));
       }
       L.push('');
     }

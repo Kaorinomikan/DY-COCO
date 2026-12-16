@@ -2,7 +2,7 @@
 // 回评助手（视频号直播评论关键词自动回复）· 基础自测
 // ============================================================
 // 只验四件「错了会出事故」的事：
-//   ① 默认关、必须手动点亮：元数据 default:false + 源码里有两级闸门
+//   ① 默认开、仍必须手动点亮：元数据 default:true + 源码里有两级闸门
 //   ② 冷却口径：同人 15 秒、复问 60 秒（用户定稿），不许回到按条目独立计时
 //   ③ 只存本地：源码里不许出现 storage.sync（用户明确否决云同步）
 //   ④ 楼中楼：找不到「回复」入口必须整条放弃，不许退化成公开发言
@@ -27,11 +27,11 @@ function eq(a, b, msg) {
   pass++;
 }
 
-/* ── ① 默认关 + 两级闸门 ───────────────────────────── */
+/* ── ① 默认开 + 两级闸门 ───────────────────────────── */
 const metaAt = flags.indexOf("key: 'liveKeywordReply'");
 ok(metaAt > 0, 'flags.js 里应有 liveKeywordReply 元数据');
 const metaBlock = flags.slice(metaAt, metaAt + 1200);
-ok(/default:\s*false/.test(metaBlock), '开关默认必须是关（default: false）');
+ok(/default:\s*true/.test(metaBlock), '开关默认开启（2026-12-16 用户令：default: true）');
 /* 2026-12-12 用户纠正：实验性这件事只写进更新日志，功能界面上一个字都不许有。 */
 ok(!/tag:\s*'实验性'/.test(metaBlock), '功能界面上不许再挂「实验性」标签');
 ok(metaBlock.indexOf('实验性') < 0, '开关名字、说明、气泡里都不许出现「实验性」字样');
@@ -212,4 +212,4 @@ eq(legacy.length, 1, '老文件仍能读');
 eq(legacy[0].text, '不起球', '老的「短答」行跳过，不影响回复正文');
 eq(legacy[0].short, undefined, '读进来的条目里不该再有 short 字段');
 
-console.log('回评助手自测：' + pass + ' 项通过；默认关 / 两级闸门 / 15 秒冷却 / 只存本地 / 楼中楼不退化 / 一卡两段·点着填 / 统一编辑模式。');
+console.log('回评助手自测：' + pass + ' 项通过；默认开 / 两级闸门 / 15 秒冷却 / 只存本地 / 楼中楼不退化 / 一卡两段·点着填 / 统一编辑模式。');

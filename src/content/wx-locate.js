@@ -67,6 +67,11 @@
   var PASTE_BTN_ID = 'dyc-wxcartpaste-btn';
   /* 三控件共享的顶栏集群容器（靠左排，结束直播按钮留在最右） */
   var CLUSTER_ID = 'dyc-wx-tb-cluster';
+  /* 在售页表头中间空白区（「商品信息」与「价格」之间）的共享控件槽位（2026-12-16 用户定）：
+     全能搜索条 / 序号定位盒 / 循环讲解贴片整排搬进来，三个脚本共用一个 div。 */
+  var HEAD_RAIL_ID = 'dyc-wx-onsale-rail';
+  var HEAD_RAIL_MIN_W = 770;        // 排不下整排（搜索条 + 定位盒 + 贴片）就不搬，回旧行
+  var HEAD_RAIL_H = 40;
 
   function ensureCluster(host, danger) {
     var w = null;
@@ -101,6 +106,7 @@
   var GLOW_MS = 3000;
   var HEARTBEAT_MS = 1000;
   var WARN_AFTER = 6;          // 6 拍（≈6 秒）插不上就报一次
+  var LOAD_WAIT_MS = 180000;   // 页面主体还没渲染出来时不记「挂不上」；与布局最长等 3 分钟同口径
 
   var host = null, inputEl = null, countEl = null;
   var flags = {};
@@ -109,6 +115,7 @@
   var beat = null;
   var missCount = 0;
   var warned = false;
+  var runSince = 0;
   var misBeats = 0;
   var lastCount = -1;
   var lastHow = null;       // 最近一次落点结论（诊断出口用）
@@ -258,6 +265,13 @@
   }
 
   function total() { return rows().length; }
+
+  /** 页面主体（商品行）是否已经渲染出来：视频号中控台是微前端，首屏
+   *  十几秒才出商品行（2026-12-16 报告：开机 13 秒才认出 117 行）。
+   *  行还没出来时锚点暂未挂上属正常加载，不能记成「控件挂不上」。 */
+  function contentReady() {
+    try { return rows().length > 0; } catch (e) { return false; }
+  }
 
   function digitsOf(s) {
     var m = clean(s).match(/\d{1,4}/);
@@ -440,9 +454,12 @@
       '  font-size: 11px; line-height: 1.4; color: #86909c; white-space: nowrap;',
       '  pointer-events: none; margin-left: 2px;',
       '}',
-      /* 三控件共享集群：靠左排，结束直播按钮留在最右 */
+      /* 三控件共享集群：靠左排，结束直播按钮留在最右。
+         右侧 12px 内边距是固定「断口」：集群靠 margin-right:auto 顶开结束直播，
+         行里一挤时 auto 会缩成 0，内边距不随 auto 消失，最少留 12px（2026-12-16）。 */
       '#' + CLUSTER_ID + '{',
       '  display: inline-flex; align-items: center; gap: 8px; margin-right: auto; flex: 0 0 auto;',
+      '  padding-right: 12px;',
       '}',
       /* 中控台顶栏模式：收窄框高与输入宽度，跟结束直播按钮同一行居中 */
       '.' + TB_CLASS + '{',
@@ -745,7 +762,33 @@
       return 'none';
     }
 
-    var anchorEl = anchor.el;
+    /* 在售页：整排控件搬进商品表头中间空白区（2026-12-16 用户定）。
+       表头还没渲染 / 窗口窄到排不下 → 槽位为空，照旧落搜索框右侧。 */
+    if (window.dycWxHeadRail && typeof window.dycWxHeadRail.ensure === 'function') {
+      var rail = null;
+      try { rail = window.dycWxHeadRail.ensure(); } catch (eR) { rail = null; }
+      if (rail) {
+        el.style.top = '';
+        el.style.margin = '0';
+        el.style.display = 'inline-flex';
+        el.style.verticalAlign = 'middle';
+        el.style.pointerEvents = 'auto';
+        try {
+          var barInRail = rail.querySelector('#dyc-wx-omni-bar');
+          rail.insertBefore(el, (barInRail && barInRail.parentNode === rail) ? barInRail.nextSibling : null);
+        } catch (eR2) { /* 插不进就走旧路 */ }
+        if (el.parentNode === rail) {
+          ensureStyle(rootOf(el));
+          if (railFits(rail, el)) { lastHow = 'head-rail'; return 'head-rail'; }
+          try { rail.removeChild(el); } catch (eR3) { /* 忽略 */ }
+        }
+        el.style.margin = '';
+        el.style.pointerEvents = '';
+      }
+    }
+
+    var anchorEl = anchor && anchor.el;
+    if (!anchorEl) return 'none';
     var start = shellOf(anchorEl);
     var nodes = [start];
     var node = start;
@@ -813,10 +856,13 @@
   function mount() {
     if (boxEl()) return true;
     var anchor = findAnchor();
-    if (!anchor) return false;               // 锚点还没来：什么都不建，等下一拍
+    /* 在售页：表头槽位在就等于有落点（原生搜索框万一没渲染也不耽误挂） */
+    var railReady = false;
+    try { railReady = !!(window.dycWxHeadRail && window.dycWxHeadRail.ensure()); } catch (eRail) { railReady = false; }
+    if (!anchor && !railReady) return false; // 锚点还没来：什么都不建，等下一拍
 
     var el = buildBox();
-    var how = placeNear(anchor, el);
+    var how = placeNear(anchor || { via: 'head-rail' }, el);
     lastHow = how;
     if (how === 'none') {                    // 搜框右边排不下：收掉，下一拍再试
       if (el.parentNode) {
@@ -846,6 +892,7 @@
     }
     host = null; inputEl = null; countEl = null;
     lastCount = -1;
+    headRailSweep();
     var styles = deepAll('style#' + STYLE_ID);
     for (var i = 0; i < styles.length; i++) {
       try { if (styles[i].parentNode) styles[i].parentNode.removeChild(styles[i]); } catch (e) { /* 忽略 */ }
@@ -941,6 +988,11 @@
     if (!boxEl()) {
       host = null; misBeats = 0;
       if (!mount()) {
+        /* 页面主体还没出来 = 还在加载：不算失败、不记「挂不上」；兜底 3 分钟后再按真缺失计 */
+        if (!contentReady() && runSince && Date.now() - runSince < LOAD_WAIT_MS) {
+          missCount = 0;
+          return;
+        }
         missCount++;
         if (missCount === WARN_AFTER && !warned) {
           warned = true;
@@ -954,9 +1006,33 @@
       return;
     }
 
-    /* 落点自愈：平台重渲染会把控件挪走。连续两拍不在同一行才动手。 */
+    /* 落点自愈：平台重渲染会把控件挪走。连续两拍不在位才动手。
+     * 在售页表头槽位模式（2026-12-16）：不按「跟搜索框同一行」判，改判
+     * 「槽位还在、控件还在槽位里且没被裁」；表头重渲染或窗口窄到排不下 → 重放。 */
     var anchor = findAnchor();
     var refEl = anchor ? (anchor.via === 'basic-bar' ? anchor.btn : anchor.el) : null;
+    if (host && host.parentNode && host.parentNode.id === HEAD_RAIL_ID) {
+      var railNow = null;
+      try { railNow = window.dycWxHeadRail ? window.dycWxHeadRail.ensure() : null; } catch (eRail) { railNow = null; }
+      if (railNow && host.parentNode === railNow && railFits(railNow, host)) {
+        misBeats = 0;
+        refreshCount();
+        return;
+      }
+      misBeats++;
+      if (misBeats >= 2) {
+        misBeats = 0;
+        try { host.parentNode.removeChild(host); } catch (eRm) { /* 忽略 */ }
+        var howR = placeNear(anchor || { via: 'head-rail' }, host);
+        lastHow = howR;
+        if (howR === 'none') {
+          try { if (host.parentNode) host.parentNode.removeChild(host); } catch (eRm2) { /* 忽略 */ }
+          host = null; inputEl = null; countEl = null; lastCount = -1;
+        } else if (howR !== 'head-rail') noteDiag('落点重放 ' + howR, '已归位');
+      }
+      refreshCount();
+      return;
+    }
     if (anchor && !sameRow(refEl, host)) {
       misBeats++;
       if (misBeats >= 2) {
@@ -971,7 +1047,7 @@
       }
     } else {
       misBeats = 0;
-      if (anchor) alignCenter(refEl, host);
+      if (anchor && !(host && host.parentNode && host.parentNode.id === HEAD_RAIL_ID)) alignCenter(refEl, host);
     }
 
     refreshCount();
@@ -985,10 +1061,12 @@
   function apply() {
     if (!shouldRun()) {
       if (beat) { clearInterval(beat); beat = null; }
+      runSince = 0;
       unmount();
       return;
     }
     missCount = 0; warned = false;
+    runSince = Date.now();
     mount();
     if (!beat) beat = setInterval(heartbeat, HEARTBEAT_MS);
   }
@@ -1007,6 +1085,194 @@
     }
     window.addEventListener('dyc:pagechange', apply);
   }
+
+  /* ==========================================================
+   * 在售页表头控件槽位（2026-12-16 用户定：这一排控件放到表头中间空白区）
+   * ==========================================================
+   * 用文字锚点认表头行（不写死平台类名）：
+   *   「商品信息」与「价格」同一横排、都在可见的表头行里；从「商品信息」
+   *   往上爬到第一个同时含「价格」、宽 ≥400、高 20~90、不含商品行的祖先，
+   *   它就是表头行。槽位 = 表头行里的绝对定位条（pointer-events:none，
+   *   子控件各自 auto）：左缘 =「商品信息」文字右缘 + 16，右缘 =「价格」文字
+   *   左缘 - 16 —— 不改平台列宽、不挪动任何原生节点。
+   * 全能搜索（后加载）/ 定位盒 / 循环讲解 三个脚本都认这一个槽位。
+   * ========================================================== */
+  var railCache = null;
+
+  /** 元素的「文字本身」矩形：表头列格可能占满整列宽，直接量元素会把右缘量到列尾；
+      Range 只框文字/内容，才是「商品信息」「价格」这几个字的位置。量不到退回元素矩形。 */
+  function railTextRect(el) {
+    try {
+      if (document.createRange && el && el.nodeType === 1) {
+        var range = document.createRange();
+        range.selectNodeContents(el);
+        var rr = range.getBoundingClientRect ? range.getBoundingClientRect() : null;
+        if (rr && rr.width > 0 && rr.height > 0) return rr;
+      }
+    } catch (e) { /* 退化到元素矩形 */ }
+    try { return el.getBoundingClientRect(); } catch (e2) { return null; }
+  }
+
+  /** 页面上直属文案正好是 text 的可见叶子（排除自家节点与弹层内） */
+  function railLeaves(text) {
+    var out = [];
+    var nodes;
+    try { nodes = deepAll('div,span,p,td,th,dt,dd,a,label,b,strong,em,i,h1,h2,h3,h4'); } catch (e) { return out; }
+    for (var i = 0; i < nodes.length; i++) {
+      var el = nodes[i];
+      if (!el || el.nodeType !== 1) continue;
+      if (isOwn(el)) continue;
+      var t = '';
+      try { t = clean(el.textContent); } catch (e0) { continue; }
+      var own = '';
+      try {
+        var cn = el.childNodes || [];
+        for (var k = 0; k < cn.length; k++) {
+          if (cn[k].nodeType === 3) own += cn[k].nodeValue || '';
+        }
+        own = clean(own);
+      } catch (eOwn) { own = ''; }
+      /* 整块文字正好是这句，或直属文本正好是这句（后面跟了个无字图标/箭头也算） */
+      if (t !== text && own !== text) continue;
+      if (t === text) {
+        var kids = el.children || [];
+        var innerSame = false;
+        for (var j = 0; j < kids.length; j++) {
+          try { if (clean(kids[j].textContent) === text) { innerSame = true; break; } } catch (e1) { /* 忽略 */ }
+        }
+        if (innerSame) continue;
+      }
+      if (!visible(el)) continue;
+      if (inOverlay(el)) continue;
+      out.push(el);
+    }
+    return out;
+  }
+
+  /** 找表头行：{ row, goods, price }（带缓存，表头节点还在就不重复扫全页） */
+  function railFind() {
+    try {
+      var c = railCache;
+      if (c && c.row && c.row.isConnected && c.goods && c.goods.isConnected
+        && c.price && c.price.isConnected && visible(c.row)) return c;
+    } catch (e0) { /* 缓存失效 */ }
+    railCache = null;
+    var goods = railLeaves('商品信息');
+    if (!goods.length) return null;
+    var prices = railLeaves('价格');
+    if (!prices.length) return null;
+    for (var i = 0; i < goods.length; i++) {
+      var g = goods[i];
+      var gr = railTextRect(g);
+      if (!gr || !gr.width || !gr.height) continue;
+      var p = g.parentElement;
+      for (var up = 0; p && up < 8; up++, p = p.parentElement) {
+        var pr;
+        try { pr = p.getBoundingClientRect(); } catch (e2) { break; }
+        if (!pr || pr.width < 400 || pr.height < 20 || pr.height > 90) continue;
+        var matched = null;
+        for (var j = 0; j < prices.length; j++) {
+          var pe = prices[j];
+          if (!p.contains || !p.contains(pe)) continue;
+          var per = railTextRect(pe);
+          if (!per || !per.width || per.left < gr.right + 80) continue;
+          if (!sameRow(g, pe)) continue;
+          matched = pe;
+          break;
+        }
+        if (!matched) continue;
+        try { if (p.querySelector && p.querySelector('.table-row-wrap')) continue; } catch (e4) { /* 忽略 */ }
+        railCache = { row: p, goods: g, price: matched };
+        return railCache;
+      }
+    }
+    return null;
+  }
+
+  /** 控件在槽位里且没被裁（同排左右都不出槽位） */
+  function railFits(rail, el) {
+    if (!rail || !el) return false;
+    var rr, er;
+    try { rr = rail.getBoundingClientRect(); er = el.getBoundingClientRect(); } catch (e) { return false; }
+    if (!(rr.width > 0 && rr.height > 0 && er.width > 0 && er.height > 0)) return false;
+    if (er.left < rr.left - 2 || er.right > rr.right + 2) return false;
+    if (er.top < rr.top - 8 || er.bottom > rr.bottom + 8) return false;
+    return true;
+  }
+
+  /** 建/更新表头槽位；表头没渲染、已离开在售页或宽度排不下 → null */
+  function headRailEnsure() {
+    try {
+      if (!ONSALE_RE.test(String(location.pathname || ''))) return null;
+      var hit = railFind();
+      if (!hit) return null;
+      var row = hit.row;
+      var rr, gr, pr;
+      try {
+        rr = row.getBoundingClientRect();
+        gr = railTextRect(hit.goods);
+        pr = railTextRect(hit.price);
+      } catch (e1) { return null; }
+      if (!(rr.width > 0 && rr.height > 0 && gr && gr.width > 0 && pr && pr.width > 0)) return null;
+      var left = Math.round(gr.right - rr.left + 16);
+      var width = Math.round(pr.left - gr.right - 32);
+      if (width < HEAD_RAIL_MIN_W) return null;
+      var railH = rr.height >= HEAD_RAIL_H ? HEAD_RAIL_H : Math.max(24, Math.floor(rr.height));
+      var rail = null;
+      try { rail = row.querySelector('#' + HEAD_RAIL_ID); } catch (e2) { rail = null; }
+      if (!rail) {
+        rail = document.createElement('div');
+        rail.id = HEAD_RAIL_ID;
+        rail.setAttribute(SKIP_ATTR, '1');
+      }
+      if (rail.parentNode !== row) {
+        try { row.appendChild(rail); } catch (e3) { return null; }
+      }
+      try {
+        var doc = row.ownerDocument || document;
+        var cw = doc.defaultView || window;
+        var pos = cw.getComputedStyle ? cw.getComputedStyle(row).position : '';
+        if (!pos || pos === 'static') {
+          if (row.__dycRailPos === undefined) row.__dycRailPos = row.style.position || '';
+          row.style.position = 'relative';
+        }
+      } catch (e4) { /* 定位失败只影响槽位参照 */ }
+      rail.style.cssText = 'position:absolute;display:flex;align-items:center;justify-content:flex-start;'
+        + 'box-sizing:border-box;margin:0;padding:0;gap:8px;height:' + railH + 'px;'
+        + 'top:50%;transform:translateY(-50%);left:' + left + 'px;width:' + width + 'px;'
+        + 'z-index:20;pointer-events:none;';
+      return rail;
+    } catch (e) { return null; }
+  }
+
+  /** 空槽位顺手收掉（控件全撤了不在表头留空盒子）；表头行位置也还回去 */
+  function headRailSweep() {
+    try {
+      var all = deepAll('#' + HEAD_RAIL_ID);
+      for (var i = 0; i < all.length; i++) {
+        var rail = all[i];
+        if (!rail || !rail.parentNode) continue;
+        if (rail.children && rail.children.length) continue;
+        var row = rail.parentNode;
+        try { row.removeChild(rail); } catch (e) { /* 已不在 */ }
+        try {
+          if (row.__dycRailPos !== undefined && row.style.position === 'relative') {
+            row.style.position = row.__dycRailPos;
+            row.__dycRailPos = undefined;
+          }
+        } catch (e2) { /* 忽略 */ }
+      }
+    } catch (e3) { /* 忽略 */ }
+  }
+
+  try {
+    window.dycWxHeadRail = {
+      id: HEAD_RAIL_ID,
+      ensure: headRailEnsure,
+      sweep: headRailSweep,
+      fits: railFits
+    };
+  } catch (eExp) { /* 暴露失败只影响其它脚本借用 */ }
 
   /* 自查出口：诊断报告读它，回答「搜索框认没认到 / 控件挂上没 / 落在哪一层」 */
   window.dycWxLocateDiag = function () {

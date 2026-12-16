@@ -20,6 +20,7 @@
 # 只动 .tmp/ 下这几类自测/发布临时目录(见下面的 TMP_PREFIXES)。以下**永不删除**:
 #   selftest-durations.json   自测耗时缓存,run-selftests.py 读它排调度
 #   coco-test-source          测试档同步来源标记,看板.sh 读它
+#   coco-test-synced.sha256   测试档同步基线快照,sync-coco-test.sh 漂移闸门读它
 #   *.log                     并发会话正在写的日志,删了对方拿不到输出
 #
 # 为什么留 3 小时时间窗:

@@ -26,12 +26,23 @@
  *   结束讲解 → 等按钮翻回「讲解」→ 立刻点「讲解」→ 等翻成「结束讲解」。
  *   比抖店版少一步（那边中间还要弹讲解卡）。
  *
+ * ★ 2026-12-16 真机排障（点「结束讲解」永远不翻转、3 次熔断）：
+ *   平台（Vue）行内结构 = `.promoting-wrap > span.action-link > span.not-promoting`，
+ *   三层文本都是「结束讲解」，且 action-link 与 not-promoting 同为 96×32；
+ *   Vue 的 click 监听**只挂最内层 span**，而原「取面积最小」在等面积时留了排在前面的
+ *   外层 action-link ⇒ 点了没反应。判据改为「取最深的那层」。
+ *   点击同时按真人顺序派发 pointerdown→mousedown→pointerup→mouseup→click，全部带
+ *   composed:true（页面在 wujie 的 shadowRoot 里，合成事件不带 composed 跨不出边界）。
+ *
  * 【三档布局 / 两个界面】
  *   顶栏属页面级，不在 wx-live-layout 改的那几个节点里，所以 A 原生 / B 常规 /
  *   C 极简 下贴片都不动。布局切换重建节点时靠 1 秒心跳补回。
  *   「直播控制台」那页的 URL 仓库里查不到，所以本文件**不写第二套判据**：
  *   只要页面上有「讲过/在讲」的商品行 + 顶栏锚点（定位盒或结束直播），
  *   同一份代码就贴同一个位置 —— 有锚点才挂，没锚点绝不摆到屏幕角上。
+ * ★ 2026-12-16 用户定：直播商品在售页（/platform/live/commodity/*，含
+ *   commodity/onsale/index）**取消自动循环讲解** —— 该页不挂贴片、不建面板；
+ *   中控台 liveBuild 与直播控制台照旧。PAGE_RE 排除 commodity 段。
  *
  * 【开关】wxAutoLoop（视频号助手组，默认开，只属于微信这支）。
  *   ★ dycReadFlags() 返回 Promise。
@@ -71,14 +82,16 @@
   var BEAT_MS = 1000;         // 挂点自愈
   var VERIFY_MS = 5000;       // 点完「结束讲解」等按钮翻转
   var FLIP_WAIT_MS = 7000;    // 点完「讲解」等它在讲
-  var MENU_WAIT_MS = 1500;    // 分裂按钮只弹菜单时，等菜单渲染
   var MAX_FAILS = 3;          // 连续失败熔断
   var BACKOFF_1 = 30000;
   var BACKOFF_2 = 60000;
   var LOST_GIVEUP = 15 * 60 * 1000;  // 连续找不到行超过 15 分钟才真放弃
   var WARN_AFTER = 6;         // 6 拍插不上报一次人话
+  var LOAD_WAIT_MS = 180000;  // 页面主体还没渲染出来时不报「未注入」；与布局最长等 3 分钟同口径
 
-  var PAGE_RE = /^\/platform\/live\//;   // 中控台 liveBuild 与直播控制台都在这一段
+  /* 中控台 liveBuild 与直播控制台都在 /platform/live/ 下；
+     直播商品（commodity/*，含在售页 commodity/onsale/index）不挂 —— 2026-12-16 用户定 */
+  var PAGE_RE = /^\/platform\/live\/(?!commodity(?:\/|$))/;
 
   var ROW_SEL = '.table-row-wrap';
   var TITLE_SEL = '.textoverflow-popover-wrap';
@@ -113,6 +126,7 @@
   var missCount = 0;
   var warned = false;
   var lastWarnAt = 0;
+  var runSince = 0;
 
   var tickTimer = null;
   var beatTimer = null;
@@ -207,11 +221,18 @@
     } catch (e) { /* 消息盒子不可用不影响循环 */ }
   }
 
+  var recentNotes = [];       // 最近几条诊断流水（给诊断报告第五段用）
   function noteDiag(detail, result) {
     try {
       var d = window.__dycDiag;
       if (d && typeof d.note === 'function') d.note(SOURCE, detail, result);
     } catch (e) { /* 诊断失败不许影响循环 */ }
+    try {
+      var now = new Date();
+      var hh = ('0' + now.getHours()).slice(-2) + ':' + ('0' + now.getMinutes()).slice(-2) + ':' + ('0' + now.getSeconds()).slice(-2);
+      recentNotes.push(hh + ' ' + detail + (result ? ' → ' + result : ''));
+      if (recentNotes.length > 8) recentNotes.shift();
+    } catch (e2) { /* 诊断失败不许影响循环 */ }
   }
 
   function mmss(sec) {
@@ -229,15 +250,37 @@
   /* ---------- 商品行识别 ---------- */
 
   /**
-   * 行内找「文案恰好是这几个短词之一」的最小可见元素。
+   * 节点深度（跨 shadow 边界也数）：同一段文案常被好几层容器包着
+   * （真机 2026-12-16：`.promoting-wrap` > `span.action-link` > `span.not-promoting` 文本都是「结束讲解」）。
+   */
+  function depthOf(el) {
+    var d = 0, node = el;
+    try {
+      while (node && d < 400) {
+        if (node.parentNode) { node = node.parentNode; d += 1; }
+        else if (node.host) { node = node.host; d += 1; }
+        else break;
+      }
+    } catch (e) { /* 深度只用于排序 */ }
+    return d;
+  }
+
+  /**
+   * 行内找「文案恰好是这几个短词之一」的元素。
    * 为什么不按类名：平台类名带构建哈希；按钮也可能是 div。
-   * 为什么取面积最小：分裂按钮「讲解 ｜ ▾」外层与内层文案相同，
-   * 只有内层是可点的实心区。
+   *
+   * ★ 2026-12-16 真机根因：平台（Vue）把 click 监听挂最内层文案 span 上
+   *   （`div.promoting-wrap > span.action-link > span.not-promoting`），三层文本
+   *   完全一样「结束讲解」，而 action-link 与 not-promoting 面积都是 96×32。
+   *   原判据「取面积最小、相等留先出现的」选中的是外层的 action-link ——
+   *   点外层不会向下触发内层的监听器，表现就是「点了结束讲解没翻转」，连试 3 次熔断。
+   *   ⇒ 先选**最深**的那层（文案真正落在的最内层元素），同深度再取面积最小。
+   *   点最内层既能直达挂在它上面的监听，也会照常冒泡到外层任何委托监听。
    */
   function textElIn(scope, texts) {
     var cands;
     try { cands = scope.querySelectorAll('button,[role="button"],a,div,span'); } catch (e) { return null; }
-    var best = null, bestArea = 1e9;
+    var matched = [];
     for (var i = 0; i < cands.length; i++) {
       var el = cands[i];
       if (isOwn(el)) continue;
@@ -248,8 +291,16 @@
       try { r = el.getBoundingClientRect(); } catch (e2) { continue; }
       if (r.width <= 0 || r.height <= 0) continue;
       if (r.width > 220 || r.height > 56) continue;
-      var area = r.width * r.height;
-      if (area < bestArea) { bestArea = area; best = el; }
+      matched.push({ el: el, area: r.width * r.height, depth: depthOf(el) });
+    }
+    if (!matched.length) return null;
+    var maxDepth = 0;
+    for (i = 0; i < matched.length; i++) if (matched[i].depth > maxDepth) maxDepth = matched[i].depth;
+    var best = null, bestArea = 1e9;
+    for (i = 0; i < matched.length; i++) {
+      var m = matched[i];
+      if (m.depth !== maxDepth) continue;
+      if (m.area < bestArea) { bestArea = m.area; best = m.el; }
     }
     return best;
   }
@@ -316,6 +367,13 @@
     return out;
   }
 
+  /** 页面主体（商品行）是否已经渲染出来：视频号中控台是微前端，首屏
+   *  十几秒才出商品行（2026-12-16 报告：开机 13 秒才认出 117 行）。
+   *  行还没出来时顶栏锚点暂未挂上属正常加载，不能算「未注入」报给用户。 */
+  function contentReady() {
+    try { return rows().length > 0; } catch (e) { return false; }
+  }
+
   function findRowByKey(key) {
     if (!key) return null;
     var list = rows();
@@ -346,44 +404,50 @@
 
   /* ---------- 点击与状态确认 ---------- */
 
-  function fireSeq(el) {
-    var r;
-    try { r = el.getBoundingClientRect(); } catch (e) { return false; }
-    var x = r.left + Math.min(r.width / 2, 30);
-    var y = r.top + r.height / 2;
-    var base = {
-      bubbles: true, cancelable: true, view: window,
-      clientX: x, clientY: y, button: 0
-    };
-    var seq = ['pointerover', 'pointerenter', 'mouseover', 'mouseenter',
-      'pointermove', 'mousemove', 'pointerdown', 'mousedown',
-      'pointerup', 'mouseup', 'click'];
-    try {
-      for (var i = 0; i < seq.length; i++) {
-        var t = seq[i];
-        var isPointer = t.indexOf('pointer') === 0;
-        var Ctor = (isPointer && typeof PointerEvent === 'function') ? PointerEvent : MouseEvent;
-        var opt = base;
-        if (isPointer) {
-          opt = Object.assign({ pointerId: 1, pointerType: 'mouse', isPrimary: true }, base);
-        }
-        el.dispatchEvent(new Ctor(t, opt));
-      }
-    } catch (e2) { return false; }
-    return true;
-  }
-
-  /** 点一下：先原生 click（框架多半认这个），失败再走完整指针序列 */
-  function clickEl(el, hard) {
+  /**
+   * 点一下：**只发一套**完整指针序列（pointerdown → mousedown → pointerup → mouseup → click）。
+   *
+   * ★ 2026-12-16 对齐小红书那版真机结论（src/live/xhs-auto-loop.js clickEl）：
+   *   - 不能只 el.click()：按钮组件常在 pointerdown/mousedown 进入按下态、mouseup 时判定点击；
+   *     只给一个 click 会被当成键盘无障碍点击或直接忽略。
+   *   - **必须带 composed:true**：视频号中控台在 wujie 的 shadowRoot 里，composed:false 的
+   *     合成事件跨不出 shadow 边界，外层（document/window）监听永远收不到。
+   *   - 坐标取按钮中心，pointer 事件带 pointerId/pointerType/isPrimary，贴近真实鼠标。
+   *   - 不先 el.click() 再补一套：否则平台可能收到两次点击。dispatch 全失败才退回 el.click()。
+   *   - 不调 scrollIntoView：派发事件不需要可见；滚动还可能让虚拟列表重渲染换掉行节点。
+   */
+  function clickEl(el) {
     if (!el || !el.isConnected) return false;
-    try { el.scrollIntoView({ block: 'nearest', inline: 'nearest' }); } catch (e) { /* 滚不动就算 */ }
-    if (hard) return fireSeq(el);
-    try {
-      el.click();
-      return true;
-    } catch (e2) {
-      return fireSeq(el);
+    var r;
+    try { r = el.getBoundingClientRect(); } catch (e) { r = null; }
+    var x = r ? r.left + r.width / 2 : 0;
+    var y = r ? r.top + r.height / 2 : 0;
+    var base = {
+      bubbles: true, cancelable: true, composed: true, view: window,
+      clientX: x, clientY: y, button: 0, detail: 1
+    };
+
+    function fire(type, usePointer, buttons) {
+      try {
+        var opt = Object.assign({}, base, { buttons: buttons });
+        if (usePointer && typeof PointerEvent === 'function') {
+          opt.pointerId = 1;
+          opt.pointerType = 'mouse';
+          opt.isPrimary = true;
+          el.dispatchEvent(new PointerEvent(type, opt));
+        } else {
+          el.dispatchEvent(new MouseEvent(type, opt));
+        }
+        return true;
+      } catch (e2) { return false; }
     }
+
+    fire('pointerdown', true, 1);
+    fire('mousedown', false, 1);
+    fire('pointerup', true, 0);
+    fire('mouseup', false, 0);
+    if (fire('click', false, 0)) return true;
+    try { el.click(); return true; } catch (e3) { return false; }
   }
 
   /**
@@ -647,7 +711,9 @@
 
     host.style.position = 'absolute';
     host.style.left = '0px';
-    host.style.top = '50%';
+    /* 纵向：默认 50%（操作区中心）；中控台顶栏窄窗降级两行时，由 wx-top-row 在
+       操作区（bar）上写 --dyc-wx-loop-top（相对操作区的 px），贴片跟着落到第二行 */
+    host.style.top = 'var(--dyc-wx-loop-top, 50%)';
     host.style.width = SLOT_W + 'px';
     host.style.height = SLOT_H + 'px';
     host.style.zIndex = '30';
@@ -852,10 +918,29 @@
     return r.height >= 24 && r.height <= 90 && r.width >= 300;
   }
 
+  /** 顶栏换人了没：在售页没有共享集群，顶栏 = 定位盒所在那行；
+      定位盒搬进表头槽位（2026-12-16 用户定）后旧 topbar 还连着 —— 要认出来重挂，
+      不然贴片留在旧行里按旧坐标算，跑到背景上。中控台共享集群不跟定位盒走。 */
+  function topbarStale() {
+    if (!topbar) return true;
+    try {
+      if (deepOne('#' + CLUSTER_ID)) return false;
+      var loc = locateBox();
+      if (loc && loc.parentElement && topbar !== loc.parentElement) return true;
+    } catch (e) { /* 量不到按不就位 */ }
+    return false;
+  }
+
   function mount() {
     if (!running) return false;
     var bar = findTopbar();
     if (!bar) return false;
+    var prevBar = topbar;
+    if (prevBar && prevBar !== bar && topbarBackup) {
+      /* 顶栏换行：旧顶栏吃过的 relative 补丁还回去再给新顶栏记 */
+      try { prevBar.style.position = topbarBackup.inline || ''; } catch (ePrev) { /* 忽略 */ }
+      topbarBackup = null;
+    }
     topbar = bar;
 
     /* 顶栏补 relative（只补不改：原来是什么，撤走时写回什么） */
@@ -928,6 +1013,8 @@
    * 落点：左缘 = 定位盒右缘 + 12px，按定位的实际矩形算。
    * 量不到定位就贴到「结束直播」左边 12px；两者都没有 ⇒ 不挂（绝不摆到屏幕角上）。
    * 挤到「结束直播」时先压窄到 176，再整体左移到结束直播左边 —— 平台控件零位移。
+   * 贴片右边的「粘贴加车」也占余量（2026-12-16 补）：余量里扣掉加车宽 + 8px，
+   * 否则贴片 + 加车一起把余量吃满，加车会零间距顶在「结束直播」上。
    */
   function placeSlot() {
     if (!slotHost || !topbar) return false;
@@ -952,9 +1039,26 @@
       return false;         // 两个参照都没有：这一拍不挂
     }
 
+    /* 贴片右边紧跟着「粘贴加车」（我们自己的控件，applyPasteRoom 会把它推到贴片右 +8）。
+     * 余量必须把加车宽度一起扣掉：只算贴片放得下时，贴片 + 加车 把余量吃满，
+     * 加车就顶到「结束直播」上（2026-12-16 用户截图：两颗按钮零间距）。
+     * 加车还没挂上 / 量不到宽时按 0 算，不误伤。 */
+    var pasteRoom = 0;
+    if (er) {
+      try {
+        var pasteNow = deepOne('#' + PASTE_ID);
+        /* 粘贴加车 2026-12-16 起在中控台已搬到小黄车工具栏（不在顶栏集群里）：
+         * 不在同一顶栏就不占贴片余量，否则白扣 104px 把贴片压窄。 */
+        if (pasteNow && topbar && topbar.contains(pasteNow)) {
+          var pwr = pasteNow.getBoundingClientRect();
+          if (pwr && pwr.width > 0) pasteRoom = Math.round(pwr.width) + GAP_PASTE;
+        }
+      } catch (eP) { pasteRoom = 0; }
+    }
+
     /* 不许压到「结束直播」：先压窄，再整体左移 */
     if (er) {
-      var room = (er.left - br.left) - GAP_LOCATE;
+      var room = (er.left - br.left) - GAP_LOCATE - pasteRoom;
       if (left + w > room) {
         w = SLOT_W_NARROW;
         if (left + w > room) left = room - w;
@@ -978,6 +1082,12 @@
       return;
     }
     pasteEl = paste;
+    /* 贴片跟「粘贴加车」不在同一个顶栏时不让位：在售页加车已挂到「添加商品」下方
+       （另一块区域），贴片在表头槽位；按贴片坐标去推加车会把它横推出原位。 */
+    if (topbar && !topbar.contains(paste)) {
+      if (paste.style.marginLeft) { try { paste.style.marginLeft = ''; } catch (e3) { /* 忽略 */ } }
+      return;
+    }
     try {
       var cur = parseFloat(paste.style.marginLeft) || 0;
       var pr = paste.getBoundingClientRect();
@@ -1019,7 +1129,7 @@
       rafPending = false;
       if (!running) return;
       if (!mounted || !slotHost || !slotHost.isConnected) { mount(); return; }
-      if (topbar && slotHost.parentNode !== topbar) { mount(); return; }
+      if (topbarStale() || (topbar && slotHost.parentNode !== topbar)) { mount(); return; }
       placeSlot();
       if (panelOpen) placePanel();
     });
@@ -1123,7 +1233,7 @@
       if (area < bestArea) { bestArea = area; best = el; }
     }
     if (!best) return false;
-    clickEl(best, true);
+    clickEl(best);
     return true;
   }
 
@@ -1162,8 +1272,8 @@
         var row2 = findRowFor(key, st.targetName, false);
         var btn2 = row2 ? textElIn(row2, STOP_TEXTS) : null;
         if (btn2) {
-          clickEl(btn2, true);
-          waitState(key, st.targetName, 'idle', 2000, function (ok2) {
+          clickEl(btn2);
+          waitState(key, st.targetName, 'idle', 2500, function (ok2) {
             if (!running) return;
             if (!ok2) { finishCycle(false, '点了「结束讲解」按钮没翻转'); return; }
             startLecture(key);
@@ -1183,7 +1293,9 @@
       if (!startBtn) { finishCycle(false, '这一行没有「讲解」按钮'); return; }
       clickEl(startBtn);
 
-      waitState(k, st.targetName, 'live', MENU_WAIT_MS, function (ok) {
+      /* 主区点下去是直接开讲（平台源码核对：span.promoting 的 click 直调开讲接口，不是弹菜单），
+       * 给足接口耗时再判；1.5 秒太紧会把还没回来的成功误判成「只弹了菜单」。 */
+      waitState(k, st.targetName, 'live', VERIFY_MS, function (ok) {
         if (!running) return;
         if (ok) { finishCycle(true); return; }
         /* 主区只弹了菜单：点菜单里的那一项 */
@@ -1285,8 +1397,13 @@
   function heartbeat() {
     if (!running) return;
     if (!mounted || !slotHost || !slotHost.isConnected ||
-      (topbar && slotHost.parentNode !== topbar) || !topbar || !topbar.isConnected) {
+      (topbar && slotHost.parentNode !== topbar) || !topbar || !topbar.isConnected || topbarStale()) {
       if (!mount()) {
+        /* 页面主体还没出来 = 还在加载：不算失败、不报人话；兜底 3 分钟后再按真缺失计 */
+        if (!contentReady() && runSince && Date.now() - runSince < LOAD_WAIT_MS) {
+          missCount = 0;
+          return;
+        }
         missCount += 1;
         if (missCount === WARN_AFTER && !warned) {
           warned = true;
@@ -1515,15 +1632,33 @@
 
   /* ---------- 启停 ---------- */
 
+  function pageAllowed(path) {
+    try { return PAGE_RE.test(String(path || '')); } catch (e) { return false; }
+  }
+
+  /** dycWatchPageScope 回调传进来的是完整 href；取出 pathname 再判 */
+  function hrefAllowed(href) {
+    var s = String(href || '');
+    try { return pageAllowed(new URL(s).pathname); } catch (e) {
+      try {
+        var m = s.match(/^[a-z][a-z0-9+.\-]*:\/\/[^/]+(\/[^?#]*)?/i);
+        return pageAllowed(m ? (m[1] || '/') : s);
+      } catch (e2) { return false; }
+    }
+  }
+
   function shouldRun() {
     if (!flagsReady || flags.wxAutoLoop === false) return false;
-    try { return PAGE_RE.test(String(location.pathname || '')); } catch (e) { return false; }
+    try { return pageAllowed(location.pathname); } catch (e) { return false; }
   }
 
   function start() {
     if (running) return;
     if (!shouldRun()) return;
     running = true;
+    runSince = Date.now();
+    missCount = 0;
+    warned = false;
     loadSettings(function () {
       if (!running) return;
       mount();
@@ -1535,6 +1670,9 @@
 
   function stop() {
     running = false;
+    runSince = 0;
+    missCount = 0;
+    warned = false;
     if (tickTimer) { clearInterval(tickTimer); tickTimer = null; }
     if (beatTimer) { clearInterval(beatTimer); beatTimer = null; }
     for (var i = 0; i < glowTimers.length; i++) clearTimeout(glowTimers[i]);
@@ -1567,7 +1705,7 @@
 
     /* 页面进出（微前端换路由不重载文档） */
     if (typeof dycWatchPageScope === 'function') {
-      dycWatchPageScope(PAGE_RE, function (onNow) {
+      dycWatchPageScope(hrefAllowed, function (onNow) {
         if (!onNow) { stop(); return; }
         flagsReady && apply();
       });
@@ -1618,6 +1756,8 @@
 
   try {
     window.dycWxAutoLoopDiag = function () {
+      /* 本页不挂（如直播商品在售页 commodity/*，2026-12-16 取消）→ 诊断不报这一段 */
+      if (!pageAllowed(location.pathname)) return null;
       var out = {
         onPage: shouldRun(),
         flag: flags.wxAutoLoop !== false,
@@ -1638,8 +1778,23 @@
         lecturing: (function () {
           var r = lecturingRow();
           return r ? (idOf(r) + ' ' + shortName(nameOf(r))) : '';
-        })()
+        })(),
+        liveRow: '',
+        btn: '',
+        recent: recentNotes.slice(-6)
       };
+      try {
+        var lr = lecturingRow();
+        if (lr) {
+          out.liveRow = (idOf(lr) ? idOf(lr) + ' ' : '') + shortName(nameOf(lr));
+          var bEl = textElIn(lr, STOP_TEXTS) || textElIn(lr, START_TEXTS);
+          if (bEl) {
+            var cls = '';
+            try { cls = String(bEl.className && bEl.className.baseVal !== undefined ? bEl.className.baseVal : bEl.className || ''); } catch (e9) { cls = ''; }
+            out.btn = (bEl.tagName || '').toLowerCase() + (cls ? '.' + cls.trim().split(/\s+/).join('.') : '');
+          }
+        }
+      } catch (e8) { /* 只读诊断，读不到不影响 */ }
       try {
         if (slotHost) {
           var r = slotHost.getBoundingClientRect();
@@ -1668,6 +1823,7 @@
       _setMin: setMin,
       _setGroup: setGroup,
       _finishCycle: finishCycle,
+      _findStopBtn: function (row) { return textElIn(row, STOP_TEXTS); },
       _state: function () { return st; }
     };
   } catch (e) { /* 暴露不了只影响诊断 */ }

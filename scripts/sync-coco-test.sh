@@ -31,6 +31,15 @@
 #   ⚠️ 同步成功会写来源标记 .tmp/coco-test-source。此后不带 --from 的 --check
 #      会明确报「测试档还是工作树 xxx 的代码」，防止把未合并代码当成主干汇报。
 #
+# 2026-12-16 漂移闸门(起因:隔壁对话把库存直提升级直接改在 COCO TEST,没进仓库,
+#   被本次同步静默覆盖、更新日志也漏了它):
+#   测试档只准本脚本写入。每次同步成功后把测试档全量 sha256 快照存到
+#   .tmp/coco-test-synced.sha256;下次覆盖前先比对 —— 若测试档与基线不一致
+#   (有人在仓库之外直接改过 COCO TEST),先把整份测试档备份到
+#   C:/WorkBuddy-backup/DY-COCO/coco-test-drift-<时间>/ 并**拒绝覆盖**,
+#   列出被改/被删的文件;确认丢弃才用 DYC_ALLOW_TEST_DRIFT=1 强制同步。
+#   首次运行(还没有基线文件)不拦,同步成功后自动建立基线。
+#
 # 2026-10-13 整改：
 #   ① 新增 --check 模式（以前没法回答「两边到底一致吗」）
 #   ② 不再「先清空整目录再重写」—— COCO TEST 是浏览器**正在加载**的
@@ -45,10 +54,16 @@
 HERE="$(dirname "$0")"
 . "$HERE/中文工具.sh"
 
-REPO="C:/Develop project/DY-COCO"
-COCO_TEST_DIR="C:/Users/79412/Desktop/COCO TEST"
-WT_ROOT="C:/Develop project/DY-COCO/.worktrees"
+# 2026-12-16:三个路径允许用环境变量改写,只给自测搭沙盒用;日常一律用默认值。
+REPO="${DYC_SYNC_REPO:-C:/Develop project/DY-COCO}"
+COCO_TEST_DIR="${DYC_SYNC_TEST_DIR:-C:/Users/79412/Desktop/COCO TEST}"
+WT_ROOT="$REPO/.worktrees"
 MARK="$REPO/.tmp/coco-test-source"
+# 上次同步后的测试档快照(sha256 清单):用来识别「测试档被仓库之外的人直接改过」。
+# 不删(清临时.sh 只清登记前缀的目录,不碰本文件)。
+SYNC_SNAP="$REPO/.tmp/coco-test-synced.sha256"
+DRIFT_BACKUP_ROOT="${DYC_SYNC_BACKUP_DIR:-C:/WorkBuddy-backup/DY-COCO}"
+ALLOW_DRIFT="${DYC_ALLOW_TEST_DRIFT:-0}"
 
 # ---------- 扩展本体清单（同步与校验的唯一事实来源）----------
 # ⚠️ 新增扩展顶层文件/目录时，必须**同时**改这三处，否则会出现
@@ -185,11 +200,104 @@ snapshot() {
       [ -f "$f" ] && sha256sum "$f"
     done
     for d in $EXT_DIRS; do
-      [ -d "$d" ] && # 2026-11-02 提速：{} + 一次传参
-      #，而不是每个文件启一个进程。
-      find "$d" -type f -exec sha256sum {} +
+      [ -d "$d" ] || continue
+      # 2026-12-16：本机 find -exec 报「environment is too large for exec()」，
+      # 快照会静默漏掉整个目录（漂移闸门形同虚设）；改逐文件喂给 sha256sum。
+      find "$d" -type f | while IFS= read -r p; do
+        [ -f "$p" ] && sha256sum "$p"
+      done
     done
   ) | LC_ALL=C sort -k2
+}
+
+# ---------- 生成「全量扩展本体 sha256 + 路径」快照(不受 COMPARE_FILES 影响)----------
+# 漂移基线专用:始终按完整扩展本体算,工作树模式下也把测试档里的 update-manifest.json 算进去。
+snapshot_full() {
+  local root="$1"
+  local f d
+  (
+    cd "$root" 2>/dev/null || exit 1
+    for f in $EXT_FILES; do
+      [ -f "$f" ] && sha256sum "$f"
+    done
+    for d in $EXT_DIRS; do
+      [ -d "$d" ] || continue
+      find "$d" -type f | while IFS= read -r p; do
+        [ -f "$p" ] && sha256sum "$p"
+      done
+    done
+  ) | LC_ALL=C sort -k2
+}
+
+# ---------- 漂移闸门:测试档是不是被人绕过仓库直接改过 ----------
+# 2026-12-16 教训:隔壁对话把抖店清空库存直提升级直接改在桌面 COCO TEST 的
+# stock-direct.js 上(没进仓库源码、没登记待推送、没更新日志),随后发布同步
+# 按仓库内容覆盖测试档,改动被静默抹掉,更新日志也漏了它。
+# 判据:测试档现在的快照 ≠ 上次同步写入后的快照(SYNC_SNAP) ⇒ 期间有人在仓库外动过它。
+# 处理:先整份备份到备份目录并**拒绝覆盖**;确认丢弃才用 DYC_ALLOW_TEST_DRIFT=1。
+drift_guard() {
+  [ -d "$COCO_TEST_DIR" ] || return 0
+  [ -f "$SYNC_SNAP" ] || return 0     # 首次跑还没有基线:本轮同步成功后写入
+
+  local cur="$REPO/.tmp/sync-drift-cur.$$"
+  local src="$REPO/.tmp/sync-drift-src.$$"
+  snapshot_full "$COCO_TEST_DIR" > "$cur" 2>/dev/null || { rm -f "$cur"; return 0; }
+
+  if diff -q "$SYNC_SNAP" "$cur" >/dev/null 2>&1; then
+    rm -f "$cur"
+    return 0
+  fi
+
+  # 测试档内容已经和本次要写入的源一致 → 没有会丢的差异,直接放行
+  snapshot_full "$SRC_DIR" > "$src" 2>/dev/null || true
+  if [ "$SOURCE_MODE" = "worktree" ]; then
+    # 工作树模式不覆盖 update-manifest.json,比对时把它剔除
+    grep -v ' update-manifest.json$' "$src" > "$src.cmp" 2>/dev/null || true
+    grep -v ' update-manifest.json$' "$cur" > "$cur.cmp" 2>/dev/null || true
+    mv -f "$src.cmp" "$src" 2>/dev/null; mv -f "$cur.cmp" "$cur" 2>/dev/null
+  fi
+  if diff -q "$src" "$cur" >/dev/null 2>&1; then
+    rm -f "$cur" "$src"
+    return 0
+  fi
+
+  if [ "$ALLOW_DRIFT" = "1" ]; then
+    echo "  ⚠️ 测试档有仓库之外的改动,但已设 DYC_ALLOW_TEST_DRIFT=1 → 继续覆盖(旧内容会丢)"
+    rm -f "$cur" "$src"
+    return 0
+  fi
+
+  echo "  [✗] 测试档里有【仓库之外的改动】—— 上次同步后被人直接改过:"
+  awk '
+    function clean(s) { sub(/^\*/, "", s); return s }
+    NR==FNR { p = clean($2); b[p] = $1; next }
+    { p = clean($2); c[p] = $1 }
+    END {
+      for (p in c) if (!(p in b))                print "      新增或已偏离基线: " p
+      for (p in b) if (!(p in c))                print "      被删除: " p
+      for (p in b) if ((p in c) && b[p] != c[p]) print "      内容被改: " p
+    }
+  ' "$SYNC_SNAP" "$cur" | LC_ALL=C sort -u | head -30
+
+  local ts bdir f d
+  ts=$(date '+%Y%m%d-%H%M%S')
+  bdir="$DRIFT_BACKUP_ROOT/coco-test-drift-$ts"
+  mkdir -p "$bdir" 2>/dev/null || true
+  for f in $EXT_FILES; do
+    [ -f "$COCO_TEST_DIR/$f" ] && cp -p "$COCO_TEST_DIR/$f" "$bdir/$f" 2>/dev/null
+  done
+  for d in $EXT_DIRS; do
+    [ -d "$COCO_TEST_DIR/$d" ] && cp -rp "$COCO_TEST_DIR/$d" "$bdir/" 2>/dev/null
+  done
+  cp -p "$cur" "$bdir/_snapshot.sha256" 2>/dev/null || true
+  cp -p "$SYNC_SNAP" "$bdir/_baseline.sha256" 2>/dev/null || true
+  rm -f "$cur" "$src"
+
+  echo "      整份测试档已备份到: $bdir"
+  echo "      这些改动没有进仓库源码,直接同步会丢失(2026-12-16 清空库提升级就这样丢过)。"
+  echo "      正确做法:把测试档里的改动搬回仓库工作树 → 提交 → 回收合并 → 再同步。"
+  echo "      确认丢弃测试档里的改动才强制覆盖:DYC_ALLOW_TEST_DRIFT=1 bash scripts/sync-coco-test.sh"
+  return 1
 }
 
 # ---------- 校验两侧一致 ----------
@@ -288,6 +396,9 @@ sync_coco_test() {
     return 1
   fi
 
+  # 0) 覆盖前先查漂移:测试档被仓库之外直接改过 → 备份并拒覆盖(见 drift_guard)
+  drift_guard || return 1
+
   mkdir -p "$COCO_TEST_DIR" || {
     echo "  [✗] 建不出测试档目录：$COCO_TEST_DIR"
     return 1
@@ -330,6 +441,9 @@ sync_coco_test() {
 
   # 4) 同步完必须自证：逐文件 sha256 再比一遍
   check_sync || return 1
+  # 5) 校验通过才记基线:把本次写入后的测试档快照作为下次同步的漂移基线
+  mkdir -p "$REPO/.tmp" 2>/dev/null || true
+  snapshot_full "$COCO_TEST_DIR" > "$SYNC_SNAP" 2>/dev/null || true
   return 0
 }
 
@@ -362,6 +476,10 @@ usage() {
   --from <名字>             同步**未合并的工作树**到测试档（真机验证未合并改动）
   --check --from <名字>     校验测试档是否等于指定工作树
   --status                 只显示测试档现在装的是哪份代码
+
+安全闸：同步只准本脚本写测试档。若发现测试档被仓库之外直接改过（与上次同步后的
+快照不一致），会先把整份测试档备份到 C:/WorkBuddy-backup/DY-COCO/coco-test-drift-<时间>/
+并拒绝覆盖；确认要丢弃这些改动才用环境变量 DYC_ALLOW_TEST_DRIFT=1 强制同步。
 
 工作树名字 = scripts/wt-new.sh 时填的名字，也可直接给绝对路径。
 同步后到浏览器扩展管理页点一次「重新加载」，测到的才是新代码。

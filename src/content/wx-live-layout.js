@@ -157,11 +157,16 @@
   var audienceEl = null, commentEl = null;      // 要互换位置的两张卡
   var audienceHome = null, commentHome = null; // 它们的老家，用于还原
   var host = null, shadow = null, wrapEl = null, segEl = null, pillEl = null;
-  /* 滑块（2026-12-13 用户：三档各有底色，滑动时形变、相互带动）：
-   *   pillLast 记上一次落位，用来判断「真换档才表演」以及拉伸方向/幅度；
+  /* 滑块（2026-12-16 用户令：动画重做为流畅滑动 + 换底色配色）：
+   *   pillLast 记上一次落位（left/width/k），用来判断「同一档重绘不重启动画」、
+   *   以及按压回弹时的位移基准；
    *   pillResize 是窗口尺寸变化时重量的句柄，拆控件时一并摘掉。 */
   var pillLast = null, pillResize = null;
-  var PILL_BG = { A: '#6f7887', B: '#e8442e', C: '#2b2f38' };  // 原生·灰 / 常规·红 / 极简·墨
+  /* 新底色（2026-12-16 用户令：要浅色，不要深黑底）：
+   * 轨道浅冷灰白，滑块三档为浅色块 + 同色系深字（浅底上白字看不清，所以每档自带深色字）：
+   * 原生·淡雾蓝 / 常规·淡珊瑚 / 极简·淡松青，三档底色互不相同。 */
+  var PILL_BG = { A: '#dfe6f0', B: '#ffe0d6', C: '#d2f0e7' };
+  var PILL_FG = { A: '#34465c', B: '#b0381f', C: '#0e6a5b' };  // 选中档的文字色（与底色同色系深版）
   var obs = null, churnTimer = 0, routeTimer = 0, lastHref = '';
   var lastNote = '';
   var lastGate = '';           // findColumns 最近一次「为什么不认」，进诊断报告
@@ -1145,37 +1150,31 @@
       '<style>',
       ':host{all:initial}',
       '.wrap{position:relative;display:flex;align-items:center;',
-      'font:12px/1.4 -apple-system,BlinkMacSystemFont,"Microsoft YaHei",sans-serif;color:#1f2329}',
-      /* —— 三档分段滑块（椭圆胶囊）—— */
-      '.seg{position:relative;display:flex;align-items:stretch;height:32px;padding:2px;box-sizing:border-box;',
-      'background:#e9edf2;border:1px solid #d5dae2;border-radius:16px;',
-      'box-shadow:0 2px 8px rgba(20,25,35,.08);user-select:none;',
+      'font:12px/1.4 -apple-system,BlinkMacSystemFont,"Microsoft YaHei",sans-serif;color:#1f2937}',
+      /* —— 三档分段滑块（浅轨 + 淡彩胶囊，2026-12-16 换浅色配色）—— */
+      '.seg{position:relative;display:flex;align-items:stretch;height:32px;padding:3px;box-sizing:border-box;',
+      'background:#f4f6fa;border:1px solid #c3cddd;border-radius:16px;',
+      'box-shadow:0 4px 12px rgba(15,23,42,.10),inset 0 1px 0 rgba(255,255,255,.9);user-select:none;',
       '-webkit-tap-highlight-color:transparent}',
-      /* 滑块本体（2026-12-13）：绝对定位的胶囊，每档一个底色，移动时拉伸回弹。
-       * 用户令：切换时的方块阴影要消掉 —— pill 不再投影，只留纯色块。 */
-      '.pill{position:absolute;top:2px;left:2px;height:calc(100% - 4px);width:0;border-radius:14px;',
-      'background:#6f7887;pointer-events:none;opacity:0;',
-      'transition:left .42s cubic-bezier(.26,.86,.24,1),width .42s cubic-bezier(.26,.86,.24,1),',
-      'background-color .4s ease,opacity .2s ease;will-change:transform,left,width}',
-      '.pill.stretch{animation:pillStretch .56s cubic-bezier(.25,.9,.3,1)}',
-      '@keyframes pillStretch{0%{transform:scaleX(1)}30%{transform:scaleX(var(--st,1.12))}',
-      '66%{transform:scaleX(.985)}100%{transform:scaleX(1)}}',
+      /* 滑块本体（2026-12-16 用户令：动画重新设计，要流畅）。
+       * 位移改用 transform:translate3d 走合成层，宽度/底色同一时长过渡；
+       * 缓动 cubic-bezier(.22,1,.36,1) = 起步快、后段长尾减速的 ease-out-quint，
+       * 全程不拉伸、不回弹、不途经别档；每一档的底色仍是各自独立色。 */
+      '.pill{position:absolute;top:3px;left:0;height:calc(100% - 6px);width:0;border-radius:13px;',
+      'background:#dfe6f0;pointer-events:none;opacity:0;',
+      'transform:translate3d(0,0,0);will-change:transform,width;',
+      'box-shadow:0 1px 3px rgba(15,23,42,.14),inset 0 0 0 1px rgba(15,23,42,.12);',
+      'transition:transform .3s cubic-bezier(.22,1,.36,1),width .3s cubic-bezier(.22,1,.36,1),',
+      'background-color .3s cubic-bezier(.4,0,.2,1),opacity .18s ease}',
       '.it{position:relative;z-index:1;display:flex;align-items:center;justify-content:center;min-width:44px;padding:0 10px;',
-      'border-radius:14px;cursor:pointer;font-size:11.5px;font-weight:600;color:#5b6472;',
-      'letter-spacing:1px;transition:color .22s ease,background .15s ease;outline:none;',
+      'border-radius:13px;cursor:pointer;font-size:11.5px;font-weight:600;color:#6b7686;line-height:1;white-space:nowrap;',
+      'text-align:center;transition:color .24s cubic-bezier(.4,0,.2,1),background-color .24s ease;outline:none;',
       '-webkit-tap-highlight-color:transparent}',
       /* 点档时浏览器给的焦点框也是方块，一并关掉 */
       '.it:focus,.it:focus-visible,.it:active{outline:none;box-shadow:none}',
-      '.it:hover{color:#1f2329;background:rgba(255,255,255,.55)}',
-      '.it.on{background:transparent;color:#fff;box-shadow:none}',
-      '.it.on:hover{background:transparent;color:#fff}',
-      /* 被滑块擦过的中间档：塌一下再弹回来 */
-      '.it.pass{animation:itPass .5s ease}',
-      '@keyframes itPass{0%{transform:scale(1);background:rgba(31,35,41,0)}',
-      '40%{transform:scale(.95);background:rgba(31,35,41,.14)}100%{transform:scale(1);background:rgba(31,35,41,0)}}',
-      /* 落位的档被顶一下 */
-      '.it.bump{animation:itBump .46s cubic-bezier(.3,.9,.3,1)}',
-      '@keyframes itBump{0%{transform:scale(1)}45%{transform:scale(.966)}100%{transform:scale(1)}}',
+      '.it:hover{color:#1f2937;background:rgba(15,23,42,.05)}',
+      '.it.on{background:transparent;color:var(--on-fg,#1f2937)}',
+      '.it.on:hover{background:transparent;color:var(--on-fg,#1f2937)}',
       '</style>',
       '<div class="wrap" id="wrap">',
       '  <div class="seg" id="seg" role="radiogroup" aria-label="中控台布局">',
@@ -1211,6 +1210,22 @@
       setPreset(it.getAttribute('data-k'));
     });
 
+    /* 按压微反馈（2026-12-16）：按住时滑块轻缩 0.95，松手回弹再滑走。
+     * 只改 transform 的 scale，所以和滑动共用同一条过渡，不另起动画。 */
+    function pressPill(e) {
+      var it = e.target && e.target.closest ? e.target.closest('.it') : null;
+      if (!it || !pillLast) return;
+      setPillTransform(pillLast.left, 0.95);
+    }
+    function releasePill() {
+      if (!pillLast) return;
+      setPillTransform(pillLast.left, 1);
+    }
+    segEl.addEventListener('pointerdown', pressPill);
+    segEl.addEventListener('pointerup', releasePill);
+    segEl.addEventListener('pointercancel', releasePill);
+    segEl.addEventListener('pointerleave', releasePill);
+
     document.body.appendChild(host);
     if (typeof dycOverlayGuard !== 'undefined' && dycOverlayGuard) dycOverlayGuard.bind(host);
     /* 页面缩放 / 视口变化时滑块要跟着重新对位，不能停在老坐标 */
@@ -1221,10 +1236,19 @@
     refreshUI();
   }
 
-  /* ---------- 滑块落位（2026-12-13 用户：三档各有底色，滑动时相互带动） ----------
+  /* ---------- 滑块落位（2026-12-16 用户令：动画重新做流畅 + 换底色） ----------
    *   · k 为空 ⇒ 控件在、但还没接管三列（三档都不亮），滑块先隐掉；
-   *   · 真换档才表演：按距离拉伸 → 途经的档依次塌陷 → 落位回弹 → 目标被顶一下；
-   *   · 同一档重绘（churn 每 300ms 会刷一次 UI）只静默对齐，不许反复抽搐。 */
+   *   · 位移用 transform:translate3d（元素贴 left:0，位置全交给合成层），
+   *     宽度与底色同一 300ms 缓动跟走，观感是「一口气滑到位、末尾慢慢收住」；
+   *   · 同一档重绘（churn 每 300ms 会刷一次 UI）不重写样式，避免动画被打断；
+   *   · 换档前按住目标档（pointerdown）时滑块轻缩到 0.95，松手回弹后滑出，
+   *     点下去有回应、不拖泥带水。 */
+  function setPillTransform(x, scale) {
+    if (!pillEl) return;
+    pillEl.style.transform = 'translate3d(' + x + 'px,0,0)' +
+      (scale && scale !== 1 ? ' scale(' + scale + ')' : '');
+  }
+
   function placePill(k, allowAnim) {
     if (!pillEl || !segEl) return;
     var its = segEl.querySelectorAll('.it');
@@ -1236,59 +1260,24 @@
 
     var left = target.offsetLeft || 0;
     var width = target.offsetWidth || 0;
-    var moved = !!(allowAnim && pillLast && pillLast.k !== k);
-    var dirRight = pillLast ? (left > pillLast.left) : true;
-    var dist = pillLast ? Math.abs(left - pillLast.left) : 0;
+    var bg = PILL_BG[k] || PILL_BG.A;
+    try { segEl.style.setProperty('--on-fg', PILL_FG[k] || PILL_FG.A); } catch (e) { /* ignore */ }
 
-    if (moved) {
-      pillEl.style.setProperty('--st', (1 + Math.min(dist / 260, 0.18)).toFixed(3));
-      pillEl.style.transformOrigin = dirRight ? 'left center' : 'right center';
-      pillEl.classList.remove('stretch');
-      void pillEl.offsetWidth;
-      pillEl.classList.add('stretch');
-      passItems(its, k);
-      setTimeout(function () { bumpItem(target); }, 340);
+    /* 已经稳稳停在这一档：重绘不碰样式，正在滑的过渡不被打断 */
+    if (allowAnim && pillLast && pillLast.k === k &&
+        Math.abs(pillLast.left - left) < 0.5 && Math.abs(pillLast.width - width) < 0.5 &&
+        pillEl.style.opacity === '1') {
+      return;
     }
 
     if (!allowAnim) pillEl.style.transition = 'none';
-    pillEl.style.left = left + 'px';
+    setPillTransform(left, 1);
     pillEl.style.width = width + 'px';
-    pillEl.style.backgroundColor = PILL_BG[k] || PILL_BG.A;
+    pillEl.style.backgroundColor = bg;
     pillEl.style.opacity = '1';
     if (!allowAnim) { void pillEl.offsetWidth; pillEl.style.transition = ''; }
 
     pillLast = { left: left, width: width, k: k };
-  }
-
-  /** 滑块从旧档滑到新档，途经的档依次塌一下再弹起 */
-  function passItems(its, k) {
-    var from = -1, to = -1;
-    for (var i = 0; i < its.length; i++) {
-      var key = its[i].getAttribute('data-k');
-      if (pillLast && key === pillLast.k) from = i;
-      if (key === k) to = i;
-    }
-    if (from < 0 || to < 0) return;
-    var step = to > from ? 1 : -1;
-    for (var j = from + step; j !== to; j += step) {
-      (function (el, delay) {
-        setTimeout(function () {
-          el.classList.remove('pass');
-          void el.offsetWidth;
-          el.classList.add('pass');
-          setTimeout(function () { el.classList.remove('pass'); }, 520);
-        }, delay);
-      })(its[j], Math.abs(j - from) * 82);
-    }
-  }
-
-  /** 滑块落位时把目标档顶一下 */
-  function bumpItem(el) {
-    if (!el) return;
-    el.classList.remove('bump');
-    void el.offsetWidth;
-    el.classList.add('bump');
-    setTimeout(function () { el.classList.remove('bump'); }, 480);
   }
 
   function refreshUI() {

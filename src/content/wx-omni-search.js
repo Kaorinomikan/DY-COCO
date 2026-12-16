@@ -108,6 +108,14 @@
   var PASTE_BTN_ID = 'dyc-wxcartpaste-btn';
   /* 三控件共享的顶栏集群容器（靠左排，结束直播按钮留在最右） */
   var CLUSTER_ID = 'dyc-wx-tb-cluster';
+  /* 在售页头部筛选栏（.body-action-area）的护栏标记（2026-12-16 真机诊断）：
+   * 该栏 .body-action-area > .title + .action 是 flex；.action 吃掉 95% 宽后
+   * .title 里的「在架商品 / 展示待播商品」被压成竖排，.action 里「设置 / 批量删除」
+   * 又被压成单字竖排、整张卡片被撑到 1526（视口只有 1707−272=1435，右侧按钮被切）。
+   * 我们的「粘贴加车」也在这条 .action 里。这里只打一个属性标记，样式全写进
+   * 注入的 <style>：标题与文字链接禁止收缩折行、.action 回到流动布局并允许换行。 */
+  var HEAD_ATTR = 'data-dyc-wx-head';
+  var markedHead = null;
 
   function ensureCluster(host, danger) {
     var w = null;
@@ -126,8 +134,47 @@
       try { w.parentNode.removeChild(w); } catch (e) { /* 忽略 */ }
     }
   }
-  var BAR_PLACEHOLDER = '款号/商品ID/关键词/价格';
-  var TB_PLACEHOLDER = '款号/商品ID/关键词/价格';
+
+  /* 头部筛选栏护栏：只给 .body-action-area 打标记，样式见 barStyleText */
+  function syncHeadGuard() {
+    try {
+      /* 顶栏模式（中控台 / 在售页表头槽位）没有 .body-action-area 护栏可打：
+       * 直接返回，别让心跳每 800ms 做一次全页深查（2026-12-16 修卡）。 */
+      if (!isOnsaleNow()) { releaseHeadGuard(); return; }
+      /* 旧标记若已脱离页面（平台整块重渲染换了节点）就忘掉 */
+      if (markedHead && (!markedHead.isConnected || !markedHead.hasAttribute(HEAD_ATTR))) {
+        markedHead = null;
+      }
+      var head = null;
+      var row = bar && bar.isConnected ? bar.parentElement : null;
+      var cont = row && row.parentElement;
+      var kids = cont && cont.children ? cont.children : [];
+      for (var i = 0; i < kids.length; i++) {
+        var c = kids[i];
+        if (c && c.classList && c.classList.contains('body-action-area')) { head = c; break; }
+      }
+      /* 搜索条搬进表头槽位后，bar 已不在 .body-action-area 的兄弟链上：
+         全页补找那一栏（排除自家节点） */
+      if (!head) {
+        var cands = cachedQueryAll('.body-action-area');
+        for (var j = 0; j < cands.length; j++) {
+          if (cands[j] && visible(cands[j]) && !isOwn(cands[j])) { head = cands[j]; break; }
+        }
+      }
+      if (!head) return;
+      if (head.getAttribute(HEAD_ATTR) !== '1') head.setAttribute(HEAD_ATTR, '1');
+      markedHead = head;
+    } catch (e) { /* 护栏失败只影响观感，不拦功能 */ }
+  }
+
+  function releaseHeadGuard() {
+    try {
+      if (markedHead && markedHead.removeAttribute) markedHead.removeAttribute(HEAD_ATTR);
+    } catch (e) { /* 忽略 */ }
+    markedHead = null;
+  }
+  var BAR_PLACEHOLDER = '款号/商品ID/关键词';
+  var TB_PLACEHOLDER = '款号/商品ID/关键词';
 
   var ROW_SEL = '.table-row-wrap';
   var TITLE_SEL = '.textoverflow-popover-wrap';
@@ -208,6 +255,9 @@
   var LIVE_BUILD_RE = /^\/platform\/live\/liveBuild(?:\/|[?#]|$)/;
   function isLiveBuild() {
     try { return LIVE_BUILD_RE.test(location.pathname); } catch (e) { return false; }
+  }
+  function isOnsaleNow() {
+    try { return ONSALE_RE.test(location.pathname); } catch (e) { return false; }
   }
   function onPage() {
     try {
@@ -323,6 +373,20 @@
     }
     var out = [];
     var list = roots(force);
+    for (var i = 0; i < list.length; i++) {
+      var got;
+      try { got = list[i].querySelectorAll(sel); } catch (e2) { continue; }
+      for (var j = 0; j < got.length; j++) out.push(got[j]);
+    }
+    return out;
+  }
+
+  /** 只查本地缓存的根，绝不因「没命中」触发全页重收根：
+   *  心跳 800ms 跑一次「有没有弹窗 / 有没有表头护栏」时用它。
+   *  （2026-12-16 修卡：此前 modalOpen 传 force=true，每拍全量扫 7000 节点两次。） */
+  function cachedQueryAll(sel) {
+    var out = [];
+    var list = roots(false);
     for (var i = 0; i < list.length; i++) {
       var got;
       try { got = list[i].querySelectorAll(sel); } catch (e2) { continue; }
@@ -462,9 +526,36 @@
       '  color: #1f2329; background-color: transparent;',
       '}',
       '#' + INP_ID + '::placeholder{ color: #9aa1ab; }',
-      /* 三控件共享集群：靠左排，结束直播按钮留在最右 */
+      /* 三控件共享集群：靠左排，结束直播按钮留在最右。
+         右侧 12px 内边距是固定「断口」：集群靠 margin-right:auto 顶开结束直播，
+         行里一挤时 auto 会缩成 0，内边距不随 auto 消失，最少留 12px（2026-12-16）。 */
       '#' + CLUSTER_ID + '{',
       '  display: inline-flex; align-items: center; gap: 8px; margin-right: auto; flex: 0 0 auto;',
+      '  padding-right: 12px;',
+      '}',
+      /* 在售页头部筛选栏护栏（2026-12-16 真机诊断）：.body-action-area 的
+       * .title / .action 被平台样式吃成 min-content 导致汉字逐字竖排、卡片被撑宽。
+       * 只作用于打了 HEAD_ATTR 的容器（由 syncHeadGuard 按结构打标）：
+       * 标题与「设置 / 批量删除」这类文字链接恢复自然宽、禁止折行；
+       * .action 回到可流动布局并允许整组换行，宁可变两行也不把字压竖。 */
+      '[' + HEAD_ATTR + ']{',
+      '  flex-wrap: wrap !important; row-gap: 8px !important;',
+      '}',
+      '[' + HEAD_ATTR + '] > .title{',
+      '  flex: 0 0 auto !important; width: auto !important; max-width: none !important;',
+      '}',
+      '[' + HEAD_ATTR + '] > .title > *{',
+      '  flex: 0 0 auto !important; width: auto !important; max-width: none !important;',
+      '  white-space: nowrap !important; word-break: keep-all !important;',
+      '}',
+      '[' + HEAD_ATTR + '] > .action{',
+      '  flex: 1 1 auto !important; width: auto !important; min-width: 0 !important;',
+      '  padding-left: 0 !important; padding-right: 0 !important;',
+      '  justify-content: flex-end !important; flex-wrap: wrap !important; row-gap: 8px !important;',
+      '}',
+      '[' + HEAD_ATTR + '] > .action > .action-link{',
+      '  flex: 0 0 auto !important; width: auto !important; max-width: none !important;',
+      '  white-space: nowrap !important; word-break: keep-all !important;',
       '}',
       /* 中控台顶栏模式：收窄输入框与按钮高度，跟结束直播按钮同一行居中 */
       '#' + BAR_ID + '.' + TB_CLASS + '{',
@@ -521,30 +612,41 @@
        * 抖店那条的顺序（src/live/search.js buildPill）：
        *   [‹][›] 计数 [输入框 内含「清空」] [🔍 全能搜索]
        * 这里照搬，只多了最右的 ×（收起；抖店靠点界外收）。
-       * 原「转发平台搜索」的 🔍 圆钮不搬 —— 本功能明确不走平台搜索。 */
+       * 原「转发平台搜索」的 🔍 圆钮不搬 —— 本功能明确不走平台搜索。
+       *
+       * ★ 2026-12-16 用户报「展开和关闭都很卡」：旧版直接过渡 width / height，
+       *   宽高是布局属性，每帧都要让这颗 fixed 胶囊重新布局 + 重绘；这页是
+       *   wujie 阴影树里七千多节点的大中控台，260ms 过渡里掉帧非常明显。
+       *   现在外盒始终保持 520×46（内容一次排好、不再逐帧重排），
+       *   只让 ::before 背景层用 transform: scale() 从 52.8 圆撑成胶囊：
+       *   transform / opacity 都由合成层完成，不再触发布局，展开收起都跟手。
+       *   （scale 起点 = 52.8/520 与 52.8/46；外盒透明时不可见不可点。） */
       '#' + PILL_ID + '{',
       '  position: fixed; left: 50%; top: calc(100vh - ' + FAB_CENTER_BOTTOM + 'px);',
       '  transform: translate(-50%,-50%);',
-      '  width: 52.8px; height: 52.8px; box-sizing: border-box; padding: 0 14px;',
-      '  border-radius: 999px; background: #fff; border: .5px solid rgba(0,0,0,.25);',
-      '  box-shadow: 0 2px 8px rgba(0,0,0,.18); overflow: hidden;',
+      '  width: ' + PILL_W + '; max-width: calc(100vw - 24px); height: 46px;',
+      '  box-sizing: border-box; padding: 0 14px; border-radius: 999px;',
       '  display: flex; align-items: center;',
       '  font: 12px/1 "PingFang SC","Microsoft YaHei",sans-serif;',
       '  opacity: 0; pointer-events: none; z-index: 2147482004;',
-      /* 展开 / 收起只走一条时间轴（2026-12-10 用户：“上一个动画没做完，
-       * 下一个动画就突兀地出来了”）：
-       *   · 宽、高用同一条 cubic-bezier，起止同刻，不会一个先到一个后到；
-       *   · 里面的内容晚 100ms 淡入 —— 盒子先撑开、内容再出现，
-       *     不会挤在 52.8 的小圆里一闪而过；
-       *   · 收起时内容立刻淡出（无延迟、120ms），盒子随后缩回圆，
-       *     顺序永远是「内容先走、盒子后收」，两条动画不互相打断。 */
-      '  transition: width .26s cubic-bezier(.4,0,.2,1),',
-      '    height .26s cubic-bezier(.4,0,.2,1), opacity .16s ease-out;',
+      '  transition: opacity .16s ease-out;',
       '}',
-      '#' + PILL_ID + ' > *{ opacity: 0; transition: opacity .12s ease-out; }',
-      '#' + PILL_ID + '.dyc-wx-omni-open{',
-      '  width: ' + PILL_W + '; max-width: calc(100vw - 24px); height: 46px; opacity: 1; pointer-events: auto;',
+      '#' + PILL_ID + '::before{',
+      '  content: ""; position: absolute; inset: 0;',
+      /* 起点圆角取 260px/23px（椭圆）而不是 23px：再经 scale(.1015,1.1478)
+       * 压回去正好是 52.8×52.8 的正圆；展开时圆角同步过渡到 23px/23px，
+       * 终点就是标准胶囊两端的半圆，不会中途变形成“竖筒”。 */
+      '  border-radius: 260px / 23px;',
+      '  background: #fff; border: .5px solid rgba(0,0,0,.25);',
+      '  box-shadow: 0 2px 8px rgba(0,0,0,.18);',
+      '  transform: scale(.1015,1.1478); transform-origin: 50% 50%;',
+      '  transition: transform .26s cubic-bezier(.4,0,.2,1),',
+      '    border-radius .26s cubic-bezier(.4,0,.2,1);',
+      '  will-change: transform; pointer-events: none;',
       '}',
+      '#' + PILL_ID + ' > *{ position: relative; z-index: 1; opacity: 0; transition: opacity .12s ease-out; }',
+      '#' + PILL_ID + '.dyc-wx-omni-open{ opacity: 1; pointer-events: auto; }',
+      '#' + PILL_ID + '.dyc-wx-omni-open::before{ transform: scale(1,1); border-radius: 23px / 23px; }',
       '#' + PILL_ID + '.dyc-wx-omni-open > *{ opacity: 1; transition: opacity .2s ease .10s; }',
       '.' + 'dyc-wx-omni-inner{',
       '  display: flex; align-items: center; gap: 8px; width: 100%; min-width: 0;',
@@ -1274,7 +1376,7 @@
     inp.id = PILL_INP_ID;
     inp.type = 'text';
     inp.setAttribute(SKIP, '1');
-    inp.setAttribute('placeholder', '款号/商品ID/关键词/价格');
+    inp.setAttribute('placeholder', '款号/商品ID/关键词');
     inp.setAttribute('autocomplete', 'off');
     inp.addEventListener('input', function () { onTyping(inp); });
     inp.addEventListener('keydown', function (e) {
@@ -1548,8 +1650,43 @@
     return true;
   }
 
+  /* 在售页表头槽位（2026-12-16 用户定：这一排控件放到表头中间空白区）。
+     槽位由定位脚本暴露的 window.dycWxHeadRail 建/更新；这里只负责把搜索条
+     放进槽位最左（定位盒在它后面，循环讲解贴片绝对定位跟定位盒右缘 +12）。
+     表头还没渲染或宽度排不下 → 返回 false，照旧走搜索框右侧内嵌。 */
+  function placeInHeadRail() {
+    if (!isOnsaleNow()) return false;
+    var H = window.dycWxHeadRail;
+    if (!H || typeof H.ensure !== 'function') return false;
+    var rail = null;
+    try { rail = H.ensure(); } catch (e0) { rail = null; }
+    if (!rail) return false;
+    bar.classList.remove(TB_CLASS);
+    if (inputEl) inputEl.placeholder = BAR_PLACEHOLDER;
+    bar.style.display = 'inline-flex';
+    bar.style.verticalAlign = 'middle';
+    bar.style.margin = '0';
+    bar.style.pointerEvents = 'auto';
+    if (bar.parentNode !== rail) {
+      releaseNeighbor();                    // 旧行里给兄弟加的 margin-left:auto 先还回去
+      var loc = null;
+      try { loc = rail.querySelector('#' + LOCATE_ID); } catch (e1) { loc = null; }
+      try { rail.insertBefore(bar, (loc && loc.parentNode === rail) ? loc : null); } catch (e2) { return false; }
+    }
+    ensureBarStyle(rootOf(rail));
+    return true;
+  }
+
   function placeInline() {
-    if (!bar || !anchorEl || !anchorEl.isConnected) return false;
+    if (!bar) return false;
+
+    /* 在售页：优先进表头中间空白区（不依赖原生搜索框还在不在） */
+    if (placeInHeadRail()) return true;
+
+    if (!anchorEl || !anchorEl.isConnected) return false;
+    /* 从表头槽位退回旧行时，把槽位模式写的行内样式还原，交还给样式表 */
+    bar.style.margin = '';
+    bar.style.pointerEvents = '';
 
     /* 顶栏模式标记：紧凑尺寸 + 短占位；在售页摘掉标记、恢复原占位 */
     var tbMode = !!(anchorBtn && anchorBtn.isConnected);
@@ -1655,8 +1792,15 @@
     cy = Math.max(40, Math.min(cy, vh - 40)); // 极端矮窗口不至于跑出屏幕
     var left = Math.round(vw / 2) + 'px';     // 横向：视口居中，不贴右边那颗钮
     var top = Math.round(cy) + 'px';
-    if (fab) { fab.style.left = left; fab.style.top = top; }
-    if (pill) { pill.style.left = left; pill.style.top = top; }
+    /* 值没变就不写 style：心跳每 800ms 写一次相同的 left/top 会让两颗
+     * fixed 节点反复标脏，正好叠在展开 / 收起动画上抢帧（2026-12-16 修卡）。 */
+    function place(el) {
+      if (!el) return;
+      if (el.style.left !== left) el.style.left = left;
+      if (el.style.top !== top) el.style.top = top;
+    }
+    place(fab);
+    place(pill);
   }
 
   /** 展开胶囊。opt.focus === false 时**不抢光标**（搜索后自动展开用：
@@ -1706,7 +1850,7 @@
 
   function modalOpen() {
     var list;
-    try { list = deepQueryAll(MODAL_SEL, true); } catch (e) { return false; }
+    try { list = cachedQueryAll(MODAL_SEL); } catch (e) { return false; }
     for (var i = 0; i < list.length; i++) {
       var el = list[i];
       if (!el || isOwn(el)) continue;
@@ -1883,7 +2027,7 @@
   }
 
   function mount() {
-    if (bar && bar.isConnected) { placeInline(); return true; }
+    if (bar && bar.isConnected) { placeInline(); syncHeadGuard(); return true; }
     if (!anchorEl || !anchorEl.isConnected) {
       var found = findAnchor();
       if (!found) return false;
@@ -1898,6 +2042,7 @@
       bar = null; inputEl = null; btn = null; barClr = null;
       return false;
     }
+    syncHeadGuard();
     /* 浮岛与胶囊一次建好挂上：胶囊默认 opacity:0 + pointer-events:none，
        不占位、不吃点击；计数元素也就一直存在，随时能更新。 */
     if (!pill) pill = buildPill();
@@ -1919,6 +2064,7 @@
   function unmount() {
     closePill();
     clearAll();
+    releaseHeadGuard();
     releaseNeighbor();        // 把给平台兄弟加的 margin-left 还回去
     if (typingTimer) { clearTimeout(typingTimer); typingTimer = 0; }
     if (mutObs) { try { mutObs.disconnect(); } catch (e) { /* 忽略 */ } mutObs = null; }
@@ -1926,6 +2072,7 @@
       var cluster = bar.parentNode;
       try { bar.parentNode.removeChild(bar); } catch (e) { /* 忽略 */ }
       dropClusterIfEmpty(cluster);
+      try { if (window.dycWxHeadRail && window.dycWxHeadRail.sweep) window.dycWxHeadRail.sweep(); } catch (eSw) { /* 忽略 */ }
     }
     bar = null; inputEl = null;
     if (pill && pill.parentNode) pill.parentNode.removeChild(pill);
@@ -1990,6 +2137,7 @@
       }
     } else {
       placeInline();
+      syncHeadGuard();
       syncFabPos();                          // 只跟视口尺寸走（缩窗口 / 内嵌条重排），不看滚钮
       syncOverlay();
     }
@@ -2048,6 +2196,7 @@
       info.anchor = a ? a.via : null;
       info.how = lastHow;
       info.barRect = bar && bar.isConnected ? rectOf(bar) : null;
+      info.headGuard = !!(markedHead && markedHead.isConnected);
       if (a && a.btn) info.btnRect = rectOf(a.btn);
       var chain = (a && a.chain) || anchorChain;
       if (chain) {

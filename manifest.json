@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "可可助手",
-  "version": "26.12.16.2",
+  "version": "26.12.16.3",
   "description": "抖音抖店、微信小店、中控台小助手",
   "permissions": [
     "storage",
@@ -389,7 +389,9 @@
         "src/content/wx-cart-paste.js",
         "src/live/wx-auto-loop.js",
         "src/content/wx-onsale-name-wrap.js",
+        "src/content/wx-hide-end-live.js",
         "src/live/wx-live-reply.js",
+        "src/content/wx-top-row.js",
         "src/content/wx-stock.js"
       ],
       "css": [

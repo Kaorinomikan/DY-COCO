@@ -959,7 +959,8 @@
       group = document.createElement('div');
       group.setAttribute(ATTR_GROUP, '1');
       // 固定尺寸、不随页面缩放：all:initial 隔离平台样式，宽高只由按钮决定
-      // 层级压过页面内容、低于扩展自己的状态条 / 调试面板（2147483646 / 47）
+      // 层级压过页面内容、低于扩展自己的消息盒子 / 调试面板 / 确认弹窗
+      // （2147483645 / 2147483646 / 2147483647）
       group.style.cssText = 'all:initial;position:absolute;display:inline-flex;'
         + 'align-items:center;gap:4px;z-index:2147482000;pointer-events:auto;';
       group.__dycName = nameEl;

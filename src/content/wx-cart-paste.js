@@ -486,9 +486,11 @@
       explainFail: explainFail,
       searchAddAllowed: searchAddAllowed,
       placementOk: placementOk,
+      placementOkRight: placementOkRight,
       sameRowRect: sameRowRect,
       findAnchors: findAnchors,
-      dangerBtn: dangerBtn,
+      readToolLook: readToolLook,
+      applyToolLook: applyToolLook,
       isLiveBuild: isLiveBuild,
       addGoodsCandidates: addGoodsCandidates,
       rowSetButton: rowSetButton,
@@ -749,14 +751,28 @@
     '  font-size: 13px; line-height: 30px; white-space: nowrap; cursor: pointer;',
     '  font-family: "PingFang SC","Microsoft YaHei",sans-serif;',
     '}',
-    /* 三控件共享集群：靠左排，结束直播按钮留在最右 */
+    /* 三控件共享集群：靠左排，结束直播按钮留在最右。
+       右侧 12px 内边距是固定「断口」：集群靠 margin-right:auto 顶开结束直播，
+       行里一挤（循环讲解贴片挂上后实测）auto 会缩成 0，加车就贴到结束直播上
+       （2026-12-16 用户截图零间距）。内边距不随 auto 消失，最少留 12px。 */
     '#' + CLUSTER_ID + '{',
     '  display: inline-flex; align-items: center; gap: 8px; margin-right: auto; flex: 0 0 auto;',
+    '  padding-right: 12px;',
     '}',
-    /* 中控台顶栏模式：跟搜索条 / 定位盒同一套紧凑高度 */
+    /* 中控台顶栏模式（旧挂点保留）：跟搜索条 / 定位盒同一套紧凑高度 */
     '#' + BTN_ID + '.dyc-wx-tb{',
     '  width: auto; min-width: 96px; max-width: none; height: 36px; padding: 0 12px;',
     '  margin: 0; line-height: 34px; align-self: center;',
+    '}',
+    /* 中控台小黄车工具栏模式（2026-12-16 用户定）：插在「添加商品」右边、当原生按钮的
+     * 同行兄弟，后面的原生按钮自然右移。圆角 / 高度 / 右边距按锚点计算样式现量抄过来
+     * （--dyc-wxcart-tool-* 由 applyToolLook 写在内联变量里），弧度跟左右邻钮一致不出戏。 */
+    '#' + BTN_ID + '.dyc-wx-tool{',
+    '  width: auto; min-width: 96px; max-width: none;',
+    '  height: var(--dyc-wxcart-tool-h, 40px); padding: 0 12px;',
+    '  margin: 0 var(--dyc-wxcart-tool-mr, 0px) 0 0;',
+    '  border-radius: var(--dyc-wxcart-tool-radius, 4px);',
+    '  line-height: 1; align-self: center; vertical-align: middle;',
     '}',
     '#' + BTN_ID + ':hover{ background: #f0faf4; }',
     '#' + BTN_ID + ':active{ background: #e2f5ea; }',
@@ -836,6 +852,22 @@
     return true;
   }
 
+  /**
+   * 挂点几何校验（右侧版 · 2026-12-16 中控台小黄车工具栏）：
+   * 必须跟「添加商品」同一行、紧贴其右侧（按钮在锚点右边），整颗在车卡与视口内。
+   */
+  function placementOkRight(b, a, card, vw) {
+    if (!b || !a) return false;
+    if (!(b.width > 0 && b.height > 0)) return false;
+    if (!sameRowRect(b, a)) return false;
+    if (b.left < a.right - 2) return false;            // 必须在锚点右边
+    if (b.left - a.right > 120) return false;          // 离太远也是跑偏（正常 0~16px 间距）
+    if (b.height > 60) return false;
+    if (card && (b.left < card.left - 2 || b.right > card.right + 2)) return false;
+    if (b.left < -1 || (vw > 0 && b.right > vw + 1)) return false;
+    return true;
+  }
+
   function describe(el) {
     try {
       if (!el) return '';
@@ -866,17 +898,6 @@
       }
     } catch (e) { /* 用原元素 */ }
     return host;
-  }
-
-  /** 中控台「结束直播」按钮（顶栏集群的最右锚点） */
-  function dangerBtn() {
-    var btns = deepQueryAll('button[class*="lc-basic-info__btn"]');
-    for (var i = 0; i < btns.length; i++) {
-      var b = btns[i];
-      if (isOwn(b) || !visible(b)) continue;
-      if (/--danger/.test(String(b.className || ''))) return b;
-    }
-    return null;
   }
 
   function isLiveBuild() {
@@ -936,7 +957,9 @@
     var cls = String(el.className || '');
     if (tag === 'button') s += 6;
     if (/weui-desktop-btn/.test(cls)) s += 4;
+    if (/ec-tool-item/.test(cls)) s += 4;   // 视频号中控台小黄车工具栏按钮
     if (/primary/i.test(cls)) s += 2;
+    if (cardOf(el)) s += 2;                 // 在车卡里的那枚更像真入口
     if (rowSetButton(el, 400)) s += 4;
     return s;
   }
@@ -965,14 +988,10 @@
    *   ② 没「设置」→ 插到「添加商品」左边，仍在工具栏那一行。
    */
   function findAnchors() {
-    /* 中控台 liveBuild：工具栏「添加商品」在下方另起一行，按钮直接挂顶栏结束直播左边 */
-    if (isLiveBuild()) {
-      var d = dangerBtn();
-      return d ? [d] : [];
-    }
     var out = [];
     var cands = addGoodsCandidates();
     if (!cands.length) {
+      if (isLiveBuild()) return out;       // 中控台只认「添加商品」（不再退回别处）
       var fb = toolbarSetFallback();
       if (fb) out.push(fb);
       return out;
@@ -983,8 +1002,48 @@
       var sc = anchorScore(cands[i]);
       if (sc > bestScore) { bestScore = sc; best = cands[i]; }
     }
+    if (isLiveBuild()) {
+      /* 2026-12-16 用户令：中控台「粘贴加车」插到小黄车工具栏【添加商品】右边，
+       * 其他原生按钮（搜索 / 待播商品 / 优惠券 / 分类…）自然往右排。 */
+      if (best) out.push(best);
+      return out;
+    }
     out.push(rowSetButton(best, 400) || best);
     return out;
+  }
+
+  /** 读锚点按钮的外观参数（纯读取）：圆角是用户明确点名的「弧度跟左右邻钮一致」，
+   *  高度与右外边距一并抄，保证插进工具栏后与原生按钮同高、同间距。 */
+  function readToolLook(anchor) {
+    var out = { radius: '', height: '', marginRight: '' };
+    if (!anchor) return out;
+    try {
+      var doc = anchor.ownerDocument || document;
+      var w = doc.defaultView || window;
+      var cs = w.getComputedStyle(anchor);
+      if (!cs) return out;
+      var radius = String(cs.borderRadius || '').trim();
+      if (radius) out.radius = radius;
+      var h = String(cs.height || '').trim();
+      if (/^\d+(?:\.\d+)?px$/.test(h)) out.height = h;
+      var mr = String(cs.marginRight || '').trim();
+      if (/^-?\d+(?:\.\d+)?px$/.test(mr)) out.marginRight = mr;
+    } catch (e) { /* 量不到就用样式表默认值 */ }
+    return out;
+  }
+
+  /** 把锚点外观参数写到我们的按钮上（内联 CSS 变量 + `.dyc-wx-tool` 规则消费） */
+  function applyToolLook(anchor) {
+    if (!btn || !anchor) return;
+    var look = readToolLook(anchor);
+    try {
+      btn.style.removeProperty('--dyc-wxcart-tool-radius');
+      btn.style.removeProperty('--dyc-wxcart-tool-h');
+      btn.style.removeProperty('--dyc-wxcart-tool-mr');
+      if (look.radius) btn.style.setProperty('--dyc-wxcart-tool-radius', look.radius);
+      if (look.height) btn.style.setProperty('--dyc-wxcart-tool-h', look.height);
+      if (look.marginRight) btn.style.setProperty('--dyc-wxcart-tool-mr', look.marginRight);
+    } catch (e) { /* 忽略 */ }
   }
 
   function buildButton() {
@@ -1636,22 +1695,10 @@
     if (btn && btn.parentNode) {
       var gone = btn.parentNode;
       try { btn.parentNode.removeChild(btn); } catch (e0) { /* 已不在 */ }
-      if (isLiveBuild()) dropClusterIfEmpty(gone);
+      if (gone && gone.id === CLUSTER_ID) dropClusterIfEmpty(gone);
     }
     btn = null;
     mountInfo.placed = false;
-  }
-
-  function ensureCluster(host, danger) {
-    var w = null;
-    try { w = host.querySelector('#' + CLUSTER_ID); } catch (e) { w = null; }
-    if (!w) {
-      w = document.createElement('div');
-      w.id = CLUSTER_ID;
-      w.className = 'dyc-wx-tb-cluster';
-      try { host.insertBefore(w, danger); } catch (e0) { return null; }
-    }
-    return w;
   }
 
   function dropClusterIfEmpty(w) {
@@ -1660,17 +1707,24 @@
     }
   }
 
-  /** 插到锚点左边 → 补样式 → 量一遍几何；不过就摘掉，换下一个候选 */
+  /** 插到锚点（中控台：添加商品右边；在售页：设置左边）→ 补样式 → 量几何；不过就摘掉 */
   function mountAt(anchor) {
     if (!btn) btn = buildButton();
     var parent = anchor && anchor.parentNode;
     if (!parent) return false;
-    btn.classList.toggle('dyc-wx-tb', isLiveBuild());
-    if (isLiveBuild()) {
-      var cluster = ensureCluster(parent, anchor);
-      if (!cluster) return false;
-      try { cluster.appendChild(btn); } catch (e) { dropClusterIfEmpty(cluster); return false; }
+    var live = isLiveBuild();
+    if (live) {
+      btn.classList.remove('dyc-wx-tb');
+      btn.classList.add('dyc-wx-tool');
+      applyToolLook(anchor);
+      /* 插成「添加商品」的下一个兄弟：后面的原生按钮留在原位、按文档流自然右移 */
+      try {
+        if (anchor.nextSibling) parent.insertBefore(btn, anchor.nextSibling);
+        else parent.appendChild(btn);
+      } catch (e) { return false; }
     } else {
+      btn.classList.remove('dyc-wx-tool');
+      btn.classList.remove('dyc-wx-tb');
       try { parent.insertBefore(btn, anchor); } catch (e) { return false; }
     }
     // 样式要跟着按钮进同一棵树：按钮在 shadowRoot 里时，head 里的样式管不到它
@@ -1682,14 +1736,15 @@
       var b = btn.getBoundingClientRect();
       var a = anchor.getBoundingClientRect();
       var card = cardOf(anchor);
-      ok = placementOk(b, a, card ? card.getBoundingClientRect() : null, window.innerWidth);
+      var cardRect = card ? card.getBoundingClientRect() : null;
+      ok = live ? placementOkRight(b, a, cardRect, window.innerWidth)
+        : placementOk(b, a, cardRect, window.innerWidth);
       note = describe(anchor) + ' @' + Math.round(a.left) + ',' + Math.round(a.top)
         + ' → 钮 ' + Math.round(b.left) + ',' + Math.round(b.top)
         + ' ' + Math.round(b.width) + '×' + Math.round(b.height);
     } catch (e2) { ok = false; }
     if (!ok) {
       try { parent.removeChild(btn); } catch (e3) { /* 已不在 */ }
-      if (isLiveBuild()) dropClusterIfEmpty(parent);
       mountInfo.note = '挂点校验不过：' + (note || describe(anchor));
       return false;
     }

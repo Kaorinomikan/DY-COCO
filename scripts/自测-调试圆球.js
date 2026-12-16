@@ -11,7 +11,8 @@
  *   ① 圆球的尺寸 / 贴边 / 悬停动效 / 待机静止;
  *   ② 面板固定在左中线,与消息盒子彻底解耦(不得复活拖动与盒子联动);
  *   ③ 开合动效走「左侧横向」而非纵向;
- *   ④ 三条收起路径:点面板外(mousedown 判外)、Esc、「收起」按钮。
+ *   ④ 三条收起路径:点面板外(mousedown 判外)、Esc、「收起」按钮;
+ *   ⑤ 层级:调试面板 / 圆球高于消息盒子,低于确认弹窗(2026-12-16 用户定).
  * 全页层面的真实挂载行为见 `自测-全页消息调试.js`。
  *
  * 跑法:node scripts/自测-调试圆球.js
@@ -45,6 +46,8 @@ function sliceFn(src, name) {
 
 const BALL_CSS = (SRC.match(/var BALL_CSS = `([^]*?)`;/) || [])[1] || '';
 const PANEL_CSS = (SRC.match(/var CSS = `([^]*?)`;/) || [])[1] || '';
+const MSGBOX_CSS = fs.readFileSync(path.join(ROOT, 'src/content/msgbox.css'), 'utf8');
+const STYLE_CSS = fs.readFileSync(path.join(ROOT, 'src/content/style.css'), 'utf8');
 
 /* ============ 一、圆球外形与位置 ============ */
 
@@ -120,6 +123,16 @@ ok('球是 body 直接子节点(不受页面容器影响)', /document\.body\.app
 ok('挂载后补建圆球(0 / 800 / 2500ms 三拍)', (SRC.match(/ensureBall\(\);/g) || []).length >= 3);
 ok('关掉调试模式摘球', /teardown\(\); removeBall\(\);/.test(SRC));
 ok('点左下角标记不再打开面板', !/requestAnimationFrame\(function \(\) \{\s*\n\s*if \(!panelOpen\(\)\) openPanel\(\);/.test(SRC));
+
+/* ============ 六之二、层级:调试框高于消息盒子 ============ */
+
+const barZ = Number((MSGBOX_CSS.match(/#dyb-status-bar\s*\{[^}]*?z-index:\s*(\d+)/s) || [])[1]);
+const panelZ = Number((sliceFn(SRC, 'buildHost').match(/'z-index:(\d+)'/) || [])[1]);
+const ballZ = Number((BALL_CSS.match(/z-index:\s*(\d+)/) || [])[1]);
+const dialogZ = Number((STYLE_CSS.match(/#dyb-dialog-root\s*\{[^}]*?z-index:\s*(\d+)/s) || [])[1]);
+ok('调试面板层级高于消息盒子', panelZ > 0 && barZ > 0 && panelZ > barZ, '面板=' + panelZ + ' 盒子=' + barZ);
+ok('调试圆球层级高于消息盒子', ballZ > 0 && ballZ > barZ, '圆球=' + ballZ + ' 盒子=' + barZ);
+ok('确认弹窗仍高于调试面板', dialogZ > 0 && dialogZ > panelZ, '弹窗=' + dialogZ + ' 面板=' + panelZ);
 
 /* ============ 汇总 ============ */
 

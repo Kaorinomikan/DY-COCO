@@ -195,6 +195,18 @@ function pageHtml(rows) {
     + '</body>';
 }
 
+function pageHtmlWithHead(rows) {
+  return '<!doctype html><body><div class="live-products-content">'
+    + '<div class="body-action-area">'
+    + '<div class="title"><div class="count">在架商品</div><div class="show">展示待播商品</div></div>'
+    + '<div class="action"><span class="action-link">设置</span><span class="action-link">批量删除</span>'
+    + '<div class="add-product-dropdown"><button class="weui-desktop-btn weui-desktop-btn_primary">添加商品</button></div></div>'
+    + '</div>'
+    + '<div class="toolbar"><input id="q" placeholder="搜索商品名称 / ID"><button id="go">搜索</button></div>'
+    + '<div id="list">' + rows + '</div>'
+    + '</div></body>';
+}
+
 async function boot(html, opts) {
   const ctx = makeDom(html, opts);
   const list = ctx.list;
@@ -249,7 +261,7 @@ async function testPlacement() {
     assert.ok(/margin:\s*0 0 0 10px/.test(barRule),
       '左边要留 10px，不能跟平台原生搜索框贴成一个盒子（右外边距改为交给垫片），实际：' + barRule);
     assert.ok(!bar.classList.contains('dyc-wx-tb'), '在售页不挂顶栏紧凑标记');
-    assert.equal(doc.getElementById('dyc-wx-omni-input').placeholder, '款号/商品ID/关键词/价格',
+    assert.equal(doc.getElementById('dyc-wx-omni-input').placeholder, '款号/商品ID/关键词',
       '在售页占位文案');
     win.close();
   });
@@ -272,7 +284,7 @@ async function testPlacement() {
     assert.equal(cluster.parentElement, barEl, '集群要进顶部信息栏');
     assert.equal(cluster.nextElementSibling, btn, '集群要插在结束直播按钮左边');
     assert.ok(bar.classList.contains('dyc-wx-tb'), '顶栏模式要挂紧凑标记');
-    assert.equal(doc.getElementById('dyc-wx-omni-input').placeholder, '款号/商品ID/关键词/价格',
+    assert.equal(doc.getElementById('dyc-wx-omni-input').placeholder, '款号/商品ID/关键词',
       '顶栏模式占位文案');
     const diag = win.dycWxOmniDiag ? win.dycWxOmniDiag() : null;
     assert.ok(diag && diag.anchor === 'basic-bar', '诊断要认到顶栏锚点');
@@ -666,11 +678,30 @@ async function testPlacement() {
     assert.ok(/line-height:\s*1/.test(clearRule), '行高要压成 1，避免上下偏移');
 
     const pillRule = css.split('#dyc-wx-omni-pill{')[1].split('}')[0];
-    assert.ok(/transition:\s*width[^;]*cubic-bezier/.test(pillRule),
-      '宽高要用同一条缓动曲线（缩写里带 cubic-bezier），实际：' + pillRule);
+    assert.ok(/transition:\s*opacity/.test(pillRule), '外盒只过渡 opacity（合成层，不动布局）');
+    assert.ok(!/transition:[^;]*\b(width|height)\b/.test(pillRule),
+      '外盒不许再过渡 width / height（布局属性每帧重排，展开收起会卡）：' + pillRule);
+    const beforeRule = css.split('#dyc-wx-omni-pill::before{')[1].split('}')[0];
+    assert.ok(/transition:\s*transform[^;]*cubic-bezier/.test(beforeRule),
+      '背景层要用 transform 过渡（同一条 cubic-bezier）：' + beforeRule);
+    assert.ok(/transform:\s*scale\(/.test(beforeRule) && /will-change:\s*transform/.test(beforeRule),
+      '背景层要有 scale 起点与合成层提示：' + beforeRule);
+    assert.ok(/#dyc-wx-omni-pill\.dyc-wx-omni-open::before\{\s*transform:\s*scale\(1,\s*1\)/.test(css),
+      '展开时背景层要撑到 scale(1,1)');
     assert.ok(/#dyc-wx-omni-pill\.dyc-wx-omni-open > \*\{[^}]*transition:[^}]*\.10s/.test(css),
       '展开时内容要晚 100ms 淡入，别跟盒子同时挤');
     win.close();
+  });
+
+  await check('心跳不再每拍强制全页重收根（修展开/关闭卡顿的根因之一）', async () => {
+    assert.ok(!/deepQueryAll\(MODAL_SEL,\s*true\)/.test(SRC),
+      '弹窗检测不许再传 force=true 触发全页重收根');
+    assert.ok(/cachedQueryAll\(MODAL_SEL\)/.test(SRC),
+      '弹窗检测要走缓存根查询');
+    assert.ok(/if \(!isOnsaleNow\(\)\) \{ releaseHeadGuard\(\); return; \}/.test(SRC),
+      '顶栏页（中控台）心跳不该做 .body-action-area 全页深查');
+    assert.ok(/if \(el\.style\.left !== left\)/.test(SRC),
+      '浮岛落点值没变时不许反复写 style（每 800ms 标脏会抢动画帧）');
   });
 
   await check('浮岛与右侧「下滑到底」圆钮同一水平线，且横向居中（不贴钮）', async () => {
@@ -984,6 +1015,48 @@ async function testShadow() {
   });
 }
 
+/* ============================================================
+ * F. 在售页头部筛选栏护栏（2026-12-16 真机诊断）
+ * ============================================================ */
+async function testHeadGuard() {
+  console.log('\nF. 在售页头部筛选栏护栏');
+
+  await check('头部筛选栏打护栏标记：标题与文字链接禁止收缩折行、动作区允许换行', async () => {
+    const { win, doc } = await boot(pageHtmlWithHead(row(0, 'AW 羽绒服 短款')));
+    const head = doc.querySelector('.body-action-area');
+    assert.equal(head.getAttribute('data-dyc-wx-head'), '1', '头部筛选栏应打上护栏标记');
+
+    const st = doc.getElementById('dyc-wx-omni-bar-style');
+    assert.ok(st, '条样式表应已注入锚点所在树');
+    const css = st.textContent;
+    assert.ok(/\[data-dyc-wx-head\]\{[^}]*flex-wrap:\s*wrap/.test(css),
+      '护栏容器要允许换行（宁可变两行，不把字压成竖排）');
+    const titleRule = (css.split('[data-dyc-wx-head] > .title > *{')[1] || '').split('}')[0];
+    assert.ok(/flex:\s*0 0 auto/.test(titleRule) && /white-space:\s*nowrap/.test(titleRule),
+      '标题（在架商品 / 展示待播商品）应禁止收缩与折行');
+    const actionRule = (css.split('[data-dyc-wx-head] > .action{')[1] || '').split('}')[0];
+    assert.ok(/flex:\s*1 1 auto/.test(actionRule) && /min-width:\s*0/.test(actionRule)
+      && /flex-wrap:\s*wrap/.test(actionRule) && /justify-content:\s*flex-end/.test(actionRule),
+      '动作区应改为可伸缩、靠右、可换行，不再把卡片撑宽');
+    const linkRule = (css.split('[data-dyc-wx-head] > .action > .action-link{')[1] || '').split('}')[0];
+    assert.ok(/flex:\s*0 0 auto/.test(linkRule) && /white-space:\s*nowrap/.test(linkRule),
+      '「设置 / 批量删除」链接应保持自然宽、禁止折行');
+    win.close();
+  });
+
+  await check('关掉全能搜索：护栏标记随卸载一起摘掉，不留残留样式作用', async () => {
+    const { win, doc } = await boot(pageHtmlWithHead(row(0, 'AW 羽绒服 短款')));
+    const head = doc.querySelector('.body-action-area');
+    assert.equal(head.getAttribute('data-dyc-wx-head'), '1');
+    win.__flags.wxOmniSearch = false;
+    win.__watchers.forEach((cb) => cb({ wxOmniSearch: false }));
+    await sleep(30);
+    assert.equal(head.hasAttribute('data-dyc-wx-head'), false, '卸载后必须摘掉护栏标记');
+    assert.equal(win.document.getElementById('dyc-wx-omni-bar'), null, '搜索条应已移除');
+    win.close();
+  });
+}
+
 (async function main() {
   console.log('视频号全能搜索 · 自测');
   try {
@@ -992,6 +1065,7 @@ async function testShadow() {
     await testNav();
     await testNoSideEffects();
     await testShadow();
+    await testHeadGuard();
   } catch (e) {
     console.log('\n未通过，共 ' + pass + ' 条通过');
     process.exit(1);

@@ -624,9 +624,9 @@ check('「添加商品」候选认得出、且压在 button 外壳上（不会�
   assert.equal(T.cardOf(doc.getElementById('add-plain')), null);   // 在售页没有车卡
 });
 
-/* ---------- 九、中控台 liveBuild：挂顶栏结束直播左边 ---------- */
+/* ---------- 九、中控台 liveBuild：插到「添加商品」右边（2026-12-16 用户定） ---------- */
 
-console.log('\n九、liveBuild 中控台挂顶栏结束直播左边');
+console.log('\n九、liveBuild 中控台：插到「添加商品」右边、圆角抄原生');
 
 const BUILD_URL = 'https://channels.weixin.qq.com/platform/live/liveBuild';
 const buildDom = new JSDOM('<!doctype html><html><body></body></html>', {
@@ -646,28 +646,88 @@ check('liveBuild 路径认作中控台', () => {
   assert.equal(BT.isLiveBuild(), true);
 });
 
-check('中控台锚点只认结束直播按钮，不去下方工具栏找添加商品', () => {
-  const bar = stubRect(bwin.document.createElement('div'), 874, 55, 777, 42);
-  bar.className = 'lc-basic-info__actions';
-  bwin.document.body.appendChild(bar);
-  const danger = stubRect(bwin.document.createElement('button'), 1543, 55, 108, 40);
-  danger.className = 'lc-basic-info__btn lc-basic-info__btn--danger';
-  danger.id = 'danger-close';
-  bar.appendChild(danger);
-  const add = stubRect(bwin.document.createElement('button'), 661, 465, 96, 36);
-  add.className = 'ec-tool-item ec-tool-item--add';
-  add.id = 'add-goods';
-  add.textContent = '添加商品';
-  bwin.document.body.appendChild(add);
-  const anchors = BT.findAnchors();
-  assert.equal(anchors.length, 1);
-  assert.equal(anchors[0].id, 'danger-close');
+check('placementOkRight：同排紧贴锚点右侧、在车卡内 → 通过', () => {
+  assert.equal(BT.placementOkRight(R(761, 156, 96, 40), R(661, 156, 92, 40), R(645, 144, 681, 725), 1707), true);
+});
+check('placementOkRight：落在锚点左边 → 不通过', () => {
+  assert.equal(BT.placementOkRight(R(560, 156, 96, 40), R(661, 156, 92, 40), R(645, 144, 681, 725), 1707), false);
+});
+check('placementOkRight：不同行 / 离太远 / 出车卡 → 不通过', () => {
+  assert.equal(BT.placementOkRight(R(761, 300, 96, 40), R(661, 156, 92, 40), R(645, 144, 681, 725), 1707), false);
+  assert.equal(BT.placementOkRight(R(1200, 156, 96, 40), R(661, 156, 92, 40), R(645, 144, 681, 725), 1707), false);
+  assert.equal(BT.placementOkRight(R(761, 156, 96, 40), R(661, 156, 92, 40), R(900, 144, 200, 725), 1707), false);
 });
 
-console.log('\n通过 ' + pass + ' 项');
-if (process.exitCode) {
-  console.log('存在失败断言');
-  process.exit(1);
-} else {
-  process.exit(0);
-}
+(async function () {
+  const doc = bwin.document;
+  /* 原型级桩：我们自己的按钮挂上来后按「添加商品右侧 8px」给盒子 */
+  const origProto = bwin.Element.prototype.getBoundingClientRect;
+  bwin.Element.prototype.getBoundingClientRect = function () {
+    if (this.id === 'dyc-wxcartpaste-btn') return R(761, 156, 96, 40);
+    return origProto.call(this);
+  };
+
+  const card = stubRect(doc.createElement('div'), 645, 144, 681, 725);
+  card.className = 'live-ec__card';
+  doc.body.appendChild(card);
+  const row = stubRect(doc.createElement('div'), 661, 156, 420, 40);
+  row.className = 'ec-toolbar';
+  card.appendChild(row);
+  const add = stubRect(doc.createElement('button'), 661, 156, 92, 40);
+  add.className = 'ec-tool-item ec-tool-item--icon ec-tool-item--add';
+  add.id = 'add-goods';
+  add.textContent = '添加商品';
+  add.style.borderRadius = '8px';
+  add.style.height = '40px';
+  add.style.marginRight = '8px';
+  row.appendChild(add);
+  const search = stubRect(doc.createElement('button'), 761, 156, 92, 40);
+  search.className = 'ec-tool-item ec-tool-item--icon ec-tool-item--search';
+  search.id = 'search-goods';
+  search.textContent = '搜索';
+  row.appendChild(search);
+
+  check('中控台锚点认「添加商品」（不再认结束直播）', () => {
+    const anchors = BT.findAnchors();
+    assert.equal(anchors.length, 1);
+    assert.equal(anchors[0].id, 'add-goods');
+  });
+  check('readToolLook：圆角 / 高度 / 右间距从锚点计算样式现量抄', () => {
+    const look = BT.readToolLook(add);
+    assert.equal(look.radius, '8px');
+    assert.equal(look.height, '40px');
+    assert.equal(look.marginRight, '8px');
+  });
+
+  await new Promise((r) => setTimeout(r, 1700));   // 等 1.5s 巡检拍挂上
+
+  check('按钮插在「添加商品」正右边、原生「搜索」排在它后面（文档流右移）', () => {
+    const btn = doc.getElementById('dyc-wxcartpaste-btn');
+    assert.ok(btn, '按钮应挂上');
+    assert.equal(btn.parentNode, row, '应插进工具栏同一行容器');
+    assert.equal(add.nextElementSibling, btn, '紧跟在「添加商品」后面');
+    assert.equal(btn.nextElementSibling, search, '原生按钮排在它右边');
+    assert.ok(btn.textContent.indexOf('粘贴加车') > -1);
+    assert.ok(!doc.getElementById('dyc-wx-tb-cluster'), '不再在顶栏建集群');
+  });
+  check('按钮样式：dyc-wx-tool + 抄来的圆角/高度/间距变量', () => {
+    const btn = doc.getElementById('dyc-wxcartpaste-btn');
+    assert.ok(btn.classList.contains('dyc-wx-tool'), '工具栏模式类');
+    assert.ok(!btn.classList.contains('dyc-wx-tb'), '不再是顶栏紧凑类');
+    assert.equal(btn.style.getPropertyValue('--dyc-wxcart-tool-radius'), '8px');
+    assert.equal(btn.style.getPropertyValue('--dyc-wxcart-tool-h'), '40px');
+    assert.equal(btn.style.getPropertyValue('--dyc-wxcart-tool-mr'), '8px');
+    assert.ok(SRC.includes('border-radius: var(--dyc-wxcart-tool-radius, 4px)'),
+      '样式表要有按变量吃圆角的中控台工具栏规则');
+    assert.ok(SRC.includes('height: var(--dyc-wxcart-tool-h, 40px)'),
+      '高度也要跟锚点一致');
+  });
+
+  console.log('\n通过 ' + pass + ' 项');
+  if (process.exitCode) {
+    console.log('存在失败断言');
+    process.exit(1);
+  } else {
+    process.exit(0);
+  }
+})();
