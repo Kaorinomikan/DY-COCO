@@ -1176,9 +1176,15 @@ function getProductName(el, preText) {
   //     不是英文字母，ANDROID / NikeID 这类自带 ID 的英文名仍不受影响。
   // 每轮只删除尾部已知标记/按钮；严格缩短才继续，消除按钮排列顺序依赖。
   // 保留原有英文名边界，ANDROID / NIKE ID 不当作按钮文字。
+  // ★ 2026-12-21（反馈 #178 / #179 同族）：按钮闪字（已复制 / 无货号 / 复制失败）
+  //   会夹在「ID」与状态标签之间 —— 切掉标签后尾部剩「…款号 ID 已复制」，
+  //   旧规则认不出「已复制」，整段留在名称里。补两步：先剥闪字，
+  //   再剥「款号（含数字）紧邻/空格接 ID」；纯字母名（ANDROID / NIKE）仍保留。
   while (true) {
     const before = name;
     name = name.replace(NAME_MARK_TAIL_RE, '');
+    name = name.replace(/\s*(?:已复制|无货号|复制失败)\s*$/i, '');
+    name = name.replace(/([A-Za-z0-9]*\d[A-Za-z0-9]*)\s*ID\s*$/i, '$1');
     name = name.replace(/(^|[^\sA-Za-z])\s*(?:ID\s+)?货号\s*$/i, '$1');
     name = name.replace(/(^|[^\sA-Za-z])\s*ID\s*$/i, '$1');
     if (name === before) break;

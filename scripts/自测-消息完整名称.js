@@ -11,7 +11,42 @@ for(const [file,method,arg,want] of [
 const l=fs.readFileSync('src/live/locate.js','utf8');const c={};vm.runInNewContext(l.slice(l.indexOf('const NAME_PRICE_WORDS'),l.indexOf('// ==================== 卖点段切取'))+';this.f=getProductName',c);
 try{assert.equal(c.f({innerText:name+' ID ￥99'}),name)}catch(e){failed++;console.error('getProductName: '+e.message)}
 const loop=fs.readFileSync('src/live/auto-loop-lecture.js','utf8');
-const rc={$$:()=>[],txt:r=>r.text};
+const rc={$$:()=>[],txt:r=>r.text,pageText:r=>r.text,insideExtNode:()=>false};
 for(const n of ['cleanName','rowName']){const a=loop.indexOf('function '+n+'('),b=loop.indexOf('\n  }',a);vm.runInNewContext(loop.slice(a,b+4),rc);}
 try{assert.equal(rc.rowName({text:name}),name)}catch(e){failed++;console.error('rowName: '+e.message)}
+
+/* ★ 2026-12-21（反馈 #178 / #179）：rowName 取文本时整棵跳过我方 data-dyc-* 注入按钮，
+ *  按钮闪字「已复制」不得混进商品名（判据是结构标记，不是文案）。 */
+try {
+  const { JSDOM } = require('jsdom');
+  const dom = new JSDOM('<!doctype html><body>'
+    + '<div id="row"><div id="mix">PM王囡囡 蓝色细闪做旧褶皱牛仔裤 NE1C1293W'
+    + '<span data-dyc-code-btn="1">已复制</span><span>ID</span><span>高成交</span></div></div></body>');
+  const doc = dom.window.document;
+  const cut = (startMark, endMark) => {
+    const a = loop.indexOf(startMark), b = loop.indexOf(endMark, a);
+    assert(a >= 0 && b > a, startMark);
+    return loop.slice(a, b + endMark.length);
+  };
+  const fnText = (n) => {
+    const a = loop.indexOf('function ' + n + '('), b = loop.indexOf('\n  }', a);
+    assert(a >= 0 && b > a, n);
+    return loop.slice(a, b + 4);
+  };
+  const dctx = {
+    document: doc,
+    NodeFilter: dom.window.NodeFilter,
+    $$: (sel, root) => Array.prototype.slice.call((root || doc).querySelectorAll(sel)),
+    kindOfText: () => false
+  };
+  vm.createContext(dctx);
+  vm.runInContext(cut('var EXT_MARKS = [', '];') + '\n'
+    + ['isExtNode', 'insideExtNode', 'pageText', 'cleanName', 'rowName'].map(fnText).join('\n')
+    + '\nthis.rowName = rowName; this.pageText = pageText;', dctx);
+  const mix = doc.getElementById('mix');
+  const cleanText = dctx.pageText(mix);
+  assert(cleanText.indexOf('已复制') < 0, 'pageText 仍含我方按钮闪字: ' + cleanText);
+  assert.equal(dctx.rowName(doc.getElementById('row')), 'PM王囡囡 蓝色细闪做旧褶皱牛仔裤 NE1C1293W');
+} catch (e) { failed++; console.error('rowName(跳过注入按钮): ' + e.message); }
+
 if(failed)process.exit(1);console.log('PASS: channel stock, channel delete, search keyword, locate long names');

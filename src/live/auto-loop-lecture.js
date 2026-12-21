@@ -495,6 +495,56 @@
   }
 
   /**
+   * 取元素的「纯页面文本」：遍历文本节点，整棵跳过扩展注入的按钮子树。
+   *
+   * ★ 2026-12-21（反馈 #178 / #179）：旧写法走 textContent，会把我方注入的
+   *   「货号」按钮闪字（已复制 / 无货号 / 复制失败）算进商品名 —— 用户点一次
+   *   复制，名字就成了「…NE1C1221ID已复制高点击率」。判据只认 data-* 结构标记
+   *   （与 copy-code.js / live-screen.js 同一思路，见 AGENTS 铁律 23），
+   *   以后按钮改文案不会再污染取名。
+   *   老内核没有 TreeWalker 才退回 textContent（少一道过滤，不至于把名字读空）。
+   */
+  var EXT_MARKS = ['data-dyc-code-btn', 'data-dyc-ld-btn', 'data-dyc-ls-btn',
+                   'data-dyc-ct-btn', 'data-dyc-idbtn'];
+
+  function isExtNode(el) {
+    if (!el || !el.getAttribute) return false;
+    for (var i = 0; i < EXT_MARKS.length; i++) {
+      if (el.getAttribute(EXT_MARKS[i]) !== null) return true;
+    }
+    return false;
+  }
+
+  /** el 是否在扩展自己注入的子树里（向上走到 stopAt 为止） */
+  function insideExtNode(el, stopAt) {
+    for (var p = el; p && p !== stopAt; p = p.parentNode) {
+      if (p.nodeType === 1 && isExtNode(p)) return true;
+    }
+    return false;
+  }
+
+  function pageText(el) {
+    if (!el) return '';
+    if (!document.createTreeWalker || !el.nodeType) return (el.textContent || '').replace(/\s+/g, ' ').trim();
+    var parts = [];
+    try {
+      var walker = document.createTreeWalker(el, NodeFilter.SHOW_ELEMENT | NodeFilter.SHOW_TEXT, {
+        acceptNode: function (n) {
+          if (n.nodeType === 1) {
+            return isExtNode(n) ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_SKIP;
+          }
+          return NodeFilter.FILTER_ACCEPT;
+        }
+      });
+      var n;
+      while ((n = walker.nextNode())) parts.push(n.nodeValue || '');
+    } catch (e) {
+      return (el.textContent || '').replace(/\s+/g, ' ').trim();
+    }
+    return parts.join(' ').replace(/\s+/g, ' ').trim();
+  }
+
+  /**
    * 只读元素**自身**文本节点(不含子元素子树)—— 短词判定专用。
    *
    * ★ 2026-11-10 性能(用户:「自动循环开了之后超级卡」):
@@ -2166,6 +2216,20 @@
     }
     t = t.replace(/(?:ID)?货号[\s\S]*$/, '');            // 货号之后都是行内别的控件
     t = t.replace(/(?:未设提词|未设置卖点|设置卖点)[\s\S]*$/, '');
+    /* ★ 2026-12-21（反馈 #178 / #179）：行尾噪音的排列不止「ID货号」一种 ——
+       平台状态标签（高点击率 / 高成交）与按钮闪字（已复制 / 无货号 / 复制失败）
+       可能排在「ID」前后；旧写法只认「(ID)?货号」，这些排列全都漏切，整段尾巴
+       会进消息提示。改成循环剥尾：先剥状态标签 / 闪字，再剥裸露的「ID」，
+       剥到不再变化为止（最多 6 轮防死循环）。 */
+    var tailNoise = /(?:\s*(?:高成交|高点击率|讲解中|已复制|无货号|复制失败))+$/;
+    for (var g2 = 0; g2 < 6; g2++) {
+      var t3 = t;
+      t3 = t3.replace(tailNoise, '');
+      t3 = t3.replace(/([A-Za-z0-9]*\d[A-Za-z0-9]*)\s*ID\s*$/i, '$1');   // 款号紧邻/空格接 ID
+      t3 = t3.replace(/(^|[^\sA-Za-z])\s*ID\s*$/i, '$1');                 // 独立 ID 按钮（ANDROID ID / NIKE ID 保留）
+      if (t3 === t) break;
+      t = t3;
+    }
     return t.replace(/\s+$/, '');
   }
 
@@ -2174,7 +2238,8 @@
     if (!row) return '';
     var best = '', bestScore = -1;
     $$('div, span, a, p', row).forEach(function (el) {
-      var t = cleanName(txt(el));
+      if (insideExtNode(el, row)) return;              // 我方注入的按钮子树不参与取名(#178/#179)
+      var t = cleanName(pageText(el));
       if (t.length < 4 || t.length > 60) return;
       if (/^[¥￥\d.,\s]+$/.test(t)) return;
       /* 2026-11-06:按钮态文案(讲解/取消讲解/弹出讲解卡…)一律不当商品名 */
@@ -2185,7 +2250,7 @@
       var score = t.length + (t.indexOf('【') >= 0 ? 100 : 0);
       if (score > bestScore) { bestScore = score; best = t; }
     });
-    return best || cleanName(txt(row));
+    return best || cleanName(pageText(row));
   }
 
   /* ==========================================================
