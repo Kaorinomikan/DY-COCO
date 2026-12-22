@@ -165,6 +165,21 @@ ok('cleanName 截掉「ID 已复制」但保留 ANDROID ID / NIKE ID',
   P.cleanName('休闲鞋29694 ID 已复制') === '休闲鞋29694' &&
   P.cleanName('ANDROID ID') === 'ANDROID ID' && P.cleanName('NIKE ID') === 'NIKE ID');
 
+/* ★ 2026-12-22（回访：消息提示仍带「高点击率」）：标签夹着零宽字符或图标字形、或换了尾标词。
+ *   U+200B 不在 JS \s 里，U+E600 是图标字体的私用区码位 —— 旧的 $ 锚定匹配都会落空。 */
+eq('cleanName 剥掉尾随零宽空格的「高点击率」',
+  P.cleanName('双面绒！冬季气质百搭立领保暖外套裤子两件套 W612Y1525 高点击率\u200b'),
+  '双面绒！冬季气质百搭立领保暖外套裤子两件套 W612Y1525');
+eq('cleanName 剥掉夹在标签前的图标字形',
+  P.cleanName('双面绒！冬季气质百搭立领保暖外套裤子两件套 W612Y1525 \ue600高点击率'),
+  '双面绒！冬季气质百搭立领保暖外套裤子两件套 W612Y1525');
+eq('cleanName 剥掉「高转化」尾标',
+  P.cleanName('双面绒！冬季气质百搭立领保暖外套裤子两件套 W612Y1525 高转化'),
+  '双面绒！冬季气质百搭立领保暖外套裤子两件套 W612Y1525');
+eq('shortName（消息值段最后一道关口）同样清尾标',
+  P.shortName('双面绒！冬季气质百搭立领保暖外套裤子两件套 W612Y1525 高点击率\u200b'),
+  '双面绒！冬季气质百搭立领保暖外套裤子两件套 W612Y1525');
+
 /* ---------------- A. 商品 ID 作为唯一锚点(2026-10-27 用户定) ----------------
  * 「每个商品对应的 ID 都是独一无二的,商品 ID 不是货号」——
  * 名字会随「讲解中」标签变化,ID 不会;货号(A0476 这种)长度短、可能重复,不能当锚点。 */
@@ -767,7 +782,7 @@ ok('续讲只点两下(取消讲解 / 再讲解),不重复发点击', (function 
 })(), 'doCycle 里应恰好 2 次 fireClick');
 ok('来源词 = 自动循环讲解', /var SOURCE = '自动循环讲解';/.test(src));
 ok('三段式:来源走 source、结果数走 count(不把商品名塞进消息)',
-  /function boxNote\(key, type, value, count\)[\s\S]{0,320}source: SOURCE, count: count \|\| ''/.test(src));
+  /function boxNote\(key, type, value, count(?:, tag)?\)[\s\S]{0,460}source: SOURCE, count: count \|\| ''/.test(src));
 ok('消息里不再拼商品全名(避免长消息)', src.indexOf("SOURCE + '｜' + (name") < 0);
 ok('失败消息:值=商品名(谁没接上)、结果数=连续 N 次没接上·已放慢重试(且只在第 FAIL_LIMIT 次说一次)',
   /failStatus\(productName\(\), \{[\s\S]{0,200}count: '连续 ' \+ FAIL_LIMIT \+ ' 次没接上 · 已放慢重试'/.test(src) &&

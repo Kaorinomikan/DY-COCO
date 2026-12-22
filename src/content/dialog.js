@@ -738,6 +738,11 @@ function toggleHistory() {
  *        后续同键消息在该条目上原地刷新(值 / 结果数 / 时间),不留流水。
  *        给「周期性重复、内容每次略变」的动作使用(自动循环讲解:每 N 分钟一轮)。
  *        见 pushHistory 头部注释。
+ * @param {string} [opts.replaceTag] 气泡替换组(2026-12-22):
+ *        同一个组只有一条气泡。新消息命中最前那条仍未退场的同组气泡时,
+ *        直接**原地改写**它(文案 / 类型 / 计数 / 时长一起刷新),不再新起一层。
+ *        用于「中间态 → 结果」3 秒内接连出现时只留一条提示
+ *        (自动循环讲解:待命中 → 待命 X 后接上)。
  *
  * 合并规则:连续同类更新(进度 running / 富状态 track+count)原地覆盖不堆叠,
  * 每次更新续期 3 秒;不同类型消息各自成层向上堆叠。
@@ -749,7 +754,7 @@ function toggleHistory() {
  */
 function setStatus(message, type = 'info', opts = {}) {
   const col = statusMsgCol();
-  const { track = null, count = '', source = '', standalone = false, keepHistory, histKey = '' } = opts;
+  const { track = null, count = '', source = '', standalone = false, keepHistory, histKey = '', replaceTag = '' } = opts;
   const rich = track !== null || count !== '';
 
   // 是否收录进消息盒子(2026-10-15 用户定稿:只收录「结果」与「异常」):
@@ -777,13 +782,17 @@ function setStatus(message, type = 'info', opts = {}) {
 
   const live = Array.from(col.children).filter((e) => !e._removed);
   const bottom = live[0] || null;
-  const merge = !!(bottom && bottom._type === type && !standalone &&
+  /* 同组气泡原地替换(2026-12-22 用户报「待命+重讲连续弹两个提示」):
+   * 中间态(待命中/守候中)还挂着时结果就来了 ⇒ 改写同一条,不另起一层。
+   * 只认仍未退场的同组气泡;中间态已自然消失(>3 秒)则结果照常新弹一条。 */
+  const tagHit = replaceTag ? live.find((e) => e._replaceTag === replaceTag) : null;
+  const merge = !tagHit && !!(bottom && bottom._type === type && !standalone &&
     (type === 'running' || (rich && bottom._rich)));
   // 同文案去重(2026-10-14 用户报「不要重复提示」)：
   // 消息列里已有「一模一样的一句话」时不新建节点，只把那条续期并提到最前 ——
   // 否则「先在搜索框输入词,再点全能搜索」这类提示连点几次就连出好几层
   // (用户截图实测同一秒里 3 条)。只认「同 type + 同文案」，不同类消息照常各自成层。
-  const dup = merge ? null
+  const dup = (merge || tagHit) ? null
     : live.find((e) => e._type === type && e._text === message && e._source === source);
 
   /* 盒子条目只组装一次,三条分支共用 —— merge 分支要能把它回写(hitKey 语义) */
@@ -796,7 +805,18 @@ function setStatus(message, type = 'info', opts = {}) {
   };
 
   let el;
-  if (merge) {
+  if (tagHit) {
+    el = tagHit;
+    const keepFirst = el.classList.contains('is-first');
+    const shown = el.classList.contains('is-in');
+    el._type = type;                 // 组内可能换类型(待命中 warn → 接上 success)
+    el._rich = rich;
+    fillStatusEl(el, message, type, { track, count, source });
+    if (keepFirst) el.classList.add('is-first');
+    if (shown) el.classList.add('is-in');
+    if (col.firstChild !== el) col.prepend(el);
+    if (inHistory && histKey) pushHistory(type, histEntry);
+  } else if (merge) {
     el = bottom;
     const keepFirst = el.classList.contains('is-first');
     const shown = el.classList.contains('is-in');
@@ -849,6 +869,7 @@ function setStatus(message, type = 'info', opts = {}) {
 
   el._text = message;     // 供「同文案去重」比对(见上方 dup)
   el._source = source;    // 同上:来源不同的消息不合并
+  el._replaceTag = replaceTag;   // 供「同组原地替换」比对(见上方 tagHit)
   clearTimeout(el._timer);
   const ttl = opts.timeout && opts.timeout > 0 ? opts.timeout : DYC_STATUS_TTL;
   el._timer = setTimeout(() => dropStatus(el), ttl);

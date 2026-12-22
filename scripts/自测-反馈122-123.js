@@ -21,9 +21,16 @@ for (const [input, want] of [
 }
 const loop = fs.readFileSync('src/live/auto-loop-lecture.js','utf8');
 const short = loop.slice(loop.indexOf('  function shortName('),loop.indexOf('  /** 距最近档位'));
-const c={}; vm.runInNewContext(short+'\nthis.nameOf=shortName;',c);
-for(const name of ['简约松紧腰休闲裤通勤风纯色长裤C1977','简约松紧腰休闲裤通勤风纯色长裤C1978']) {
- try { assert.equal(c.nameOf('【店铺】'+name),name); }
+// 2026-12-22：shortName 现在会再走一遍 cleanName 清尾标，装载时把 cleanName 一并带进来。
+const clean = loop.slice(loop.indexOf('  function cleanName('),loop.indexOf('  /** 行 → 商品名'));
+const c={}; vm.runInNewContext(clean+'\n'+short+'\nthis.nameOf=shortName;',c);
+for(const [name, want] of [
+  ['简约松紧腰休闲裤通勤风纯色长裤C1977','简约松紧腰休闲裤通勤风纯色长裤C1977'],
+  ['简约松紧腰休闲裤通勤风纯色长裤C1978','简约松紧腰休闲裤通勤风纯色长裤C1978'],
+  // 2026-12-22：消息值段最后一道关口 shortName 也要剥掉尾标（含零宽字符尾巴）
+  ['简约松紧腰休闲裤通勤风纯色长裤C1977 高点击率\u200b','简约松紧腰休闲裤通勤风纯色长裤C1977']
+]) {
+ try { assert.equal(c.nameOf('【店铺】'+name),want); }
  catch(e) { failures++; console.error(e.message); }
 }
 if(failures) process.exit(1);

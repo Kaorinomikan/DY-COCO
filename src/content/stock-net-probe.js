@@ -262,6 +262,9 @@
             source: 'DYC_STOCK_PROBE_CMD', type: 'send', id: id,
             url: String(url), method: opts.method || 'GET',
             body: opts.body != null ? String(opts.body) : null,
+            // 可选 Content-Type(2026-12-22 抖音弹卡直提):平台部分接口收 form 表单
+            // (application/x-www-form-urlencoded),不传就沿用原 JSON 口径。
+            contentType: opts.contentType ? String(opts.contentType) : '',
             // 跨子域请求要带登录凭证，否则平台回 401「缺失登录凭证」
             credentials: !!opts.credentials
           }, '*');

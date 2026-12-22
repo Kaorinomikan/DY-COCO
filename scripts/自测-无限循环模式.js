@@ -53,6 +53,8 @@ function setup(store = {}) {
   w.requestAnimationFrame = () => 0;
   w.cancelAnimationFrame = () => {};
   w.setStatus = () => {};
+  w.__toasts = [];
+  w.toast = function (message, type, opts) { w.__toasts.push({ message: message, type: type, opts: opts || {} }); };
   w.__dycTestTrusted = function (e) { return !!(e && e.__real); };
   w.chrome = {
     storage: {
@@ -337,6 +339,11 @@ async function toVigil(f) {
   check(k.ui('.slot').textContent === '待命中', '胶囊槽显示「待命中」(3 字,宽度不变)');
   check(/待命中/.test(k.ui('.r3').textContent), '第三行写明待命中');
   check(k.ui('.r3').textContent.indexOf('补讲') < 0, '待命不显示补讲计数(它压根不会去点)');
+  /* 2026-12-22 用户报「待命+重讲连续弹出两个提示」⇒ 中间态与接上结果共用替换组:
+   * 实机上 dialog.js 据此把还挂着的那条原地改写(见 自测-消息条替换组.js)。 */
+  const tStay = k.w.__toasts[k.w.__toasts.length - 1];
+  check(!!tStay && tStay.type === 'warn' && /待命中/.test(tStay.opts.count) &&
+    tStay.opts.replaceTag === 'autoLoop:vigil', '进待命气泡带替换组 autoLoop:vigil');
   /* 误触:点击后该行标记没消失(按钮还是取消讲解) ⇒ 判误触,继续循环 */
   const k3 = await ready({ dybAutoLoopSeconds: 15, dybAutoLoopGroup: 'sec', dybAutoLoopEnabled: false }, true);
   await toVigil(k3);
@@ -373,6 +380,10 @@ async function toVigil(f) {
   check(k.api.state.round === rBefore + 1, '接上算一轮');
   check(k.api.state.passive === 0, '接管后清掉待命标记(恢复正常的续讲能力)');
   check(k.api.state.on === true, '接管全程没改变开关状态');
+  const tAdopt = k.w.__toasts[k.w.__toasts.length - 1];
+  check(!!tAdopt && tAdopt.type === 'success' && /后接上/.test(tAdopt.opts.count) &&
+    tAdopt.opts.replaceTag === tStay.opts.replaceTag,
+    '待命接上与待命中同一替换组 ⇒ 接上时原地改写那一条,不连弹两条');
 
   /* ⑧-3 30 分钟兜底:判据是「距上一次循环真介入」,不是「看见过按钮」 */
   const pw = await ready({ dybAutoLoopSeconds: 15, dybAutoLoopGroup: 'sec', dybAutoLoopEnabled: false }, true);
