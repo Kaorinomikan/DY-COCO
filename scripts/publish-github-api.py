@@ -422,7 +422,7 @@ def main():
     if args.description:
         patch["description"] = args.description
     elif not info.get("description"):
-        patch["description"] = "抖音抖店 / 微信小店 / 直播中控台的浏览器扩展小助手"
+        patch["description"] = "抖音 / 微信小店与视频号 / 小红书 直播与店铺的浏览器扩展小助手"
     if args.homepage:
         patch["homepage"] = args.homepage
     if args.topics:

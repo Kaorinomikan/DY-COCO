@@ -45,7 +45,7 @@
  *   （格式：版本+r序号，序号 = 本版本的第几轮内容脚本改动）。
  *   自测 scripts/自测-素材页商品名与货号.js 会断言它存在且格式正确。
  * ========================================================== */
-var DYC_BUILD_TAG = '26.12.23.1+r83';
+var DYC_BUILD_TAG = '26.12.23.2+r85';
 try { window.__DYC_BUILD__ = DYC_BUILD_TAG; } catch (e) { /* 非 window 环境忽略 */ }
 
 /* ==========================================================
@@ -818,7 +818,7 @@ var DYC_FLAGS_META = [
     group: 'wxTalent',
     label: '橱窗复制货号与商品ID',
     desc: '店铺名右侧加「货号」「商品ID」按钮。',
-    note: '按名称末尾取号；取不到显示「无货号」。',
+    note: '货号取行内编码或名称末尾；ID取不到显示无ID。',
     default: true,
     pages: ['wxTalentWindow']
   },
@@ -1018,8 +1018,8 @@ var DYC_FLAGS_META = [
     key: 'cartPaste',
     group: 'live',
     label: '小黄车粘贴加车',
-    desc: '读取商品链接、款号或商品名末尾款号，匹配后加车。',
-    note: '匹配过多时不加车，避免误加。',
+    desc: '粘贴商品链接或款号加车；粘整段商品名时自动取末尾款号。',
+    note: '链接只取最新1条；款号命中超过2个不加车。',
     default: true,
     pages: ['liveCtrl']
   },
@@ -1400,13 +1400,13 @@ var DYC_FLAGS_META = [
   {
     /* 复制货号（2026-11-17 用户定：参考抖店中控台 copy-code）。
      * 抖店口径照搬：按钮「货号」、原地「已复制」、取不到才按名称尾部推算。
-     * 小红书卡片上没有「货号」字段，取号来源 = __subtitle-row 里的商品 ID 链接，
-     * 形态校验（字母数字 3~40 位整体匹配）不过关就用名称尾部兜底，都不行就报「未取到」。 */
+     * 小红书卡片上没有「货号」字段，货号按钮只取名称末尾的款号（与旁边的 ID 按钮分工），
+     * 取不到报「无货号」，不再拿商品 ID 链接顶替。 */
     key: 'xhsCopyCode',
     group: 'xhsLive',
     label: '复制货号',
     desc: '商品卡上加「货号」按钮，复制这一款的货号。',
-    note: '卡片上的号优先，取不到按名称末尾推算款号。',
+    note: '只按商品名末尾的款号取；取不到显示「无货号」。',
     default: true,
     pages: ['xhsCtrl']
   },
@@ -1735,7 +1735,7 @@ var DYC_FLAGS_META = [
     group: 'wxChannels',
     label: '粘贴加车',
     desc: '读剪贴板，按款号、商品ID、关键词或链接分流加车。',
-    note: '搜索一次≤2个；链接≤30条；款号多命中不加。',
+    note: '链接最多30条；货号、ID、关键词共限2个。',
     default: true,
     pages: ['wxChannelsPlatform']
   },

@@ -1737,7 +1737,7 @@ function setStatus(text, kind) {
 
 function renderAction() {
   if (mode === 'checking') {
-    actionEl.textContent = '检查中...';
+    actionEl.textContent = '检查中…';
     actionEl.className = 'upd-action busy';
     return;
   }
@@ -1811,7 +1811,7 @@ function loadState() {
 function checkNow() {
   mode = 'checking';
   renderAction();
-  setStatus('正在向 Gitee 查询最新版本...', '');
+  setStatus('正在检查最新版本…', '');
 
   chrome.runtime.sendMessage({ type: 'dyc:checkNow', force: true }, (res) => {
     if (chrome.runtime.lastError || !res || !res.ok) {
@@ -1834,9 +1834,9 @@ function checkNow() {
  */
 function openInstallConfirm(fileCount) {
   confirmTextEl.textContent =
-    '将从 Gitee 更新到 v' + pendingVersion + '(当前 ' + localVersion + ')。'
-    + (fileCount ? '共 ' + fileCount + ' 个文件,' : '')
-    + '更新前会自动备份当前版本,出问题可在更新页一键回滚。';
+    '将更新到 v' + pendingVersion + '（当前 ' + localVersion + '）。'
+    + (fileCount ? '共 ' + fileCount + ' 个文件。' : '')
+    + '更新前会自动备份当前版本，出问题可在更新页一键回滚。';
   maskEl.hidden = false;
 }
 
@@ -1856,7 +1856,7 @@ function recheckThenConfirm() {
 
   mode = 'checking';
   renderAction();
-  setStatus('正在确认最新版本...', '');
+  setStatus('正在确认最新版本…', '');
 
   chrome.runtime.sendMessage({ type: 'dyc:checkNow', force: true }, (res) => {
     if (!chrome.runtime.lastError && res && res.ok && res.state) {
@@ -1887,7 +1887,7 @@ function recheckThenConfirm() {
 function verifyThenConfirm() {
   mode = 'checking';
   renderAction();
-  setStatus('正在确认更新包...', '');
+  setStatus('正在确认更新包…', '');
 
   DYC_GITEE.fetchUpdateManifest(pendingTag)
     .then((mf) => {

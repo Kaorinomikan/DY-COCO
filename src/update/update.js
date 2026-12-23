@@ -308,9 +308,9 @@ async function copyDefaultDir() {
     ta.select();
     const ok = document.execCommand('copy');
     document.body.removeChild(ta);
-    flash(ok ? '已复制' : '复制失败,请手输');
+    flash(ok ? '已复制' : '复制失败，请手动输入路径');
   } catch (e) {
-    flash('复制失败,请手输');
+    flash('复制失败，请手动输入路径');
   }
 }
 
@@ -329,7 +329,7 @@ async function refreshDirUI() {
     permOk = false;
     diskVersion = '';
     setDirState('err', '未定位到扩展目录。请选择包含 manifest.json 的那一层文件夹。');
-    hint.textContent = '只需要选一次,之后会被记住,不必每次重选。';
+    hint.textContent = '只需要选一次，之后会被记住，不必每次重选。';
     setDefaultDirHint(true);
     btnPick.hidden = false;
     btnGrant.hidden = true;
@@ -343,21 +343,21 @@ async function refreshDirUI() {
     diskVersion = String(m.version || '');
 
     if (diskVersion && diskVersion === String(targetVersion)) {
-      setDirState('ok', '已就绪 —— ' + dirHandle.name + '(目录内已经是 v' + diskVersion + ')');
+      setDirState('ok', '已就绪 —— ' + dirHandle.name + '（目录内已经是 v' + diskVersion + '）');
     } else {
-      setDirState('ok', '已就绪 —— ' + dirHandle.name + '(目录内版本 ' + diskVersion + ')');
+      setDirState('ok', '已就绪 —— ' + dirHandle.name + '（目录内版本 ' + diskVersion + '）');
     }
 
     const granted = await ensurePermission(dirHandle, false);
     permOk = granted;
     if (granted) {
-      hint.textContent = '写入权限已就绪,无需再点任何按钮。';
+      hint.textContent = '写入权限已就绪，无需再点任何按钮。';
       setDefaultDirHint(false);
       btnGrant.hidden = true;
     } else {
-      setDirState('warn', '已定位 ' + dirHandle.name + '(目录内版本 ' + diskVersion + ')—— 待授权');
-      hint.textContent = '浏览器安全模型要求每次浏览器重启后重新授权一次;'
-        + '点一下即可,不需要重新选目录。';
+      setDirState('warn', '已定位 ' + dirHandle.name + '（目录内版本 ' + diskVersion + '）—— 待授权');
+      hint.textContent = '浏览器每次重启后需重新授权一次；'
+        + '点一下即可，不需要重新选目录。';
       setDefaultDirHint(false);
       btnGrant.hidden = false;
     }
@@ -368,8 +368,8 @@ async function refreshDirUI() {
     permOk = false;
     diskVersion = '';
     await kvDel(K_DIR).catch(() => {});
-    setDirState('err', '之前记录的目录已失效(' + errText(e) + '),请重新选择。');
-    hint.textContent = '请重新选一次:目录里有 manifest.json 的那一层。';
+    setDirState('err', '之前记录的目录已失效（' + errText(e) + '），请重新选择。');
+    hint.textContent = '请重新选一次：目录里有 manifest.json 的那一层。';
     setDefaultDirHint(true);
     btnPick.hidden = false;
     btnGrant.hidden = true;

@@ -47,7 +47,7 @@
     {
       "name": "复制货号",
       "words": ["复制货号", "货号"],
-      "files": ["src/live/copy-code.js", "src/content/wx-goods-tools.js", "src/live/compass-table.js"],
+      "files": ["src/live/copy-code.js", "src/content/wx-goods-tools.js", "src/live/compass-table.js", "src/live/xhs-copy-code.js"],
       "flags": ["liveCopyCode", "compassCopyCode", "compassTableCopyCode", "wxRowCopy"]
     },
     {

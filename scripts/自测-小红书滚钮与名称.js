@@ -704,6 +704,30 @@ async function testCopyCode() {
     win.close();
   });
 
+  await check('B1 分工：链接显示商品ID时，货号按钮仍只取名称末尾款号，不拿ID顶替', async () => {
+    const { win, doc } = makeDom('<!doctype html><body></body>');
+    const card = buildCardWithId(doc, '748392');
+    const linkId = '67a91c3e8b2f0012ab34cd56';
+    card.querySelector('.goods-card__subtitle-row a').textContent = linkId;
+    win.__flags = { xhsCopyCode: true };
+    loadCopy(win);
+    await sleep(500);
+    const btn = doc.querySelector('.dyc-xhs-copycode');
+    btn.click();
+    await sleep(20);
+    assert.equal(win.__copied, '748392', '链接是别的号时，货号按钮必须复制名称末尾款号');
+    assert.notEqual(win.__copied, linkId, '绝不用卡片 ID 链接顶替货号');
+
+    // 名称末尾也无款号、但链接是合法编码形态：同样报「无货号」
+    card.querySelector('.--color-text-title').textContent = '纯中文没有货号';
+    win.__copied = '';
+    btn.click();
+    await sleep(20);
+    assert.equal(win.__copied, '', '链接再像货号也不许复制');
+    assert.equal(btn.textContent, '无货号', '名称末尾取不到就报无货号');
+    win.close();
+  });
+
   await check('两条都取不到：不猜，按钮报「无货号」', async () => {
     const { win, doc } = makeDom('<!doctype html><body></body>');
     const card = buildCardWithId(doc, '查看详情');
@@ -748,28 +772,30 @@ async function testCopyCodeUI() {
     win.close();
   });
 
-  await check('悬停说明三态：初始讲规则 / 取到标来源 / 取不到讲原因', async () => {
+  await check('悬停说明三态：初始讲规则 / 取到标口径 / 取不到讲原因', async () => {
     const { win, doc } = makeDom('<!doctype html><body></body>');
     const card = buildCardWithId(doc, '748392');
     win.__flags = { xhsCopyCode: true };
     loadCopy(win);
     await sleep(500);
     const btn = doc.querySelector('.dyc-xhs-copycode');
-    assert.ok(/优先取卡片上这一款的号/.test(btn.title), '初始态要讲清取号规则');
-    assert.ok(/商品名末尾/.test(btn.title), '初始态要点明兜底来源');
+    assert.ok(/按商品名末尾取款号/.test(btn.title), '初始态要讲清只按商品名末尾取号');
 
     btn.click();
     await sleep(20);
-    assert.ok(/748392/.test(btn.title) && /卡片上显示的号/.test(btn.title),
-      '取到时要标明来源是卡片上的号');
+    assert.ok(/748392/.test(btn.title) && /按商品名末尾取的款号/.test(btn.title),
+      '取到时要标明是按商品名末尾取的款号');
+    assert.ok(!/卡片上显示的号/.test(btn.title), '不再把卡片上的号当货号来源');
 
-    // 推算档：来源必须标成「推算」，不能让用户以为是平台货号
+    // 链接里放着另一串合法编码：仍只复制名称末尾款号
     const name = card.querySelector('.--color-text-title');
-    name.textContent = '商品名称甲乙丙 748392';
-    card.querySelector('.goods-card__subtitle-row a').textContent = '查看详情';
+    name.textContent = '商品名称甲乙丙 W607Y0145';
+    card.querySelector('.goods-card__subtitle-row a').textContent = '9988776655';
     btn.click();
     await sleep(20);
-    assert.ok(/推算/.test(btn.title), '推算档必须标注「推算」');
+    assert.equal(win.__copied, 'W607Y0145', '链接有编码时也只能复制名称末尾款号');
+    assert.ok(/W607Y0145/.test(btn.title) && /按商品名末尾取的款号/.test(btn.title),
+      '悬停提示标明取值口径');
 
     const { win: w2, doc: d2 } = makeDom('<!doctype html><body></body>');
     const c2 = buildCardWithId(d2, '查看详情');
@@ -780,8 +806,8 @@ async function testCopyCodeUI() {
     const b2 = d2.querySelector('.dyc-xhs-copycode');
     b2.click();
     await sleep(20);
-    assert.ok(/没找到货号/.test(b2.title) && /只认名称末尾/.test(b2.title),
-      '取不到时要说清原因与限制');
+    assert.ok(/没找到货号/.test(b2.title) && /不会拿商品ID顶替/.test(b2.title),
+      '取不到时要说清原因与限制（不拿商品ID顶替）');
     win.close();
     w2.close();
   });
