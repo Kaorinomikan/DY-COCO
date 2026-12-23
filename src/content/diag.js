@@ -1482,13 +1482,6 @@
         L.push('- 后台等待:拍子放行 ' + (bt.nap || 0) + ' 次 · 兜底 ' + (bt.fb || 0) + ' 次' +
           (bt.fb > bt.nap ? ' ⚠ 拍子没推动,走的多是兜底' : ''));
       }
-      if (st.direct) {
-        var dd = st.direct;
-        L.push('- 直提(不点按钮):模板 ' + (dd.learned || 0) + ' 条 · 内建接口 ' +
-          (dd.builtin ? '可用' : '不可用(无 ewid)') + ' · 尝试 ' + (dd.tries || 0) +
-          ' 次 · 成功 ' + (dd.ok || 0) + ' 次 · 失败 ' + (dd.fail || 0) + ' 次' +
-          (dd.last ? (' · 最近:' + clamp(String(dd.last), 40)) : ''));
-      }
       L.push('- 身份键:' + (st.key || '无') + ' · 商品:' + (st.product || '无') +
         (st.secondsLeft === null || st.secondsLeft === undefined ? '' : (' · 距下次续讲 ' + st.secondsLeft + ' 秒')));
       L.push('- 现场:行 ' + (sc.rows || 0) + ' 个 · 讲解中标记 ' + (sc.marks || 0) + ' 个 · 锚点 ' +

@@ -1080,20 +1080,28 @@ const NAME_NUM_FIELDS = '库存|可售|剩余|现货|在售|已售|销量|佣金
  *    判成空。因此行首那份靠 NAME_MARK_HEAD_RE 先剥掉（见 getProductName ①′），
  *    行尾那份靠 NAME_MARK_TAIL_RE 兜（②″），CUT_RE 里那份负责名称**中间**的。
  *    三处配合，三种位置都干净，且不会把名称整段吃掉。
+ *
+ * ★ 2026-12-23（反馈 #180 / #181）：平台「商品标签」块共 7 个词 ——
+ *   高成交 / 高价值 / 高转化 / 高点击率 / 低点击率 / 低下单率 / 低支付率。
+ *   行首/行尾剥除词表补全 7 个（整词剥，要求旁边是空白或行端，避免把
+ *   「高价值感…」这类真标题当标签剥掉）；名称中间的切断仍沿用 10-14 的窄词表。
  */
-const NAME_MARK_WORDS = '高成交|讲解中|高点击率';
+const NAME_MARK_WORDS = '高成交|高价值|高转化|高点击率|低点击率|低下单率|低支付率|讲解中';
 
-/** 行首标记词（剥除用）：「高成交 商品名…」 */
-const NAME_MARK_HEAD_RE = new RegExp('^(?:' + NAME_MARK_WORDS + ')\\s*');
+/** 名称中间切断沿用的窄词表（新补的 4 个标签不参与中间切断，防截断真标题） */
+const NAME_MARK_CUT_WORDS = '高成交|讲解中|高点击率';
 
-/** 行尾标记词（剥除用）：「…商品名 高成交」 */
-const NAME_MARK_TAIL_RE = new RegExp('\\s*(?:' + NAME_MARK_WORDS + ')\\s*$');
+/** 行首标记词（剥除用）：「高成交 商品名…」；词后必须是空白或行尾 */
+const NAME_MARK_HEAD_RE = new RegExp('^(?:' + NAME_MARK_WORDS + ')(?:\\s+|$)');
+
+/** 行尾标记词（剥除用）：「…商品名 高成交」；词前必须是空白或行首 */
+const NAME_MARK_TAIL_RE = new RegExp('(?:^|\\s)(?:' + NAME_MARK_WORDS + ')\\s*$');
 
 /** 名称段的「字段起点」：命中即从这里切断 */
 const NAME_CUT_RE = new RegExp(
   '[¥￥$＄]'                                   // 价格符号，无条件切
   + '|设置卖点|未设提词'                       // 行内按钮文案，无条件切
-  + '|' + NAME_MARK_WORDS                      // 状态标记（高成交/讲解中），无条件切
+  + '|' + NAME_MARK_CUT_WORDS                  // 状态标记（中间切断沿用窄词表）
   + '|' + NAME_PRICE_WORDS                     // 价格类字段词，无条件切
   + '|(?:' + NAME_NUM_FIELDS + ')\\s*[:：]?\\s*[\\d]'   // 数量/时间类：词后必须跟数字
   + '|ID\\s*[:：]?\\s*[\\d]'                   // ID 同理（避免误伤含 "ID" 的英文名）

@@ -241,42 +241,6 @@
    *   赶上拍点,下一拍(≤4 秒)就清掉,与轮次消息的 3 秒观感一致。 */
   var STATUS_TTL_MS = 3000;
 
-  /* ★ 2026-12-22 抖音中控台「循环讲解直提」(用户原话:循环讲解要走跳转,有点妨碍,
-   *   能不能做成直提;现有的已经完善的讲解模式作为兜底)
-   * ----------------------------------------------------------
-   * 现状:到点续讲 = 在行内点「弹出讲解卡」。行被虚拟列表回收 / 用户翻走时,
-   *   还得原生搜索(把列表筛成一行再还原)或分段滚屏把它找回来 —— 画面会跳。
-   * 直提:同一次点击时顺手把平台自己发的「弹卡」请求记下来(stock-net-probe
-   *   页面世界的请求记录,原始 url/method/body 原样照抄),之后同一件商品在讲时
-   *   直接重放这一条请求 —— 不找行、不搜索、不滚屏、不点按钮。
-   * 兜底:没学会 / 请求失败 / 回执不是成功 ⇒ 原样交回现有流程(弹卡优先 →
-   *   取消→讲解),现有模式本体一行不改。
-   * 安全:模板按商品 ID 绑定(只给同一个商品用),并且只在「刚看到过它在讲」
-   *   (lectOn===1 且 lectSeenAt 不过期)时才发;用户取消 / 换品 / 自家有欠账 ⇒ 不发。
-   * 两类账号都覆盖(2026-12-22 用户问「有【弹出讲解卡】的、没有的怎么办」):
-   *   · 有【弹出讲解卡】按钮 ⇒ 学「弹卡」请求,直提时重放 pop 模板;
-   *   · 没有这枚按钮(灰度的老版/简版)⇒ 现有模式走「取消讲解→讲解」,成功时顺带学
-   *     「讲解」请求,直提时先重放 pop 模板、没有再重放 start 模板(只发讲解请求、不取消),
-   *     平台认(回执成功)就继续直提;不认 ⇒ 原样退回「取消讲解→讲解」点击流程。
-   * ========================================================== */
-  var DIRECT_TTL_MS = 20 * 60 * 1000;          // 模板有效期(场次/会话参数会变)
-  var DIRECT_CONFIRM_TTL_MS = 10 * 60 * 1000;  // 距上次在页面确认在讲超过这么久就不直提,交回核实
-  var DIRECT_LEARN_MAX = 3;                    // 同一商品同一动作最多学 3 次
-  var DIRECT_FAIL_MAX = 2;                     // 同一动作连续直提失败 2 次 ⇒ 丢模板并停学 10 分钟
-  var DIRECT_BAN_MS = 10 * 60 * 1000;
-  var DIRECT_TIMEOUT_MS = 1500;                // 等平台回执上限
-  var DIRECT_LEARN_TTL_POP = 4000;             // 学「弹卡」时探针开窗时长
-  var DIRECT_LEARN_TTL_START = 6000;           // 学「讲解」时探针开窗时长(等翻转更久)
-
-  var directTpls = {};            // kind|productId -> {method,url,body,mark,at,fromId}
-  var directLearn = null;         // 正在学的一次 {kind, productId, at}
-  var directLearnTries = {};      // kind|productId -> 已尝试学习次数
-  var directLearnAt = {};         // kind|productId -> 上次尝试时刻(防连拍狂开探针)
-  var directBan = {};             // kind|productId -> 停学停用到何时(连续失败后冷却)
-  var directBusy = false;
-  var learnNudgeBusy = false;     // 预学点击进行中(只点弹卡,不记轮次)
-  var learnNudgeAt = 0;
-
   var state = {
     on: false,              // 用户当面开关(胶囊上的那枚)
     minutes: DEF_MIN,
@@ -392,15 +356,7 @@
     lectRowEl: null,
     lectProbeAt: 0,
     extRestarts: 0,
-    statusTtlAt: 0,
-    /* ★ 2026-12-22 直提账本(诊断用):最近一次「在页面上真看到它正在讲」的时刻;
-     *   tries/ok/fail 只增不减,报告里能分清「没学会」「学会但被拒」「没走直提」。 */
-    lectSeenAt: 0,
-    directTries: 0,
-    directOk: 0,
-    directFail: 0,
-    directFailStreak: 0,
-    directLast: ''
+    statusTtlAt: 0
   };
 
   var host = null;          // 标题行里的 Shadow DOM 宿主
@@ -569,6 +525,23 @@
     return false;
   }
 
+  /**
+   * 平台「商品标签」节点（2026-12-23 反馈 #180 / #181）。
+   * ----------------------------------------------------------
+   * 中控台商品行/列表里会渲染诊断标签块（高成交 / 高价值 / 高转化 / 高点击率 /
+   * 低点击率 / 低下单率 / 低支付率 …），实测类名形如：
+   *   intelligentLabelsNewWrapper-b16f4f > intelligentLabelsBlock-b16f4f
+   *   > intelligentLabelsBlock_labellist-b16f4f > intelligentLabel-f89bbc
+   * 哈希后缀随平台构建变化 ⇒ 只认类名里的 intelligentLabel 词干。
+   * 取名取文本时整棵跳过：以后平台新增任何标签也不会再混进商品名。
+   */
+  function isPlatformTagNode(el) {
+    if (!el || el.nodeType !== 1) return false;
+    var cls = el.className;
+    if (typeof cls !== 'string') cls = (el.getAttribute && el.getAttribute('class')) || '';
+    return cls.indexOf('intelligentLabel') >= 0;
+  }
+
   function pageText(el) {
     if (!el) return '';
     if (!document.createTreeWalker || !el.nodeType) return (el.textContent || '').replace(/\s+/g, ' ').trim();
@@ -577,7 +550,8 @@
       var walker = document.createTreeWalker(el, NodeFilter.SHOW_ELEMENT | NodeFilter.SHOW_TEXT, {
         acceptNode: function (n) {
           if (n.nodeType === 1) {
-            return isExtNode(n) ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_SKIP;
+            return (isExtNode(n) || isPlatformTagNode(n))
+              ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_SKIP;
           }
           return NodeFilter.FILTER_ACCEPT;
         }
@@ -2252,8 +2226,18 @@
        平台标签 / 图标字形里夹着零宽字符（U+200B 等）或私用区图标码位（U+E000–U+F8FF）
        时，`\s` 不认它们、也不属于任何可剥词 —— 行尾的「高点击率」就永远匹配不到 `$`，
        整段标签留在名字里。先统一清掉不可见格式字符、控制字符与私用区图标字形，
-       再走下面的剥尾逻辑。 */
-    var t = String(s == null ? '' : s)
+       再走下面的剥尾逻辑。
+       ★ 2026-12-23（#180 / #181 回访）：手工码位表仍可能漏 —— 改用 Unicode 属性
+       转义一次清掉全部 Cf/Cc/Co/Cs/Zl/Zp（零宽、双向控制、私用区图标、行分隔符），
+       老内核不支持时自动退回手工表；韩文填充符等非 Cf 的不可见码位两部都清。 */
+    var inv = cleanName._inv;
+    if (inv === undefined) {
+      try { inv = new RegExp('[\\p{Cf}\\p{Cc}\\p{Co}\\p{Cs}\\p{Zl}\\p{Zp}]', 'gu'); } catch (e) { inv = null; }
+      cleanName._inv = inv;
+    }
+    var t = String(s == null ? '' : s);
+    if (inv) t = t.replace(inv, '');
+    t = t
       .replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F-\u009F\u00AD\u034F\u061C\u115F\u1160\u180B-\u180E\u200B-\u200F\u202A-\u202E\u2060-\u206F\u3164\uFE00-\uFE0F\uFEFF\uFFA0\uE000-\uF8FF]/g, '')
       .replace(/\s+/g, ' ').trim();
     /* ★ 2026-11-01(用户截图:消息盒子值段出现「预热中 【KiKi】…」):
@@ -2273,9 +2257,15 @@
        平台状态标签（高点击率 / 高成交）与按钮闪字（已复制 / 无货号 / 复制失败）
        可能排在「ID」前后；旧写法只认「(ID)?货号」，这些排列全都漏切，整段尾巴
        会进消息提示。改成循环剥尾：先剥状态标签 / 闪字，再剥裸露的「ID」，
-       剥到不再变化为止（最多 6 轮防死循环）。 */
-    var tailNoise = /(?:\s*(?:高成交|高点击率|高转化|低点击率|低转化|讲解中|已复制|无货号|复制失败))+$/;
-    for (var g2 = 0; g2 < 6; g2++) {
+       剥到不再变化为止。
+       ★ 2026-12-23（反馈 #180 / #181 回访）：平台「商品标签」块共 7 个词
+       （高成交 / 高价值 / 高转化 / 高点击率 / 低点击率 / 低下单率 / 低支付率），
+       旧词表漏了 高价值 / 低下单率 / 低支付率 3 个；而且整段 `(?:...)+$` 要求
+       尾巴**全部**命中才剥 —— 末尾只要夹一个词表外的词（如「… 高成交 高价值」），
+       整条尾巴原样留下。现在词表补全 7 个标签 + 原有闪字，改为**每次只剥最末
+       一个词**、循环剥到干净（最多 24 轮，远大于 7 标签 + ID + 闪字的组合）。 */
+    var tailNoise = /[\s·|｜,，、/]*(?:高成交|高价值|高转化|高点击率|低点击率|低下单率|低支付率|低转化|讲解中|已复制|无货号|复制失败)[\s·|｜,，、/]*$/;
+    for (var g2 = 0; g2 < 24; g2++) {
       var t3 = t;
       t3 = t3.replace(tailNoise, '');
       t3 = t3.replace(/([A-Za-z0-9]*\d[A-Za-z0-9]*)\s*ID\s*$/i, '$1');   // 款号紧邻/空格接 ID
@@ -2292,6 +2282,7 @@
     var best = '', bestScore = -1;
     $$('div, span, a, p', row).forEach(function (el) {
       if (insideExtNode(el, row)) return;              // 我方注入的按钮子树不参与取名(#178/#179)
+      if (isPlatformTagNode(el)) return;               // 平台诊断标签节点不当商品名(#180/#181)
       var t = cleanName(pageText(el));
       if (t.length < 4 || t.length > 60) return;
       if (/^[¥￥\d.,\s]+$/.test(t)) return;
@@ -3463,7 +3454,7 @@
     var live = arguments.length ? liveRow : findLiveRow();
 
     if (!state.key) {
-      if (live) { commitProduct(rowKey(live), rowName(live), now); noteLectureObserved(); }
+      if (live) commitProduct(rowKey(live), rowName(live), now);
       return;
     }
     // 用户手动换品沿用两拍确认，重渲染的一次抖动不重置计时。
@@ -3471,7 +3462,7 @@
       var key = rowKey(live);
       if (state.pendingKey !== key) { state.pendingKey = key; state.pendingTicks = 0; }
       state.pendingTicks += 1;
-      if (state.pendingTicks >= ID_CONFIRM_TICKS) { commitProduct(key, rowName(live), now); noteLectureObserved(); }
+      if (state.pendingTicks >= ID_CONFIRM_TICKS) commitProduct(key, rowName(live), now);
       return;
     }
     state.pendingKey = '';
@@ -3540,9 +3531,7 @@
     var now = Date.now();
     state.startedAt = now;
     state.nextAt = now + intervalMs();
-    /* ★ 2026-12-22:第一次跳过也要在胶囊状态行里说清楚(原先 skips>=2 才显示 ⇒
-     *   用户看到的就是「什么提示都没有」)。 */
-    setStatusLine('已跳过 ' + state.skips + ' 轮 · ' + why, 'warn');
+    if (state.skips >= 2) setStatusLine('已跳过 ' + state.skips + ' 轮 · ' + why, 'warn');
     paint();
   }
 
@@ -3589,414 +3578,9 @@
     state.startedAt = Date.now();
     state.nextAt = state.startedAt + intervalMs();
     state.lastShotAt = state.startedAt;
-    /* ★ 2026-12-22 直提成功后调用时 row 可能为空(没找行) ⇒ 无行就不记定位记忆 */
-    var anchorRow = findRowByKey() || row;
-    state.rowAnchor = anchorRow ? recordRowAnchor(anchorRow) : null;
-    state.lectSeenAt = state.startedAt;      // 这一轮确认了它仍在讲
+    state.rowAnchor = recordRowAnchor(findRowByKey() || row);
     paint();
     reportCycle(name, false, how);
-  }
-
-  /* ==========================================================
-   * 2026-12-22 抖音中控台 · 循环讲解直提(纯函数 + 学习/重放)
-   * ----------------------------------------------------------
-   * 学习:点现有按钮前后用 stock-net-probe 开窗,成功后挑出平台自己发的那条写请求;
-   * 重放:同一商品再在讲时原样发回去,成功才记一轮;任何不确定都交回现有模式。
-   * ========================================================== */
-
-  function directJson(text) {
-    try {
-      var s = String(text == null ? '' : text);
-      if (!s) return null;
-      var j = JSON.parse(s);
-      return (j && typeof j === 'object') ? j : null;
-    } catch (e) { return null; }
-  }
-
-  /** 采集/埋点类地址:绝不当「弹卡请求」学、更不重放 */
-  function isTelemetryUrl(url) {
-    var path = String(url || '');
-    try { path = new URL(path, location.href).pathname || path; } catch (e) { /* 保留原串 */ }
-    return /(?:^|[\/._-])(?:log|logs|monitor|monitoring|mcs|slardar|sentry|track|tracking|collect|report|abtest|buried|sensor|stat|stats|statistic|metric|metrics|apm|trace|event|events|tea)(?:[\/._-]|$)/i.test(path);
-  }
-
-  function directMarkValueOk(v) {
-    if (v === true || v === 0 || v === 200) return true;
-    var s = String(v == null ? '' : v).trim().toLowerCase();
-    return s === '0' || s === '200' || s === 'true' || s === 'success' || s === 'ok';
-  }
-
-  /**
-   * 平台回执的业务码:返回 {field, value, success} 或 null。
-   * 只认顶层常见字段(抖店/百应接口回执:code / status_code / st / err_no …)。
-   * 字段不存在就是 null —— 不猜嵌套,不把「HTTP 200」当业务成功。
-   */
-  function bizMarkOf(respText) {
-    var j = directJson(respText);
-    if (!j) return null;
-    var fields = ['code', 'status_code', 'statusCode', 'err_no', 'errno', 'err_code',
-                  'error_code', 'st', 'status', 'ret', 'result_code', 'retcode', 'errcode'];
-    for (var i = 0; i < fields.length; i++) {
-      var f = fields[i];
-      if (Object.prototype.hasOwnProperty.call(j, f) && j[f] !== null && typeof j[f] !== 'object') {
-        return { field: f, value: j[f], success: directMarkValueOk(j[f]) };
-      }
-    }
-    if (typeof j.success === 'boolean') return { field: 'success', value: j.success, success: j.success };
-    return null;
-  }
-
-  /** 重放回执判定:有学习到的 mark 就逐字段比等价;否则退回通用业务码 */
-  function judgeBizResp(respText, mark) {
-    var j = directJson(respText);
-    if (!j) return { ok: false, why: '回执不是 JSON' };
-    if (mark && mark.field) {
-      if (j[mark.field] === undefined || j[mark.field] === null) {
-        return { ok: false, why: '回执缺 ' + mark.field };
-      }
-      var same = String(j[mark.field]) === String(mark.value);
-      return same ? { ok: true, why: '' }
-        : { ok: false, why: mark.field + '=' + j[mark.field] + '≠' + mark.value };
-    }
-    var m = bizMarkOf(respText);
-    if (m && m.success) return { ok: true, why: '' };
-    return { ok: false, why: m ? (m.field + '=' + m.value) : '回执无业务码' };
-  }
-
-  /**
-   * 从探针抓到的请求里挑「这次动作发出的那一条」。
-   * 硬条件:2xx、非 GET、非埋点、带请求体、且 url 或 body 里出现本商品 ID。
-   * 加分:路径含 pop/explain/card/lecture 语义、回执业务成功、POST。
-   */
-  function pickDirectRecord(records, productId, kind) {
-    if (!records || !records.length) return null;
-    var id = String(productId || '');
-    if (!id) return null;
-    var hintRe = /(?:pop|popup|explain|lecture|jiangjie|card)/i;
-    var best = null, bestScore = 0;
-    for (var i = 0; i < records.length; i++) {
-      var r = records[i];
-      if (!r) continue;
-      var status = Number(r.status || 0);
-      if (!(status >= 200 && status < 300)) continue;
-      var method = String(r.method || '').toUpperCase();
-      if (!method || method === 'GET' || method === 'HEAD' || method === 'OPTIONS') continue;
-      var url = String(r.url || '');
-      var body = String(r.reqBody || '');
-      if (!url || !body) continue;
-      if (isTelemetryUrl(url)) continue;
-      if (url.indexOf(id) < 0 && body.indexOf(id) < 0) continue;
-      var m = bizMarkOf(r.respText);
-      if (m && m.success === false) continue;
-      var score = 1;
-      if (url.indexOf(id) >= 0) score += 2;
-      if (body.indexOf(id) >= 0) score += 2;
-      if (hintRe.test(url)) score += 2;
-      if (m && m.success === true) score += 2;
-      if (method === 'POST') score += 1;
-      if (score > bestScore) { bestScore = score; best = r; }
-    }
-    return best;
-  }
-
-  /** 诊断里只露路径,不把查询串/令牌打进回复框(诊断 JSON 里探针另有原始段) */
-  function shortPath(url) {
-    var s = String(url || '');
-    try { var u = new URL(s, location.href); return (u.pathname || s).slice(0, 80); }
-    catch (e) { return s.split('?')[0].slice(0, 80); }
-  }
-
-  function directProbeApi() {
-    try {
-      var p = window.__DYC_STOCK_PROBE__;
-      if (!p) return null;
-      if (typeof p.arm !== 'function' || typeof p.records !== 'function' || typeof p.sendRequest !== 'function') return null;
-      return p;
-    } catch (e) { return null; }
-  }
-
-  function directKey(kind, pid) { return String(kind || '') + '|' + String(pid || ''); }
-  var DIRECT_FORM_CT = 'application/x-www-form-urlencoded;charset=UTF-8';
-  var DIRECT_JSON_CT = 'application/json;charset=UTF-8';
-
-  function directGet(kind) {
-    var t = directTpls[kind];
-    if (!t) return null;
-    if (Date.now() - (t.at || 0) > DIRECT_TTL_MS) { delete directTpls[kind]; return null; }
-    return t;
-  }
-
-  function directTemplateCount() {
-    var n = 0, now = Date.now();
-    for (var k in directTpls) {
-      if (!Object.prototype.hasOwnProperty.call(directTpls, k)) continue;
-      var t = directTpls[k];
-      if (t && now - (t.at || 0) <= DIRECT_TTL_MS) n += 1;
-    }
-    return n;
-  }
-
-  /** 请求体像不像表单(promotion_id=123&cancel=false):像就按表单发,否则按 JSON */
-  function directGuessContentType(body) {
-    var s = String(body || '').trim();
-    if (!s) return '';
-    if (s.charAt(0) === '{' || s.charAt(0) === '[') return DIRECT_JSON_CT;
-    return /^[^=&\s]+=[^&]*(\&|$)/.test(s) ? DIRECT_FORM_CT : '';
-  }
-
-  /** 页面会话标识 ewid(所有 buyin 接口都带,从资源时间线取最近一条) */
-  function findEwidDirect() {
-    try {
-      if (typeof performance === 'undefined' || !performance.getEntriesByType) return '';
-      var es = performance.getEntriesByType('resource') || [];
-      for (var i = es.length - 1, n = 0; i >= 0 && n < 400; i--, n++) {
-        var m = /[?&]ewid=([0-9a-f]{16,})/i.exec(es[i].name || '');
-        if (m) return m[1];
-      }
-    } catch (e) { /* 时间线不可用 */ }
-    return '';
-  }
-
-  /**
-   * 2026-12-22 17:53 诊断「接口取样」实测到的平台接口:
-   *   弹卡  POST /api/anchor/livepc/popup_current?ewid=…  form: promotion_id=<id>
-   *   讲解  POST /api/anchor/livepc/setcurrent?ewid=…     form: promotion_id=<id>&cancel=false
-   * 成功回执都是 {"code":0,"st":0,…}。
-   * 有学习模板优先用学习模板(平台改版自动跟随);没有就按这两条实测接口拼一份
-   * 内建兜底 —— 只要拿得到会话 ewid,不必先点过一次、也不怕换品/刷新丢学习值。
-   */
-  function directBuiltin(kind, pid) {
-    var ewid = findEwidDirect();
-    if (!ewid) return null;
-    var q = '?ewid=' + encodeURIComponent(ewid);
-    if (kind === 'pop') {
-      return {
-        method: 'POST',
-        url: '/api/anchor/livepc/popup_current' + q,
-        body: 'promotion_id=' + encodeURIComponent(pid),
-        contentType: DIRECT_FORM_CT,
-        mark: { field: 'code', value: 0, success: true },
-        fromId: pid, hasId: true, at: Date.now(), builtin: true
-      };
-    }
-    if (kind === 'start') {
-      return {
-        method: 'POST',
-        url: '/api/anchor/livepc/setcurrent' + q,
-        body: 'promotion_id=' + encodeURIComponent(pid) + '&cancel=false',
-        contentType: DIRECT_FORM_CT,
-        mark: { field: 'code', value: 0, success: true },
-        fromId: pid, hasId: true, at: Date.now(), builtin: true
-      };
-    }
-    return null;
-  }
-
-  /**
-   * 取一份可直接发出去的模板(已把商品/promotion ID 换成当前商品的):
-   *   ① 学习到的模板(按 kind 一份、跨商品复用:把学到的那个 ID 原样替换成当前 ID);
-   *   ② 没学过 ⇒ 用实测过的内建接口拼一份(拿不到 ewid 就没有)。
-   */
-  function directPlan(kind, pid) {
-    var tpl = directGet(kind);
-    var builtin = false;
-    if (!tpl) {
-      tpl = directBuiltin(kind, pid);
-      builtin = true;
-    }
-    if (!tpl) return null;
-    if (tpl.fromId && String(tpl.fromId) !== String(pid)) {
-      if (tpl.hasId === false) return null;      // 学到的请求不带商品 ID ⇒ 不能给别的商品用
-      var swap = function (s) { return String(s == null ? '' : s).split(String(tpl.fromId)).join(String(pid)); };
-      return { url: swap(tpl.url), body: swap(tpl.body), method: tpl.method, mark: tpl.mark,
-        contentType: tpl.contentType, builtin: builtin, kind: kind };
-    }
-    return { url: tpl.url, body: tpl.body, method: tpl.method, mark: tpl.mark,
-      contentType: tpl.contentType, builtin: builtin, kind: kind };
-  }
-
-  /**
-   * 点击前给探针开窗(只在「这个动作还没学会、没被停学、探针在场」时)。
-   * 等待上限 ~550ms:探针没就绪也不拖住点击 —— 本轮学不到,下一轮再试(最多 3 次)。
-   */
-  async function armDirectLearn(kind) {
-    try {
-      var pid = idOfKey(state.key);
-      if (!pid) return false;
-      var bk = directKey(kind, pid);
-      var banned = !!(directBan[bk] && Date.now() < directBan[bk]);
-      if (directGet(kind) && !banned) return false;
-      if (!directProbeApi()) return false;
-      if ((directLearnTries[bk] || 0) >= DIRECT_LEARN_MAX) return false;
-      if (directLearnAt[bk] && Date.now() - directLearnAt[bk] < 4000) return false;
-      directLearnTries[bk] = (directLearnTries[bk] || 0) + 1;
-      directLearnAt[bk] = Date.now();
-      directLearn = { kind: kind, productId: pid, at: Date.now() };
-      var pArm = directProbeApi().arm(kind === 'start' ? DIRECT_LEARN_TTL_START : DIRECT_LEARN_TTL_POP);
-      await Promise.race([Promise.resolve(pArm).catch(function () {}), sleep(500)]);
-      await sleep(40);              // 让 MAIN 世界把 arm 命令处理完再点
-      if (!directLearn || directLearn.kind !== kind) return false;
-      return true;
-    } catch (e) { return false; }
-  }
-
-  /** 动作被确认成功后,从探针记录里挑出平台这次发的请求并记成模板(按动作一份,换品可复用) */
-  async function collectDirectLearn(ok) {
-    var dl = directLearn;
-    directLearn = null;
-    if (!dl || !ok) return;
-    var p = directProbeApi();
-    if (!p) return;
-    try { await sleep(150); } catch (e) { /* 忽略 */ }
-    var recs = [];
-    try { recs = p.records() || []; } catch (e2) { recs = []; }
-    var rec = pickDirectRecord(recs, dl.productId, dl.kind);
-    if (!rec) {
-      noteDiag('直提未学到(' + dl.kind + '):本轮 ' + recs.length + ' 条记录里没有带商品 ID 的写请求');
-      return;
-    }
-    var mark = bizMarkOf(rec.respText);
-    if (!mark || mark.success !== true) {
-      noteDiag('直提未学到(' + dl.kind + '):候选请求回执没有成功业务码 ⇒ 不重放');
-      return;
-    }
-    var url = String(rec.url || '');
-    var body = String(rec.reqBody || '');
-    var fromId = String(dl.productId || '');
-    directTpls[dl.kind] = {
-      method: String(rec.method || 'POST').toUpperCase(),
-      url: url,
-      body: body,
-      contentType: directGuessContentType(body),
-      mark: mark,
-      at: Date.now(),
-      fromId: fromId,
-      hasId: !!(fromId && (url.indexOf(fromId) >= 0 || body.indexOf(fromId) >= 0))
-    };
-    state.directLast = '';          // 学会即清掉之前的「还没学会」占位说明
-    noteDiag('直提已学会(' + dl.kind + '):' + shortPath(url) + ' [' + mark.field + '=' + mark.value + ']');
-  }
-
-  function directFail(kind, why) {
-    state.directFail = (state.directFail || 0) + 1;
-    state.directFailStreak = (state.directFailStreak || 0) + 1;
-    state.directLast = String(why || '').slice(0, 60);
-    noteDiag(String(why || '直提失败') + ' ⇒ 交回现有流程');
-    var pid = idOfKey(state.key);
-    if (state.directFailStreak >= DIRECT_FAIL_MAX && pid) {
-      var k = directKey(kind, pid);
-      delete directTpls[kind];
-      delete directLearnTries[k];
-      delete directLearnAt[k];
-      state.directFailStreak = 0;
-      directBan[k] = Date.now() + DIRECT_BAN_MS;
-      noteDiag('直提(' + kind + ')连续失败 ⇒ 丢弃该动作模板并停用 ' + Math.round(DIRECT_BAN_MS / 60000) + ' 分钟');
-    }
-  }
-
-  /**
-   * 直提一次。返回:'ok' 平台回执确认成功 / 'none' 没条件或失败(交回现有流程) / 'abort' 被喊停。
-   * ⚠ 这里不发任何 DOM 点击、不滚屏、不搜索 —— 成功时界面一点不动。
-   */
-  async function tryDirect(kind, mark) {
-    if (directBusy) return 'none';
-    if (state.lectOn !== 1) return 'none';
-    if (state.passive || state.owedResume || state.cancelPending) return 'none';
-    var pid = idOfKey(state.key);
-    if (!pid) return 'none';
-    if (directBan[directKey(kind, pid)] && Date.now() < directBan[directKey(kind, pid)]) return 'none';
-    if (!state.lectSeenAt || Date.now() - state.lectSeenAt > DIRECT_CONFIRM_TTL_MS) {
-      noteDiag('直提暂不使用:太久没在页面上确认它还在讲');
-      return 'none';
-    }
-    var plan = directPlan(kind, pid);
-    if (!plan) return 'none';
-    var p = directProbeApi();
-    if (!p) return 'none';
-    directBusy = true;
-    state.directTries = (state.directTries || 0) + 1;
-    var t0 = Date.now();
-    var r = null;
-    try {
-      var opts = { method: plan.method, body: plan.body };
-      if (plan.contentType) opts.contentType = plan.contentType;
-      r = await Promise.race([
-        Promise.resolve(p.sendRequest(plan.url, opts)).catch(function () { return null; }),
-        sleep(DIRECT_TIMEOUT_MS).then(function () { return { status: 0, text: '[直提超时]' }; })
-      ]);
-    } catch (e) { r = null; }
-    directBusy = false;
-    if (aborted(mark)) return 'abort';
-    if (!r || !r.status) { directFail(kind, '直提无回执'); return 'none'; }
-    if (r.status < 200 || r.status >= 300) { directFail(kind, '直提 HTTP ' + r.status); return 'none'; }
-    var v = judgeBizResp(r.text, plan.mark);
-    if (!v.ok) { directFail(kind, '直提被拒(' + v.why + ')'); return 'none'; }
-    state.directOk = (state.directOk || 0) + 1;
-    state.directFailStreak = 0;
-    state.directLast = '成功 ' + (Date.now() - t0) + 'ms' + (plan.builtin ? ' · 内建接口' : '');
-    state.lectSeenAt = Date.now();
-    noteDiag('直提' + (kind === 'pop' ? '弹卡' : '讲解') + '成功(未点按钮 · ' +
-      (Date.now() - t0) + 'ms · ' + (plan.builtin ? '内建 ' : '') + shortPath(plan.url) + ')');
-    return 'ok';
-  }
-
-  /**
-   * 「顺手预学」—— 2026-12-22 诊断(17:47)根因修复
-   * ----------------------------------------------------------
-   * 现场:17:47:17 看到某商品在讲并接手(行还在眼前),15 秒后到点再找,那行已被
-   *   虚拟列表回收(liveRow=null),秒档只记「跳过 1/3」;全程一次按钮都没点过
-   *   ⇒ pop.tries=0 / direct.learned=0。**直提不是被拒,是还没机会学会**
-   *   (模板要靠一次真实点击发出的平台请求)。等搜索兜底轮要拖到 45 秒以后,
-   *   而那一跳正是用户嫌碍事的。
-   * 修法:接手后行还在眼前、看到它在讲且还没学会时,下一拍(2 秒内)顺手点一次
-   *   「弹出讲解卡」——不等到点、不改 nextAt、不算轮次,只为把平台请求学下来
-   *   (弹卡本身也是正常动作:把讲解卡重新弹出来)。只点弹卡、绝不取消讲解;
-   *   没有弹卡按钮的账号不预学,仍等常规轮里的「讲解」点击顺带学。
-   * 频率:armDirectLearn 自带 4 秒冷却 + 最多 3 次 + 探针缺席即退。
-   */
-  async function maybeLearnDirect() {
-    if (!state.on || state.phase !== 'run' || state.busy || learnNudgeBusy) return;
-    if (state.owedResume || state.cancelPending || state.passive) return;
-    if (state.lectOn !== 1 || pageHidden()) return;
-    var pid = idOfKey(state.key);
-    if (!pid) return;
-    if (directGet('pop') || directGet('start')) return;
-    if (!directProbeApi()) return;
-    var k = directKey('pop', pid);
-    if ((directLearnTries[k] || 0) >= DIRECT_LEARN_MAX) return;
-    if (directBan[k] && Date.now() < directBan[k]) return;
-    var now = Date.now();
-    if (now - learnNudgeAt < 2500) return;
-    if (directLearnAt[k] && now - directLearnAt[k] < 4000) return;
-    /* 到点前 2.5 秒内不抢:让 doFastCycle/doCycle 自己走完整一轮(它同样会学)。 */
-    if (state.nextAt && state.nextAt - now < 2500) return;
-    var row = null;
-    try { row = findRowByKey(); } catch (e) { row = null; }
-    if (!row) { try { row = findLiveRow(); } catch (e2) { row = null; } }
-    if (!row || !isLecturing(row)) return;
-    var pop = null;
-    try { pop = findPopBtn(row); } catch (e3) { pop = null; }
-    if (!pop || !clickable(pop)) {
-      if (!directGet('start')) state.directLast = '还没学会:当前商品没有弹卡按钮,等一次讲解点击';
-      return;
-    }
-    learnNudgeBusy = true;
-    learnNudgeAt = now;
-    try {
-      var armed = await armDirectLearn('pop');
-      if (!armed) return;
-      if (!state.on || state.busy || state.phase !== 'run') { directLearn = null; return; }
-      var r2 = findRowByKey() || row;
-      var p2 = r2 ? findPopBtn(r2) : null;
-      if (!r2 || !isLecturing(r2) || !p2 || !clickable(p2)) { directLearn = null; return; }
-      noteDiag('直提预学:顺手点「' + txt(p2) + '」(不记轮次,只为学平台请求)');
-      fireClick(p2);
-      await sleep(POP_VERIFY_MS);
-      var r3 = findRowByKey() || r2;
-      if (r3 && isLecturing(r3)) await collectDirectLearn(true);
-      else directLearn = null;
-    } catch (e4) { directLearn = null; }
-    finally { learnNudgeBusy = false; }
   }
 
   /** ★ 2026-11-06 弹卡优先 —— 循环讲解的**最高优先级路径**
@@ -4025,32 +3609,25 @@
       return 'none';
     }
     noteDiag('弹卡优先:点「' + txt(btn) + '」(' + where + ')');
-    /* ★ 2026-12-22:这次真点下去了 ⇒ 顺手让探针开窗,成功后把这条平台请求学成直提模板。
-     *   探针不在 / 已学会 / 学满次数时立刻返回 false,不拖慢点击。 */
-    var learnArmed = await armDirectLearn('pop');
-    if (aborted(mark)) { if (learnArmed) directLearn = null; return 'abort'; }
     fireClick(btn);
     state.popTries = (state.popTries || 0) + 1;
     var until = Date.now() + POP_VERIFY_MS;
     while (Date.now() < until) {
       await nap(250);
-      if (aborted(mark)) { if (learnArmed) directLearn = null; return 'abort'; }
-      if (followCurrentLecture()) { if (learnArmed) directLearn = null; return 'abort'; }
+      if (aborted(mark)) return 'abort';
+      if (followCurrentLecture()) return 'abort';
       /* 误点成"取消讲解"会弹确认框 —— 点【取消】保住讲解卡,本轮按"没弹成"处理。
        * 平台文案会同时维护两套按钮时,这是唯一安全的退路。 */
       if (dismissCancelConfirm()) {
         noteDiag('弹卡优先:那枚按钮其实是取消 ⇒ 已点「取消」保住讲解,改走老流程');
         state.popNone = (state.popNone || 0) + 1;
-        if (learnArmed) directLearn = null;
         return 'none';
       }
       var now = findRowByKey() || row;
-      if (!now || !isLecturing(now)) { if (learnArmed) directLearn = null; return 'dropped'; }
+      if (!now || !isLecturing(now)) return 'dropped';
     }
     var after = findRowByKey() || row;
-    if (!after || !isLecturing(after)) { if (learnArmed) directLearn = null; return 'dropped'; }
-    if (learnArmed) await collectDirectLearn(true);
-    state.lectSeenAt = Date.now();
+    if (!after || !isLecturing(after)) return 'dropped';
     return 'ok';
   }
 
@@ -4062,46 +3639,31 @@
     var btn = firstBtn || null;
     var deadline = Date.now() + FLIP_WAIT_MS + VERIFY_MS;
     var clicks = 0;
-    var learnArmed = false;
     while (Date.now() < deadline && clicks < 4) {
-      if (aborted(mark)) { if (learnArmed) directLearn = null; return false; }
-      if (followCurrentLecture()) { if (learnArmed) directLearn = null; return false; }
+      if (aborted(mark)) return false;
+      if (followCurrentLecture()) return false;
       if (!btn) {
         var row = findRowByKey();
-        if (!row) { if (learnArmed) directLearn = null; return false; }
-        if (isLecturing(row)) {
-          if (learnArmed) await collectDirectLearn(true);
-          state.lectSeenAt = Date.now();
-          return true;
-        }
+        if (!row) return false;
+        if (isLecturing(row)) return true;
         var b = findLectureBtn(row);
         /* 2026-11-06:必须按态取"开始讲解",不能拿 pop 按钮顶上 ——
          * 点它只会再弹一次卡,永远等不到"在讲"的翻转。 */
         if (!b || kindOf(b) !== 'start' || !clickable(b)) { await nap(250); continue; }
         btn = b;
       }
-      /* ★ 2026-12-22:没有「弹出讲解卡」的那批账号(部分用户没有这枚按钮)走的就是
-       *   这里的「讲解」点击 ⇒ 顺手学平台自己的讲解请求,学会后同样能直提。 */
-      if (!learnArmed && clicks === 0) learnArmed = await armDirectLearn('start');
-      if (aborted(mark)) { if (learnArmed) directLearn = null; return false; }
-      if (followCurrentLecture()) { if (learnArmed) directLearn = null; return false; }
       fireClick(btn);
       btn = null;
       clicks += 1;
       var until = Date.now() + VERIFY_MS;
       while (Date.now() < until) {
         await nap(200);
-        if (aborted(mark)) { if (learnArmed) directLearn = null; return false; }
-        if (followCurrentLecture()) { if (learnArmed) directLearn = null; return false; }
+        if (aborted(mark)) return false;
+        if (followCurrentLecture()) return false;
         var v = findRowByKey();
-        if (v && isLecturing(v)) {
-          if (learnArmed) await collectDirectLearn(true);
-          state.lectSeenAt = Date.now();
-          return true;
-        }
+        if (v && isLecturing(v)) return true;
       }
     }
-    if (learnArmed) directLearn = null;
     return false;
   }
 
@@ -4170,22 +3732,6 @@
     var moved = null;
     var isRescue = false;                 // 这一轮是不是「搜索兜底轮」
     try {
-      /* ★ 2026-12-22 直提优先(抖音中控台,用户:「循环讲解要走跳转,有点妨碍」):
-       *   已学会本商品「弹卡」请求、且刚在页面上确认过它还在讲 ⇒ 先重放那条请求,
-       *   界面一点不动、不找行、不搜索、不滚屏。失败/没学会 ⇒ 原样往下走现有流程兜底。 */
-      if (!pageHidden() && state.lectOn === 1 && !state.owedResume && !state.cancelPending) {
-        var dkind = 'pop';
-        var dr = await tryDirect('pop', mark);
-        if (dr === 'none') { dkind = 'start'; dr = await tryDirect('start', mark); }
-        if (dr === 'abort') { noteDiag('直提被用户中止'); return; }
-        if (dr === 'ok') {
-          state.owedResume = 0;
-          state.cancelPending = 0;
-          finishFastCycle(findRowByKey() || null, name, dkind === 'pop' ? 'pop' : 're');
-          return;
-        }
-      }
-
       /* L0:行在可视区就直接拿 —— 秒档绝大多数轮次都走这一条,耗时几十毫秒。 */
       var row = findRowByKey();
 
@@ -4588,8 +4134,6 @@
     var followed = followCurrentLecture(any);
     ema('follow', Date.now() - tC);
     if (followed) return;
-    /* ★ 2026-12-22 直提预学:等待首轮期间行还在眼前 ⇒ 顺手点一次弹卡学请求(不记轮次)。 */
-    maybeLearnDirect();
     /* 无限模式的守夜态单独走一条路:只读探针,不进两档的常规链路。
      * 放在分档之前 —— 守夜是**跨档**的状态,与秒/分无关。 */
     if (state.phase === 'vigil') { vigilTick(); return; }
@@ -4712,7 +4256,6 @@
     if (!state.key && !state.product) {
       if (!key && !name) { paint(); return; }     // 行内容还没渲染出来 ⇒ 下一拍再说
       commitProduct(key, name, now);
-      noteLectureObserved();
       return;
     }
 
@@ -4730,7 +4273,6 @@
       }
       noteDiag('确认换品 ⇒ ' + shortName(name));
       commitProduct(key, name, now);
-      noteLectureObserved();
       return;
     }
     state.pendingKey = '';
@@ -4771,15 +4313,6 @@
   /* 2026-11-10:计时壳(见顶部「就地耗时探针」) */
   var checkNow = timeIt('check', checkNowBody);
 
-  /** ★ 2026-12-22:刚在页面上看到这一行在讲(接手/跟随/换品确认)⇒ 立刻记「在讲」。
-   *  原先要等下一拍 sampleLecture 才置 lectOn=1;若那行随即被虚拟列表回收(现场 17:52:55
-   *  跟随 B 商品后 liveRow=null),lectOn 会停在 -1 ⇒ 直提的安全闸不让发、预学也不触发。 */
-  function noteLectureObserved() {
-    state.lectOn = 1;
-    state.lectOffAt = 0;
-    state.lectSeenAt = Date.now();
-  }
-
   /** 认下当前商品并重开计时(2026-10-26:首次识别与确认换品共用一条路径) */
   function commitProduct(key, name, now) {
     // 空键兜底:行既没 id 也没名字时用名称前 8 字占位,否则每拍都会重开计时
@@ -4812,7 +4345,6 @@
     state.lectOn = -1;
     state.lectOffAt = 0;
     state.lectRowEl = null;
-    state.lectSeenAt = 0;            // 换品 ⇒ 旧商品「刚看到在讲」的时刻作废
     endScan();                       // 新商品 ⇒ 断点/圈数清零;若之前停在半路,顺手把视口还回去
     paint();
   }
@@ -4848,7 +4380,6 @@
     state.lectOn = -1;
     state.lectOffAt = 0;
     state.lectRowEl = null;
-    state.lectSeenAt = 0;
     state.statusTtlAt = 0;
     endScan();                       // 停表 ⇒ 断点清零,并把用户原来的滚动位置还回去
     paint();
@@ -4913,7 +4444,6 @@
     var prevOff = state.lectOffAt;
     state.lectOn = 1;
     state.lectOffAt = 0;
-    state.lectSeenAt = now;            // ★ 直提只在「刚看到它在讲」的有效期内才发
     if (!prevOff) return false;                        // 只见过 on ⇒ 不是重启
     if (prevOff < state.startedAt) return false;       // ③ 中断在本轮开始之前
     if (now - prevOff > LECT_REFRESH_MS) return false; // ③ 太久 ⇒ 当找回,不重置
@@ -4983,10 +4513,7 @@
     state.startedAt = Date.now();
     state.nextAt = state.startedAt + state.minutes * 60000;
     state.lastShotAt = state.startedAt;
-    /* ★ 2026-12-22 直提成功时 row 可能为空(没找行)⇒ 无行就不记定位记忆 */
-    var anchorRow2 = (row ? findRowByName(rowName(row) || name0) : findRowByName(name0)) || row;
-    state.rowAnchor = anchorRow2 ? recordRowAnchor(anchorRow2) : null;
-    state.lectSeenAt = state.startedAt;
+    state.rowAnchor = recordRowAnchor(findRowByName(rowName(row) || name0) || row);
     paint();
 
     /* 2026-10-27 用户报「第一眼没找到就弹失败,后来接上了又说已恢复」:
@@ -5020,20 +4547,6 @@
     var searched = false;                // 本轮走没走「按 ID 搜索」(决定停表时怎么说原因)
     pendingSearch = null;                // 本轮有没有动过搜索框(动过就必须还原)
     try {
-      /* ★ 2026-12-22 直提优先(与秒档同一口径):已学会本商品弹卡请求且在讲 ⇒ 直接重放,
-       *   不找行、不搜索、不滚屏;失败/没学会 ⇒ 原样走下面的现有流程。 */
-      if (!pageHidden() && state.lectOn === 1 && !state.owedResume && !state.cancelPending) {
-        var dkind2 = 'pop';
-        var dr = await tryDirect('pop', mark);
-        if (dr === 'none') { dkind2 = 'start'; dr = await tryDirect('start', mark); }
-        if (dr === 'abort') { noteDiag('直提被用户中止'); return; }
-        if (dr === 'ok') {
-          state.owedResume = 0;
-          state.cancelPending = 0;
-          finishSlowCycle(null, name0, dkind2 === 'pop' ? 'pop' : 're');
-          return;
-        }
-      }
       var row = findLiveRow() || findRowByKey();
       /* 2026-10-31:进门先量一次列表总高 —— 结论阶段要用它区分
        * 「商品真被下架 / 移出」(总高变短 ≥100px)与「只是被虚拟列表回收了」(总高不变)。
@@ -5271,25 +4784,20 @@
       }
       if (aborted(mark)) { noteDiag('续讲被中止(续讲点击前)'); return; }
       if (followCurrentLecture()) return;
-      /* ★ 2026-12-22:没「弹出讲解卡」的账号走这条「讲解」点击 ⇒ 顺手学讲解请求。 */
-      var learnStart2 = await armDirectLearn('start');
-      if (aborted(mark)) { if (learnStart2) directLearn = null; return; }
-      if (followCurrentLecture()) { if (learnStart2) directLearn = null; return; }
       fireClick(btn2);
 
       // 等状态翻转
       var ok = false;
       for (var i = 0; i < Math.ceil(VERIFY_MS / 200); i++) {
         await sleep(200);
-        if (aborted(mark)) { if (learnStart2) directLearn = null; return; }
-        if (followCurrentLecture()) { if (learnStart2) directLearn = null; return; }
+        if (aborted(mark)) return;
+        if (followCurrentLecture()) return;
         var verified = findRowByKey();
         if (verified && isLecturing(verified)) { ok = true; break; }
       }
 
-      if (!ok) { if (learnStart2) directLearn = null; failCycle('续讲后没检测到讲解中'); return; }
-      if (learnStart2) await collectDirectLearn(true);
-      state.lectSeenAt = Date.now();
+      if (!ok) { failCycle('续讲后没检测到讲解中'); return; }
+
       finishSlowCycle(row, name0, 're');
     } catch (e) {
       if (!aborted(mark)) failCycle('动作异常:' + (e && e.message ? e.message : e));
@@ -5506,7 +5014,6 @@
     if (!key && name === state.product) return false;
     abortCycle();
     commitProduct(key, name, Date.now());
-    noteLectureObserved();
     noteDiag('跟随当前讲解 ⇒ ' + shortName(name));
     return true;
   }
@@ -6183,16 +5690,6 @@
       /* 2026-11-12:另一台设备把同一个品「取消 → 再讲」的次数,以及当前认定的讲解态
        * （-1 未知 / 1 在讲 / 0 不在讲）。计时忽然被推后时,看这两个数就知道是不是外部重启。 */
       ext: { restarts: state.extRestarts || 0, lect: state.lectOn },
-      /* ★ 2026-12-22 直提通道:学会了几条模板 / 尝试、成功、失败各几次 / 最近一句原因。
-       *   「没走直提」时看 learned=0 与 last,能分清没学会还是被拒。 */
-      direct: {
-        learned: directTemplateCount(),
-        builtin: !!findEwidDirect(),       // 内建实测接口可用(拿到会话 ewid)
-        tries: state.directTries || 0,
-        ok: state.directOk || 0,
-        fail: state.directFail || 0,
-        last: state.directLast || ((directTemplateCount() || findEwidDirect()) ? '' : '还没学会:需要一次成功的弹卡/讲解点击')
-      },
       infinite: !!state.infinite,
       secondsLeft: state.nextAt ? Math.round((state.nextAt - Date.now()) / 1000) : null,
       /* 2026-11-10:三个热函数各自的 EMA 耗时(ms)+ 当前节拍 ——
@@ -6294,25 +5791,7 @@
       /* 2026-10-27 原生搜索定位:键 → 商品 ID(自测直接断言) */
       idOfKey: idOfKey,
       /* 2026-11-06 按钮态分类(讲解 / 取消讲解 / 弹出讲解卡 / 状态标记)—— 纯判断,表驱动自测 */
-      kindOfText: kindOfText,
-      /* 2026-12-22 抖音中控台·循环讲解直提的纯函数(请求挑拣 / 业务码 / 回执判定) */
-      pickDirectRecord: pickDirectRecord, bizMarkOf: bizMarkOf,
-      judgeBizResp: judgeBizResp, isTelemetryUrl: isTelemetryUrl
-    },
-    /* 自测出口:直接看/清直提账本(不暴露 DOM 引用) */
-    _directStats: function () {
-      return {
-        templates: Object.keys(directTpls),
-        tries: state.directTries || 0, ok: state.directOk || 0,
-        fail: state.directFail || 0, last: state.directLast || '',
-        streak: state.directFailStreak || 0, lectSeenAt: state.lectSeenAt || 0
-      };
-    },
-    _directReset: function () {
-      directTpls = {}; directLearn = null; directLearnTries = {};
-      directLearnAt = {}; directBan = {}; directBusy = false;
-      state.directTries = 0; state.directOk = 0; state.directFail = 0;
-      state.directFailStreak = 0; state.directLast = '';
+      kindOfText: kindOfText
     },
     snapshot: snapshot,
     probe: function () {

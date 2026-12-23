@@ -154,6 +154,7 @@ ok('⑦ 结果总数只认平台箭头旁的 N/M,不自己数行',
 /* ============ B. 切段(生产同源真跑) ============ */
 
 const LOC_DECL = ['NAME_NUM_FIELDS', 'NAME_PRICE_WORDS', 'NAME_MARK_WORDS',
+  'NAME_MARK_CUT_WORDS',
   'NAME_MARK_HEAD_RE', 'NAME_MARK_TAIL_RE', 'NAME_CUT_RE', 'NAME_HEAD_RE',
   'SELL_PLACEHOLDER_RE', 'SELL_NOISE_RE'].map(function (n) {
   return sliceDecl(LOCATE, 'const ' + n + ' =');

@@ -409,14 +409,13 @@
         reply(m.id, 0, '[目标不在允许范围]');
         return;
       }
-      doSend(m.id, m.url, m.method, m.body, m.credentials, m.contentType);
+      doSend(m.id, m.url, m.method, m.body, m.credentials);
       return;
     }
   });
 
-  /** 在页面侧转发一个 XHR,结果经 postMessage 送回隔离世界。
-   *  contentType 可选(2026-12-22):平台有的接口收 form 表单,不传按 JSON。 */
-  function doSend(id, url, method, body, credentials, contentType) {
+  /** 在页面侧转发一个 XHR,结果经 postMessage 送回隔离世界 */
+  function doSend(id, url, method, body, credentials) {
     try {
       var xhr = new XMLHttpRequest();
       // 扩展自己发的请求不能进参数采集：它是照抄来的参数，一旦回写就会把
@@ -430,9 +429,7 @@
           try { xhr.withCredentials = true; } catch (e) { /* 老内核忽略 */ }
         }
         if (body != null && method !== 'GET') {
-          try {
-            xhr.setRequestHeader('Content-Type', contentType || 'application/json;charset=UTF-8');
-          } catch (e) {}
+          try { xhr.setRequestHeader('Content-Type', 'application/json;charset=UTF-8'); } catch (e) {}
         }
         xhr.onreadystatechange = function () {
           if (xhr.readyState !== 4) return;
