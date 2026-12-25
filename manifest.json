@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "可可助手",
-  "version": "26.12.23.2",
+  "version": "26.12.25.1",
   "description": "抖音、微信小店、视频号、小红书的直播与店铺助手",
   "permissions": [
     "storage",

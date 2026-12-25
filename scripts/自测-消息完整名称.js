@@ -88,4 +88,46 @@ try {
   assert.equal(dctx.rowName(row2), 'PM王囡囡 紫金鱼戏水藻中式国风外套 ND1A0080');
 } catch (e) { failed++; console.error('rowName(跳过平台标签节点): ' + e.message); }
 
+
+/* ★ 2026-12-25（真机诊断 26.12.23.2）：平台标签区改用 tagArea / intelligentProductLabel /
+ *  explainCardLabel 结构时，「高成交 专属渠道」不得混入商品名与消息盒子。 */
+try {
+  const { JSDOM } = require('jsdom');
+  const dom = new JSDOM('<!doctype html><body>'
+    + '<div id="row3" class="goodsItem-d7a4a8">'
+    + '<div class="itemInfo-d7a4a8"><div class="right-d7a4a8">'
+    + '<div class="rightContainer-d7a4a8">'
+    + '<div id="title3" class="title-d7a4a8 titleLink-d7a4a8">【KIKI】（塑形t） 软糯气质塑型小衫弹力显瘦T- 261380</div>'
+    + '<span class="rightId-d7a4a8">ID</span>'
+    + '</div>'
+    + '<div class="tagArea-d7a4a8"><div class="itemLabel-c52c50">'
+    + '<div class="intelligentProductLabel-c52c50">'
+    + '<div class="explainCardLabel-ea37d5">高成交</div>'
+    + '<div class="explainCardLabel-ea37d5">专属渠道</div>'
+    + '</div></div></div>'
+    + '</div></div></div></body>');
+  const doc = dom.window.document;
+  const fnText = (n) => {
+    const a = loop.indexOf('function ' + n + '('), b = loop.indexOf('\n  }', a);
+    assert(a >= 0 && b > a, n);
+    return loop.slice(a, b + 4);
+  };
+  const a = loop.indexOf('var EXT_MARKS = ['), b = loop.indexOf('];', a);
+  const dctx = {
+    document: doc,
+    NodeFilter: dom.window.NodeFilter,
+    $$: (sel, root) => Array.prototype.slice.call((root || doc).querySelectorAll(sel)),
+    kindOfText: () => false
+  };
+  vm.createContext(dctx);
+  vm.runInContext(loop.slice(a, b + 2) + '\n'
+    + ['isExtNode', 'insideExtNode', 'isPlatformTagNode', 'pageText', 'cleanName', 'rowName'].map(fnText).join('\n')
+    + '\nthis.rowName = rowName; this.pageText = pageText; this.cleanName = cleanName;', dctx);
+  const row3 = doc.getElementById('row3');
+  const cleanRowText = dctx.pageText(row3);
+  assert.equal(cleanRowText.indexOf('高成交') < 0 && cleanRowText.indexOf('专属渠道') < 0, true, 'pageText 仍含标签区文字: ' + cleanRowText);
+  assert.equal(dctx.rowName(row3), '【KIKI】（塑形t） 软糯气质塑型小衫弹力显瘦T- 261380');
+  assert.equal(dctx.cleanName('（塑形t） 软糯气质塑型小衫弹力显瘦T- 261380 高成交 专属渠道'),
+    '（塑形t） 软糯气质塑型小衫弹力显瘦T- 261380', 'cleanName 未循环剥掉 高成交 + 专属渠道 尾巴');
+} catch (e) { failed++; console.error('rowName(tagArea/intelligentProductLabel 标签区): ' + e.message); }
 if(failed)process.exit(1);console.log('PASS: channel stock, channel delete, search keyword, locate long names');

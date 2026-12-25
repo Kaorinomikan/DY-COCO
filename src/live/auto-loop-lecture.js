@@ -526,20 +526,26 @@
   }
 
   /**
-   * 平台「商品标签」节点（2026-12-23 反馈 #180 / #181）。
+   * 平台「商品标签」节点（2026-12-23 反馈 #180 / #181；2026-12-25 补标签区变体）。
    * ----------------------------------------------------------
-   * 中控台商品行/列表里会渲染诊断标签块（高成交 / 高价值 / 高转化 / 高点击率 /
-   * 低点击率 / 低下单率 / 低支付率 …），实测类名形如：
-   *   intelligentLabelsNewWrapper-b16f4f > intelligentLabelsBlock-b16f4f
-   *   > intelligentLabelsBlock_labellist-b16f4f > intelligentLabel-f89bbc
-   * 哈希后缀随平台构建变化 ⇒ 只认类名里的 intelligentLabel 词干。
-   * 取名取文本时整棵跳过：以后平台新增任何标签也不会再混进商品名。
+   * 中控台商品行/列表里会渲染诊断/商品标签块（高成交 / 高价值 / 专属渠道 …），
+   * 实测出现过两套类名结构：
+   *   ① intelligentLabelsNewWrapper > intelligentLabelsBlock > intelligentLabel-f89bbc
+   *   ② tagArea-d7a4a8 > itemLabel-c52c50 > intelligentProductLabel-c52c50
+   *      > explainCardLabel-ea37d5（3 枚标签）
+   * 注意 ② 的类名是 intelligentProductLabel，不含连续子串 intelligentLabel，
+   * 旧判据因此漏认，把「高成交 专属渠道」拼进了标题外层容器、进消息盒子。
+   * 哈希后缀随平台构建变化 ⇒ 只认词干；tagArea / explainCardLabel 按类名单元
+   * 前缀认（前面是行首或空白、后面是 -/_ 或边界），不误伤普通容器。
+   * 取名取文本时整棵跳过；本函数不参与「讲解中」状态判定。
    */
   function isPlatformTagNode(el) {
     if (!el || el.nodeType !== 1) return false;
     var cls = el.className;
     if (typeof cls !== 'string') cls = (el.getAttribute && el.getAttribute('class')) || '';
-    return cls.indexOf('intelligentLabel') >= 0;
+    return cls.indexOf('intelligentLabel') >= 0
+      || cls.indexOf('intelligentProductLabel') >= 0
+      || /(?:^|\s)(?:tagArea|explainCardLabel)(?=[\s_-]|$)/.test(cls);
   }
 
   function pageText(el) {
@@ -2264,7 +2270,7 @@
        尾巴**全部**命中才剥 —— 末尾只要夹一个词表外的词（如「… 高成交 高价值」），
        整条尾巴原样留下。现在词表补全 7 个标签 + 原有闪字，改为**每次只剥最末
        一个词**、循环剥到干净（最多 24 轮，远大于 7 标签 + ID + 闪字的组合）。 */
-    var tailNoise = /[\s·|｜,，、/]*(?:高成交|高价值|高转化|高点击率|低点击率|低下单率|低支付率|低转化|讲解中|已复制|无货号|复制失败)[\s·|｜,，、/]*$/;
+    var tailNoise = /[\s·|｜,，、/]*(?:高成交|高价值|高转化|高点击率|低点击率|低下单率|低支付率|低转化|专属渠道|讲解中|已复制|无货号|复制失败)[\s·|｜,，、/]*$/;
     for (var g2 = 0; g2 < 24; g2++) {
       var t3 = t;
       t3 = t3.replace(tailNoise, '');
