@@ -916,7 +916,7 @@
    * 三层上限（超限如实标注 cut/deep/capped，绝不静默）：
    *   深度 26 层 / 每层子节点 60 个 / 总节点 2600 个
    */
-  var DS_MAX_DEPTH = 26;
+  var DS_MAX_DEPTH = 30;   // 5A（2026-12-29 评审）：26→30，新版商品行嵌套加深后仍能采到内部
   var DS_MAX_KIDS = 60;
   var DS_MAX_NODES = 2600;
   var DS_TEXT_MAX = 20;

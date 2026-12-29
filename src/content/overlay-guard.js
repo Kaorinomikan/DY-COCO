@@ -83,6 +83,9 @@
   var PANEL_SEL_STRONG = [
     '.auxo-modal-root', '.auxo-modal-wrap', '.auxo-drawer',
     '.auxo-dropdown', '.auxo-popover', '.auxo-select-dropdown',
+    /* 2A：新版 aurora 组件体系（不含常驻外壳 *-container） */
+    '.aurora-modal', '.aurora-modal-root', '.aurora-modal-wrap', '.aurora-drawer',
+    '.aurora-dropdown', '.aurora-popover', '.aurora-select-dropdown',
     '[role="dialog"]', '[role="alertdialog"]', '[role="menu"]', '[role="listbox"]',
     '[aria-modal="true"]', 'dialog[open]', '.weui-desktop-dialog',
     '.weui-desktop-mask', '.weui-desktop-dialog__wrp'
@@ -149,6 +152,8 @@
   function isPanel(el, strict) {
     if (!el || el.nodeType !== 1) return false;
     if (isOurNode(el)) return false;
+    /* 2A：平台隐藏态常驻浮层（xxx-hidden）即使在 jsdom 无样式表也算不可见 */
+    if (/(?:^|\s)[^\s]*-(?:hidden|hide)(?:\s|$)/.test(classStr(el))) return false;
     var cs = null;
     try { cs = window.getComputedStyle ? window.getComputedStyle(el) : null; } catch (e) { return false; }
     if (!cs) return false;

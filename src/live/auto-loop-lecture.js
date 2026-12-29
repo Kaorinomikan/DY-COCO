@@ -2987,7 +2987,10 @@
    */
   var OVERLAY_SEL = [
     '.auxo-modal-root', '.auxo-modal-wrap', '.auxo-drawer',
-    '.auxo-dropdown', '.auxo-popover', '.auxo-select-dropdown'
+    '.auxo-dropdown', '.auxo-popover', '.auxo-select-dropdown',
+    /* 2A：新版 aurora 浮层（不含常驻的 *-container 外壳） */
+    '.aurora-modal', '.aurora-modal-root', '.aurora-modal-wrap', '.aurora-drawer',
+    '.aurora-dropdown', '.aurora-popover', '.aurora-select-dropdown'
   ];
   var OVERLAY_WORD_RE = /(^|[-_ ])(modal|dialog|drawer|overlay|popup)([-_ ]|$)/i;
 
@@ -3000,6 +3003,19 @@
     var vh = window.innerHeight || document.documentElement.clientHeight || 900;
     var minArea = vw * vh * BIG_OVERLAY_RATIO;
     function push(el) {
+      if (!el || el.nodeType !== 1) return;
+      /* 2A：新版隐藏态浮层常驻 DOM（如 aurora-popover-hidden），必须排除 */
+      var ccls = (el.className && typeof el.className === 'object') ? String(el.className.baseVal || '') : String(el.className || '');
+      if (/(?:^|\s)[^\s]*-(?:hidden|hide)(?:\s|$)/.test(ccls)) return;
+      try {
+        var gcs = (typeof getComputedStyle === 'function') ? getComputedStyle
+                : (window && typeof window.getComputedStyle === 'function' ? window.getComputedStyle.bind(window) : null);
+        if (gcs) {
+          var cs = gcs(el);
+          if (cs && (cs.display === 'none' || cs.visibility === 'hidden')) return;
+          if (cs && cs.opacity != null && parseFloat(cs.opacity) < 0.05) return;
+        }
+      } catch (e0) { /* 读不到样式按可见处理 */ }
       var rc;
       try { rc = el.getBoundingClientRect(); } catch (e) { return; }
       if (!rc || rc.width < 16 || rc.height < 16) return;
@@ -3079,16 +3095,23 @@
       v = /(^|[^待])上架商品/.test(txt(anchorRow));
     }
     if (!v) {
-      try { v = !!document.querySelector('[class*="preparationHeader-"]'); } catch (e) { v = false; }
+      /* 3A（2026-12-29 排查评审推荐）：除播前页头 preparationHeader-* 外，
+       * 平台新版容器还带 redesigned-* 标记类（如 goodsPanel 上的 redesigned-da5099）。 */
+      try {
+        v = !!document.querySelector('[class*="preparationHeader-"], [class*="redesigned-"]');
+      } catch (e) { v = false; }
     }
     layoutCache.at = t; layoutCache.row = anchorRow; layoutCache.v = v;
     return v;
   }
 
-  function liveGateOpen() {
+  function liveGateState() {
     var ls = window.dycLiveState;
-    if (!ls || typeof ls.judge !== 'function') return false;
-    try { return ls.judge() === 'live'; } catch (e) { return false; }
+    if (!ls || typeof ls.judge !== 'function') return 'unknown';
+    try {
+      var v = ls.judge();
+      return (v === 'live' || v === 'prelive') ? v : 'unknown';
+    } catch (e) { return 'unknown'; }
   }
 
   function hideHost() {
@@ -3099,15 +3122,24 @@
     if (refs.cap) refs.cap.hidden = true;
   }
 
-  /* ★ 2026-12-29 二改（用户 18:23 定）：新版中控台的胶囊挂在「定位」按钮的右边。
-   *   新版商品面板标题行（panelHeader）挤着页签和刷新/管理按钮，塞 224px 的胶囊会把
-   *   那一排撑变形；改为挂在序号定位控件的「定位」按钮（#dyb-nav-go）之后、「共 N 个
-   *   商品」之前。定位控件还没渲染出来时返回 null，下一拍重试；定位控件整个不在时
-   *   退到紧跟它后面。 */
+  /* ★ 2026-12-29 三改（1A 推荐方案，用户拍板）：新版胶囊挂在**整个定位控件外部右侧**。
+   *   二改插在 #dyb-nav-go 与 .dyb-nav-count 之间，会把「输入框 + 定位 + 共 N 个商品」
+   *   从中间拆开、并把定位盒从约 285px 撑到约 515px。现改为：
+   *     挂在 #dyc-toolbar 内、定位工具包裹（.dyc-tool[data-dyc-tool="liveLocate"]）之后 ——
+   *     三件套完整留在左边，胶囊紧挨定位控件右边，不进商品面板标题行。
+   *   定位控件还没渲染出来时返回 null（下一拍对位重试）；
+   *   定位控件整个不在（开关关着）时退到「粘贴加车」按钮左边。 */
   function newUiSlot() {
-    var go = document.getElementById('dyb-nav-go');
-    if (go && go.isConnected && go.parentElement) {
-      return { parent: go.parentElement, before: go.nextElementSibling };
+    var bar = document.getElementById('dyc-toolbar');
+    var box = document.getElementById('dyb-nav-box');
+    if (box && box.isConnected) {
+      /* 从定位盒往上爬到工具栏的直接子项（.dyc-tool 包裹或 box 本身），插到它后面 */
+      var slot = box;
+      if (bar && bar.isConnected && bar.contains(box)) {
+        while (slot.parentElement && slot.parentElement !== bar) slot = slot.parentElement;
+      }
+      var p = slot.parentElement;
+      if (p && p !== document.body) return { parent: p, before: slot.nextElementSibling };
     }
     var bar = document.getElementById('dyc-toolbar');
     if (bar && bar.isConnected && bar.parentElement) {
@@ -3118,6 +3150,15 @@
     try { paste = document.querySelector('.dyc-cartpaste-btn'); } catch (e) { paste = null; }
     if (paste && paste.isConnected && paste.parentElement) {
       return { parent: paste.parentElement, before: paste };
+    }
+    /* 兜底：工具栏 / 定位 / 粘贴加车都还没渲染出来时，退到商品面板标题行的动作区 */
+    var a = cartHeader && cartHeader.isConnected ? cartHeader : findAnchor([]);
+    if (a && a.isConnected && !inModuleTabBar(a)) {
+      var before = findToolbarSlot(a, []);
+      if (before && before !== host && before.parentElement) {
+        return { parent: before.parentElement, before: before };
+      }
+      if (a.parentElement) return { parent: a.parentElement, before: a.nextElementSibling };
     }
     return null;
   }
@@ -3135,17 +3176,25 @@
       try { findAnchor(); } catch (e) { /* 找锚点失败下一拍重试 */ }
     }
     var newLayout = isNewPlatformLayout();
-    if (newLayout && !liveGateOpen()) {
-      hideHost();
-      return;
-    }
     if (newLayout) {
+      /* 4A（2026-12-29 用户拍板）：只有明确未开播 prelive 才收起（并关面板）；
+       * 状态判不出 unknown 时不强关 —— 已挂载的保持挂载、面板保持打开，未挂载的先不挂。 */
+      var gate = liveGateState();
+      if (gate === 'prelive') {
+        hideHost();
+        return;
+      }
+      if (gate !== 'live' && !host.isConnected) {
+        host.style.display = 'none';
+        if (cap) cap.hidden = true;
+        return;
+      }
       /* 新版：每拍对一次目标位置（定位控件晚渲染 / 定位开关关着时先退到粘贴加车左边，
-       * 定位控件一出现就挪到「定位」按钮右边 —— 见 newUiSlot）。 */
+       * 定位控件一出现就挪到整个定位控件的外部右侧 —— 见 newUiSlot）。 */
       var ns = newUiSlot();
       if (ns) {
         var targetBefore = ns.before || null;
-        var moved = host.parentElement !== ns.parent || (targetBefore && host.nextElementSibling !== targetBefore);
+        var moved = host.parentElement !== ns.parent || host.nextElementSibling !== targetBefore;
         if (moved) ns.parent.insertBefore(host, targetBefore);
         toolbarSlot = targetBefore || ns.parent;
         host.style.display = 'inline-flex';

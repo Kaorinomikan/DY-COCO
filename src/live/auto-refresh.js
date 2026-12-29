@@ -488,6 +488,9 @@
   var OVERLAY_SEL = [
     '.auxo-modal-root', '.auxo-modal-wrap', '.auxo-drawer',
     '.auxo-dropdown', '.auxo-popover', '.auxo-select-dropdown',
+    /* 2A：新版 aurora 浮层（不含常驻的 *-container 外壳） */
+    '.aurora-modal', '.aurora-modal-root', '.aurora-modal-wrap', '.aurora-drawer',
+    '.aurora-dropdown', '.aurora-popover', '.aurora-select-dropdown',
     '.dyb-dialog-root', '.dyb-history'
   ];
   /** 面积低于视口 12% 的浮层不算「挡道」(下拉 / 气泡 / 角卡都在这一档以下) */
@@ -499,6 +502,19 @@
   function overlayRects() {
     var out = [];
     function push(el) {
+      /* 2A：可见性过滤 —— 隐藏态浮层（aurora-popover-hidden / display:none 等）不算开着 */
+      if (!el || el.nodeType !== 1) return;
+      var cls = classStr(el);
+      if (/(?:^|\s)[^\s]*-(?:hidden|hide)(?:\s|$)/.test(cls)) return;
+      try {
+        var gcs = (typeof getComputedStyle === 'function') ? getComputedStyle
+                : (window && typeof window.getComputedStyle === 'function' ? window.getComputedStyle.bind(window) : null);
+        if (gcs) {
+          var cs = gcs(el);
+          if (cs && (cs.display === 'none' || cs.visibility === 'hidden')) return;
+          if (cs && cs.opacity != null && parseFloat(cs.opacity) < 0.05) return;
+        }
+      } catch (e0) { /* 读不到样式按可见处理 */ }
       var r;
       try { r = el.getBoundingClientRect(); } catch (e) { return; }
       if (r && r.width > 16 && r.height > 16) out.push(r);

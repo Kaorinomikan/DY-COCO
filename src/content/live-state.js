@@ -316,14 +316,15 @@
     try { els = document.querySelectorAll('[class*="status-"]'); } catch (e) { return null; }
     for (var i = 0; i < els.length; i++) {
       var el = els[i];
-      if (el.firstElementChild) continue;                 // 只看叶子
+      /* 3A：徽标里可能嵌圆点 <i> 或计时 <span> 子节点，不再要求纯叶子；
+       * 但仍要求类名 token 就是 status-* 且文本完全匹配（长度 ≤24），防外层容器误命中。 */
       if (isExtNode(el)) continue;
       var cls = typeof el.className === 'string' ? el.className : '';
       if (!/(^|\s)status[-_]/.test(cls)) continue;        // 必须就是 status-* 徽标本身
       var t = norm(el.textContent);
-      if (!t || t.length > 16) continue;
+      if (!t || t.length > 24) continue;
       if (t === '未直播' || t === '未开播' || t === '暂未开始直播') return 'prelive';
-      if (t === '直播中' || t === '正在直播' || /^直播中[0-9:：]/.test(t)) return 'live';
+      if (t === '直播中' || t === '正在直播' || /^直播中[\s0-9:：]+$/.test(t)) return 'live';
     }
     return null;
   }

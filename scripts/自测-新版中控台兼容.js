@@ -23,10 +23,14 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { JSDOM } = require('jsdom');
 
-const SRC_UNDER_TEST = ['src/live/auto-loop-lecture.js', 'src/content/live-state.js'];
+const SRC_UNDER_TEST = ['src/live/auto-loop-lecture.js', 'src/content/live-state.js',
+  'src/live/auto-refresh.js', 'src/content/overlay-guard.js', 'src/content/diag.js'];
 const ROOT = path.resolve(__dirname, '..');
 const lecture = fs.readFileSync(path.join(ROOT, SRC_UNDER_TEST[0]), 'utf8');
 const liveState = fs.readFileSync(path.join(ROOT, SRC_UNDER_TEST[1]), 'utf8');
+const autoRefresh = fs.readFileSync(path.join(ROOT, SRC_UNDER_TEST[2]), 'utf8');
+const overlayGuardSrc = fs.readFileSync(path.join(ROOT, SRC_UNDER_TEST[3]), 'utf8');
+const diagSrc = fs.readFileSync(path.join(ROOT, SRC_UNDER_TEST[4]), 'utf8');
 
 /* 新版播前准备页（#182/#183 反馈页结构节选） */
 const NEW_PAGE = `
@@ -151,6 +155,8 @@ function boot(html) {
     checkNow = function () {};
     window.__t = {
       place: function () { place(); },
+      openPanel: function () { openPanel(); return panelOpen; },
+      panelOpen: function () { return panelOpen; },
       host: function () { return host; },
       header: function () { return cartHeader; },
       mode: function () { return anchorMode; }
@@ -202,10 +208,14 @@ function boot(html) {
       const host = f.t.host();
       assert.ok(host.parentNode, '开播后胶囊应挂载');
       assert.equal(host.style.display, 'inline-flex');
-      assert.equal(host.parentElement.id, 'dyb-nav-box', '应挂在定位控件里，实际=' + (host.parentElement.id || host.parentElement.className));
-      assert.equal(host.previousElementSibling && host.previousElementSibling.id, 'dyb-nav-go', '胶囊应紧挨在定位按钮右边');
-      assert.ok(host.nextElementSibling && /dyb-nav-count/.test(host.nextElementSibling.className),
-        '商品总数仍排在胶囊后面');
+      assert.equal(host.parentElement.id, 'dyc-toolbar', '1A：应挂在工具栏里、定位控件外部右侧，实际=' + (host.parentElement.id || host.parentElement.className));
+      assert.equal(host.closest('#dyb-nav-box'), null, '1A：胶囊绝不能塞进 #dyb-nav-box 内部');
+      var prev = host.previousElementSibling;
+      assert.ok(prev && prev.getAttribute('data-dyc-tool') === 'liveLocate', '胶囊左边应是整个定位工具包裹');
+      assert.ok(prev.querySelector('#dyb-nav-box'), '定位包裹里应含定位盒');
+      var goBtn = prev.querySelector('#dyb-nav-go');
+      assert.ok(goBtn && goBtn.nextElementSibling && /dyb-nav-count/.test(goBtn.nextElementSibling.className),
+        '定位盒三件套顺序不被拆开（定位按钮右边紧挨商品总数）');
       assert.equal(host.closest('.panelHeader-da5099'), null, '不能再插进商品面板标题行（会把那一排撑变形）');
       assert.equal(host.closest('.modules-d32588'), null, '不能插进顶部模块页签栏');
       const cap = host.shadowRoot.querySelector('.cap');
@@ -280,13 +290,15 @@ function boot(html) {
       assert.ok(host.parentNode, '开播后胶囊应挂载（全局头部兜底）');
       assert.ok(host.parentElement.className.includes('actions-b29860'),
         '定位控件不在时退到商品头部动作区');
-      const box = f.w.document.createElement('div');
-      box.id = 'dyb-nav-box';
-      box.innerHTML = '<button id="dyb-nav-go" type="button">定位</button><span class="dyb-nav-count">共 187 个商品</span>';
-      f.w.document.body.appendChild(box);
+      const bar = f.w.document.createElement('div');
+      bar.id = 'dyc-toolbar';
+      bar.innerHTML = '<span class="dyc-tool" data-dyc-tool="liveLocate"><div id="dyb-nav-box">' +
+        '<button id="dyb-nav-go" type="button">定位</button><span class="dyb-nav-count">共 187 个商品</span></div></span>';
+      f.w.document.body.appendChild(bar);
       f.t.place();
-      assert.equal(host.parentElement.id, 'dyb-nav-box', '定位控件出现后应挪到它里面');
-      assert.equal(host.previousElementSibling.id, 'dyb-nav-go');
+      assert.equal(host.parentElement.id, 'dyc-toolbar', '定位控件出现后应挪到它外部右侧');
+      assert.equal(host.previousElementSibling.getAttribute('data-dyc-tool'), 'liveLocate');
+      assert.equal(host.closest('#dyb-nav-box'), null);
     } finally { f.dom.window.close(); }
   });
 
@@ -342,6 +354,160 @@ function boot(html) {
         assert.equal(w.dycLiveState.once(), 'prelive', label + ' 应判 prelive');
       }
     } finally { dom.window.close(); }
+  });
+
+
+  await test('4A 直播中状态变 unknown：胶囊保持挂载、不强关已打开的设置面板；明确 prelive 才收起', async () => {
+    const f = boot(NEW_PAGE + '<button class="endLive-btn">结束直播</button>');
+    try {
+      f.t.place();
+      const host = f.t.host();
+      assert.ok(host.parentNode, '先确认在播并挂载');
+      assert.equal(f.t.openPanel(), true, '设置面板已打开');
+      f.w.dycLiveState.judge = function () { return 'unknown'; };
+      f.t.place();
+      assert.ok(host.parentNode, 'unknown 时不得卸下已挂载胶囊');
+      assert.equal(host.style.display, 'inline-flex', 'unknown 时不得把胶囊 display 改 none');
+      assert.equal(f.t.panelOpen(), true, 'unknown 时不得强关设置面板');
+      f.w.dycLiveState.judge = function () { return 'prelive'; };
+      f.t.place();
+      assert.equal(host.parentNode, null, '明确未开播 prelive 时应收起卸下');
+      assert.equal(f.t.panelOpen(), false, '明确未开播 prelive 时关闭面板');
+    } finally { f.dom.window.close(); }
+  });
+
+  await test('3A 布局标记加固：无 preparationHeader 但带 redesigned-* 容器按新版门控', async () => {
+    const html = '<div class="pageWrap redesigned-da5099">' + OLD_PAGE.replace('goodsPanel-da5099', 'goodsPanel-x') +
+      '<button class="dyc-cartpaste-btn">粘贴加车</button></div>' +
+      '<span class="status-d32588">未直播</span>';
+    const f = boot(html);
+    try {
+      f.t.place();
+      assert.equal(f.t.host().parentNode, null, '带 redesigned-* 标记即按新版门控，未直播不挂载');
+      f.w.document.body.innerHTML += '<button class="endLive-btn">结束直播</button>';
+      f.w.dycLiveState.reset();
+      for (let i = 0; i < 5; i++) f.w.dycLiveState.judge(true);
+      f.t.place();
+      assert.ok(f.t.host().parentNode, '开播后仍按新版位置挂载');
+      assert.equal(f.t.host().closest('.panelHeader-da5099'), null);
+    } finally { f.dom.window.close(); }
+  });
+
+  await test('3A 页头徽标带子节点（圆点/计时 span）：直播中 00:12:33 ⇒ live，圆点+未直播 ⇒ prelive', async () => {
+    const dom = new JSDOM('<!doctype html><html><body></body></html>', {
+      url: 'https://buyin.jinritemai.com/dashboard/live/control?scene=live', runScripts: 'outside-only'
+    });
+    const w = dom.window;
+    try {
+      w.Element.prototype.getBoundingClientRect = function () { return R(0, 0, 160, 24); };
+      w.eval(liveState);
+      w.dycLiveState.setTimingForTest(0);
+      w.document.body.innerHTML = '<div class="preparationHeader-d32588"><span class="status-d32588">' +
+        '<i class="dot"></i><span>直播中</span><span> 00:12:33</span></span></div>';
+      assert.equal(w.dycLiveState.once(), 'live', '带子节点且带空格的「直播中 00:12:33」应判 live');
+      w.document.body.innerHTML = '<div class="preparationHeader-d32588"><span class="status-d32588">' +
+        '<i class="dot"></i><span>未直播</span></span></div>';
+      w.dycLiveState.reset();
+      assert.equal(w.dycLiveState.once(), 'prelive', '圆点+文字「未直播」应判 prelive');
+    } finally { dom.window.close(); }
+  });
+
+  function sliceFn(src, name) {
+    const at = src.indexOf('function ' + name + '(');
+    assert.ok(at >= 0, '找不到函数 ' + name);
+    const i = src.indexOf('{', at);
+    let depth = 0;
+    for (let j = i; j < src.length; j++) {
+      if (src[j] === '{') depth++;
+      else if (src[j] === '}' && --depth === 0) return src.slice(at, j + 1);
+    }
+    throw new Error('花括号未配平 ' + name);
+  }
+  function sliceVarStr(src, name) {
+    const m = src.match(new RegExp('var\\s+' + name + '\\s*=[\\s\\S]*?;(?=\\n)'));
+    assert.ok(m, '找不到 var ' + name);
+    return m[0];
+  }
+
+  await test('2A 自动刷新浮层判定：可见 aurora 浮层算开；aurora-popover-hidden / display:none 不算开', async () => {
+    const dom = new JSDOM('<!doctype html><html><body><div id="wrap"></div></body></html>', {
+      url: 'https://buyin.jinritemai.com/dashboard/live/control?scene=prepare', runScripts: 'outside-only'
+    });
+    const w = dom.window;
+    try {
+      const code = sliceVarStr(autoRefresh, 'OVERLAY_SEL') + '\n' +
+        sliceVarStr(autoRefresh, 'OVERLAY_MIN_AREA') + '\n' +
+        sliceVarStr(autoRefresh, 'OVERLAY_WORD_RE') + '\n' +
+        sliceFn(autoRefresh, 'classStr') + '\n' +
+        sliceFn(autoRefresh, 'overlayRects') + '\n' +
+        sliceFn(autoRefresh, 'popupOpen') + '\n' +
+        'window.__ov = { popupOpen: popupOpen, rects: overlayRects };';
+      w.eval(code);
+      const wrap = w.document.getElementById('wrap');
+      function add(cls, extraStyle) {
+        const el = w.document.createElement('div');
+        el.className = cls;
+        el.style.width = '360px';
+        el.style.height = '240px';
+        if (extraStyle) el.style.cssText += ';' + extraStyle;
+        el.getBoundingClientRect = function () { return R(100, 100, 360, 240); };
+        wrap.appendChild(el);
+        return el;
+      }
+      // 常驻隐藏态 aurora popover（只靠 class 标隐藏，模拟无样式表/样式未加载）
+      add('aurora-popover aurora-popover-hidden');
+      assert.equal(w.__ov.popupOpen(), false, 'aurora-popover-hidden 不得判为弹层开着');
+      assert.equal(w.__ov.rects().length, 0, '隐藏态不得产生浮层矩形');
+      // display:none 的 aurora 下拉
+      add('aurora-dropdown', 'display:none');
+      assert.equal(w.__ov.popupOpen(), false, 'display:none 的 aurora-dropdown 不算开着');
+      // 可见 aurora popover
+      const vis = add('aurora-popover');
+      assert.equal(w.__ov.popupOpen(), true, '可见 aurora-popover 必须判为开着（触发自动刷新让位）');
+      assert.equal(w.__ov.rects().length, 1);
+      vis.style.display = 'none';
+      assert.equal(w.__ov.popupOpen(), false, '关掉后恢复不算开着');
+      add('aurora-modal-wrap');
+      assert.equal(w.__ov.popupOpen(), true, '可见 aurora-modal-wrap 判为开着');
+      // 常驻 container 外壳本身不算浮层
+      wrap.innerHTML = '<div class="aurora-popover-container"></div>';
+      assert.equal(w.__ov.popupOpen(), false, '常驻 aurora-popover-container 外壳不算弹层');
+    } finally { dom.window.close(); }
+  });
+
+  await test('2A 浮层守卫（overlay-guard）：可见 aurora 浮层计入矩形；隐藏态 aurora 被排除', async () => {
+    const dom = new JSDOM('<!doctype html><html><body></body></html>', {
+      url: 'https://buyin.jinritemai.com/dashboard/live/control?scene=prepare',
+      runScripts: 'outside-only', pretendToBeVisual: true
+    });
+    const w = dom.window;
+    try {
+      w.eval(overlayGuardSrc);
+      function mk(cls, styleCss) {
+        const el = w.document.createElement('div');
+        el.className = cls;
+        el.style.cssText = 'position:fixed;left:100px;top:100px;width:500px;height:400px;z-index:1000;' + (styleCss || '');
+        el.getBoundingClientRect = function () {
+          return R(100, 100, 500, 400);
+        };
+        w.document.body.appendChild(el);
+        return el;
+      }
+      const hid = mk('aurora-popover aurora-popover-hidden');
+      w.dycOverlayGuard.invalidate();
+      assert.equal(w.dycOverlayGuard.rects().length, 0, '守卫不应采到 aurora-popover-hidden');
+      hid.remove();
+      const disp = mk('aurora-popover', 'display:none;');
+      w.dycOverlayGuard.invalidate();
+      assert.equal(w.dycOverlayGuard.rects().length, 0, '守卫不应采到 display:none 的 aurora-popover');
+      disp.style.display = 'block';
+      w.dycOverlayGuard.invalidate();
+      assert.equal(w.dycOverlayGuard.rects().length, 1, '可见 aurora-popover 应被守卫采到');
+    } finally { dom.window.close(); }
+  });
+
+  await test('5A 诊断 page_structure 采集深度上限已从 26 提升到 30', async () => {
+    assert.ok(/var DS_MAX_DEPTH = 30;/.test(diagSrc), 'diag.js 的 DS_MAX_DEPTH 应为 30');
   });
 
   console.log('新版中控台兼容自测：通过 ' + passed + '，失败 ' + failed);

@@ -1,5 +1,5 @@
 {
-  "version": "26.12.29.1",
+  "version": "26.12.29.2",
   "algorithm": "sha256",
   "files": [
     {
@@ -45,12 +45,12 @@
     {
       "path": "manifest.json",
       "size": 19274,
-      "sha256": "06cbae2793c3fa09cff029d724518e5b4e226e7dcb7423d6a6d5bb7c7300ce6d"
+      "sha256": "0f48aeb7cb107fd440f885d2d0943c0a8835ab6386645fc112ba6d9081c7f6b3"
     },
     {
       "path": "src/background/service-worker.js",
       "size": 99015,
-      "sha256": "514cd41b3a069f4235e2b6776e5b3eebbcace2ab91abe08a823cf79c7afdf5d7"
+      "sha256": "1395882fbb0b6bc6a0eb2b5abb9e95b1b3dab776f611e3e24a6ad13e054c458d"
     },
     {
       "path": "src/content/anchor.js",
@@ -109,8 +109,8 @@
     },
     {
       "path": "src/content/diag.js",
-      "size": 91628,
-      "sha256": "a70963d71814339e7280d5e8805d4500abe57f2c25cae388a5c0193f5a00b5b5"
+      "size": 91720,
+      "sha256": "a83f9972406098132361a6ff15964275b1db59b9c2f2a53409e3339e7d6c9793"
     },
     {
       "path": "src/content/dialog.js",
@@ -135,7 +135,7 @@
     {
       "path": "src/content/flags.js",
       "size": 142109,
-      "sha256": "b29b6111e2d23cc76b30cf2e5d8f614783eb61a9094f601da997e5a8c30b4fe7"
+      "sha256": "4ef53f21610316b2c8ef98b7c1323c33ad3d45a3ae24b93ea7566014b30cd767"
     },
     {
       "path": "src/content/goods-batch-copy.js",
@@ -169,8 +169,8 @@
     },
     {
       "path": "src/content/live-state.js",
-      "size": 18164,
-      "sha256": "b6c9d621ebbd7d79251d7c059485121d8fcb9cc9df088f46e84069e632273c4a"
+      "size": 18314,
+      "sha256": "76961608a9f0988cc0bff445a722771cd98f74da43a5652d128312cdf33477a8"
     },
     {
       "path": "src/content/main.js",
@@ -189,8 +189,8 @@
     },
     {
       "path": "src/content/overlay-guard.js",
-      "size": 33877,
-      "sha256": "80cd294e0790f6ccc35583b8d8b66ffb3f07ed4951142ec6e3f59db48aafd0b1"
+      "size": 34293,
+      "sha256": "e00daf6fec4ae147d0eba385c5077fbc089aef5dd35f1fb4ccea38cf3886a2cc"
     },
     {
       "path": "src/content/page-probe.js",
@@ -364,13 +364,13 @@
     },
     {
       "path": "src/live/auto-loop-lecture.js",
-      "size": 311483,
-      "sha256": "dbec632dae27f5c6981d3eb1c8b81fd32de3f9dc59a9c69500cee02b94aba982"
+      "size": 314384,
+      "sha256": "0f65b6dc64c16e189113d099783c8dafb1ca2eef12ea9fcddd65db126d1a34ee"
     },
     {
       "path": "src/live/auto-refresh.js",
-      "size": 59924,
-      "sha256": "60e4ae36745038ceac5dc5b9715bb5fa3e0704f68cdb282274750db168ca85c7"
+      "size": 60905,
+      "sha256": "c58bca2aba370895cb2fe2ff273d082aeee88ab27a8685a9bf5b20edbce87227"
     },
     {
       "path": "src/live/back-to-bottom.js",
@@ -654,5 +654,5 @@
     }
   ],
   "sigAlg": "ECDSA-P256-SHA256",
-  "sig": "AJg3bFjPhSH9W9LzdFZUfnIZbBB32VdsN1lC9VSluLvC54DrRwfRLbf0duh8vcOtGI2zgQKPJeSFaIc6dd3RKQ=="
+  "sig": "heBLK1nvQwka94ipJ7Lz5hjgGXZFXwSd3j0Fq8M1q8FOiLAw1NYcyrJ1SoXkx/HLMnhncdiYhVjl5skUiVFewQ=="
 }
