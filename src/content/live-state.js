@@ -75,7 +75,11 @@
    * 为什么用完全相等而不是包含：这些词都是短词，包含匹配极易误伤 ——
    * 「开始直播」会命中「开始直播预告」「开始直播倒计时」等一切带前缀的运营文案。
    */
-  var OFF_TEXTS = ['开始直播', '未开播', '直播已结束', '已结束直播', '本场已结束'];
+  /* 2026-12-29（反馈 #183）：新版中控台播前准备页写的是「暂未开始直播」「立即开播」，
+   * 与旧版「开始直播」不同字，完全相等匹配会落空 ⇒ liveState 恒 unknown ⇒ 自动刷新停刷。
+   * 只补这两个播前页独有短词（仍完全相等）；不补「未直播」，它在导航/其它页会误伤。 */
+  var OFF_TEXTS = ['开始直播', '未开播', '直播已结束', '已结束直播', '本场已结束',
+                   '暂未开始直播', '立即开播'];
 
   /** 计时器形态（只看 HH:MM:SS 叶子） */
   var TIMER_RE = /^\d{1,2}:\d{2}:\d{2}$/;
@@ -297,13 +301,44 @@
   }
 
   /**
+   * 新版中控台页头的状态徽标（`preparationHeader-*` 里的 `status-*` span）。
+   *
+   * 2026-12-29 二改（用户 18:23 反馈「新版界面识别不了有没有开播」）：
+   *   播前页页头写着「未直播」，开播后同一位置变成「直播中」——
+   *   这是新版页面最直接的信号，比全页找按钮 / 文案稳定。
+   * 只认类名里带 `status-` 词根的叶子（CSS Modules 哈希后缀随构建变，认词根），
+   * 因此导航里的「未直播」等普通文本不会误命中（未加进 OFF_TEXTS 也是这个原因）。
+   *
+   * @return {'prelive'|'live'|null}
+   */
+  function statusBadge() {
+    var els;
+    try { els = document.querySelectorAll('[class*="status-"]'); } catch (e) { return null; }
+    for (var i = 0; i < els.length; i++) {
+      var el = els[i];
+      if (el.firstElementChild) continue;                 // 只看叶子
+      if (isExtNode(el)) continue;
+      var cls = typeof el.className === 'string' ? el.className : '';
+      if (!/(^|\s)status[-_]/.test(cls)) continue;        // 必须就是 status-* 徽标本身
+      var t = norm(el.textContent);
+      if (!t || t.length > 16) continue;
+      if (t === '未直播' || t === '未开播' || t === '暂未开始直播') return 'prelive';
+      if (t === '直播中' || t === '正在直播' || /^直播中[0-9:：]/.test(t)) return 'live';
+    }
+    return null;
+  }
+
+  /**
    * 判一次直播状态（单次采样，可能返回 'unknown'，**不推进防抖计数**）。
-   * 优先级：在播信号 > 未开播文案 / 横幅 > unknown。
+   * 优先级：在播信号 > 新版页头状态徽标 > 未开播文案 / 横幅 > unknown。
    */
   function once() {
     if (hasLiveButton()) return 'live';
     if (timerTrend() === 'up') return 'live';
     if (hasLecturingProduct()) return 'live';
+    var badge = statusBadge();
+    if (badge === 'live') return 'live';
+    if (badge === 'prelive') return 'prelive';
     if (hasOffText()) return 'prelive';
     if (hasPreLiveBanner()) return 'prelive';
     return 'unknown';
@@ -324,8 +359,10 @@
 
     /* 单向锁：曾确认在播 ⇒ 「未开播」结论不再采信，按 unknown 走确认节奏。
      * 取舍：若平台「下播」不跳转/不刷新，锁不解 ⇒ 下播后要靠手动刷新解除。
-     * 比「直播中被判成未开播」安全，可接受。 */
-    if (j === 'prelive' && everLive) j = 'unknown';
+     * 比「直播中被判成未开播」安全，可接受。
+     * ★ 2026-12-29 二改：新版页头状态徽标明确写着「未直播」时例外 —— 它是权威状态，
+     *   下播后 SPA 不刷新页面也能解除锁、让自动刷新恢复（老界面没有这个徽标，锁不放宽）。 */
+    if (j === 'prelive' && everLive && statusBadge() !== 'prelive') j = 'unknown';
 
     if (j === 'unknown') {
       streak++;

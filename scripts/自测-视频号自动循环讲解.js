@@ -38,12 +38,20 @@ const URL_LIVE = 'https://channels.weixin.qq.com/platform/live/liveBuild';
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 let pass = 0;
-async function check(name, fn) {
-  try { await fn(); pass++; console.log('  ✓ ' + name); }
-  catch (e) {
-    console.log('  ✗ ' + name + '\n     ' + (e && e.message));
-    process.exitCode = 1;
+/* 串行队列：18 个用例若并发启动，会在同一进程里同时建十几个 jsdom 抢 CPU，
+ * 固定 sleep 先于挂载完成到期 ⇒ 全量并发下偶发假红（2026-12-29 两轮发布实测）。 */
+const queue = [];
+function check(name, fn) { queue.push({ name: name, fn: fn }); }
+function section(title) { queue.push({ section: title }); }
+async function waitFor(cond, timeout, step) {
+  const t0 = Date.now();
+  const limit = timeout || 3000;
+  const gap = step || 20;
+  while (Date.now() - t0 < limit) {
+    try { if (cond()) return true; } catch (e) { /* 下拍再试 */ }
+    await sleep(gap);
   }
+  try { return !!cond(); } catch (e) { return false; }
 }
 
 function rect(el, x, y, w, h) {
@@ -207,14 +215,21 @@ function makeDom(o) {
 async function boot(o) {
   const env = makeDom(o);
   env.win.eval(LOOP);
-  await sleep(300);                     // 等 flags / settings 落地
+  /* 按目标状态等待（挂载发生在 loadSettings 的异步回调里），不拿固定 sleep 卡时间。
+   * 不挂属预期的场景（商品在售页 / 开关关 / 找不到锚点）由各自断言判定，这里到超时后交还断言。 */
+  await waitFor(() => {
+    if (typeof env.win.dycWxAutoLoopDiag !== 'function') return false;
+    const d = env.win.dycWxAutoLoopDiag();
+    if (!d || !d.flag) return true;      // 本页不挂（如商品在售页）或开关明确关着
+    return d.mounted === true;
+  }, 2000, 20);
   env.api = env.win.__DYC_WX_LOOP__;
   return env;
 }
 
 /* ---------- A. 清单与开关 ---------- */
 
-console.log('\n【A】清单与开关');
+section('\n【A】清单与开关');
 
 const wxEntry = MANIFEST.content_scripts.find((c) =>
   c.js && c.js.indexOf('src/live/wx-auto-loop.js') >= 0);
@@ -253,7 +268,7 @@ check('直播商品在售页（commodity/onsale）取消自动循环讲解：不
 
 /* ---------- B. 落点 ---------- */
 
-console.log('\n【B】落点');
+section('\n【B】落点');
 
 check('贴片紧贴定位右缘 +12，200×36', async () => {
   const env = await boot();
@@ -335,7 +350,7 @@ check('顶栏集群右侧留 12px 断口（三份样式表同口径，行挤时�
 
 /* ---------- C. 计时口径 ---------- */
 
-console.log('\n【C】计时口径');
+section('\n【C】计时口径');
 
 check('秒档：实际间隔 = 档位 + 1~3 秒', async () => {
   const env = await boot();
@@ -361,7 +376,7 @@ check('分钟档：整分钟 + 1~3 秒', async () => {
 
 /* ---------- D. 一轮续讲 ---------- */
 
-console.log('\n【D】一轮续讲');
+section('\n【D】一轮续讲');
 
 check('结束讲解 → 翻转 → 讲解 → 翻转，一轮成功并重新排期', async () => {
   const env = await boot({
@@ -419,7 +434,7 @@ check('内层文案按钮里外同文案时，取最深那层（真机 12-16 根
 
 /* ---------- E. 失败路径 ---------- */
 
-console.log('\n【E】失败路径');
+section('\n【E】失败路径');
 
 check('连续 3 次没接上 ⇒ 自动停止；中间退避 30/60 秒', async () => {
   const env = await boot();
@@ -447,7 +462,7 @@ check('连续 3 次没接上 ⇒ 自动停止；中间退避 30/60 秒', async (
 
 /* ---------- F. 找货 ---------- */
 
-console.log('\n【F】找货：本地筛，不碰平台搜索框');
+section('\n【F】找货：本地筛，不碰平台搜索框');
 
 check('名 / ID / 价格三组并集；空格 AND；子串命中', async () => {
   const env = await boot({
@@ -477,7 +492,7 @@ check('全程不聚焦、不写词、不派发事件到平台搜索框', async (
 
 /* ---------- G. 换品 ---------- */
 
-console.log('\n【G】换品');
+section('\n【G】换品');
 
 check('换了一个在讲的商品 ⇒ 重新计时', async () => {
   const env = await boot({
@@ -505,9 +520,17 @@ check('换了一个在讲的商品 ⇒ 重新计时', async () => {
   assert.ok(s.remain >= 61 && s.remain <= 63, '换品后应按新档重新排期，实测 ' + s.remain);
 });
 
-setTimeout(() => {
+(async () => {
+  for (const item of queue) {
+    if (item.section) { console.log(item.section); continue; }
+    try { await item.fn(); pass++; console.log('  ✓ ' + item.name); }
+    catch (e) {
+      console.log('  ✗ ' + item.name + '\n     ' + (e && e.message));
+      process.exitCode = 1;
+    }
+  }
   console.log('\n自动循环讲解：' + pass + ' 条通过' + (process.exitCode ? '（有失败）' : ''));
   process.exit(process.exitCode || 0);
-}, 2500);
+})();
 
 

@@ -510,6 +510,26 @@ docRegistry.bySel['button, a, span, div'] = [
 ];
 eq('C5d 「开始直播倒计时」不算未开播（完全相等才认）', LS.once(), 'unknown');
 
+/* C5e/C5f 新版中控台播前准备页（反馈 #183）：页面写的是「暂未开始直播」「立即开播」，
+ * 旧表里没有这两个词 ⇒ liveState 恒 unknown ⇒ 自动刷新 auto 档停刷。 */
+resetLive();
+docRegistry.bySel['button, a, span, div'] = [
+  new FakeEl('DIV', { text: '暂未开始直播', rect: withRect(120, 20) })
+];
+eq('C5e 「暂未开始直播」⇒ prelive', LS.once(), 'prelive');
+
+resetLive();
+docRegistry.bySel['button, a, span, div'] = [
+  new FakeEl('SPAN', { text: '立即开播', rect: withRect(88, 32) })
+];
+eq('C5f 「立即开播」⇒ prelive', LS.once(), 'prelive');
+
+resetLive();
+docRegistry.bySel['button, a, span, div'] = [
+  new FakeEl('DIV', { text: '暂未开始直播预告', rect: withRect(120, 20) })
+];
+eq('C5g 「暂未开始直播预告」不算未开播（完全相等才认）', LS.once(), 'unknown');
+
 /* C6 什么都没有 ⇒ 单次采样是 unknown */
 resetLive();
 documentShim.body.textContent = '直播商品 待上架商品';

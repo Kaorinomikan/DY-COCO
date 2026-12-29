@@ -963,8 +963,18 @@
    *   · 讲解按钮:「讲解」二字单独成按钮,不在标题行、不在别的行
    * ========================================================== */
 
-  /* 用商品页签找到标题行，保留旧的商品标题识别作为兜底。 */
+  /* 用商品页签找到标题行，保留旧的商品标题识别作为兜底。
+   * ★ 2026-12-29（反馈 #182/#183）新版中控台兼容：
+   *   新版播前准备页顶部多了一排模块页签（直播商品 / 画面装修 / 营销互动 / 评论回复），
+   *   其中「直播商品 187个」与旧版商品面板页签同名，老的文本粗筛会把它误当锚点，
+   *   把胶囊插进顶部页签栏。新版商品面板标题行仍在（页签改成「上架商品 187 /
+   *   待上架商品 —」，右侧仍有「刷新列表」），所以锚点改为：
+   *     ① 文案同时认新版页签「上架商品 N / 待上架商品 —」；
+   *     ② 顶部模块页签容器（preparationHeader-* / modules-* / module-*）一律排除；
+   *     ③ 找到的行必须像商品面板标题行（含刷新/面板动作或 panelHeader 类），否则跳过继续找。
+   *   旧版页签仍叫「直播商品 / 待上架商品」，走同一条路、结果与之前一致。 */
   var TAB_TEXTS = ['待上架商品', '直播商品', '已下架', '已售罄', '全部商品'];
+  var NEW_TAB_RE = /^(?:上架商品|待上架商品)(?:\s*(?:\d+|[—–-]))?$/;
   var anchorMissAt = 0;
   var anchorMode = 'title';        // title = 标题行；tab = 页签附近；header = 旧标题
   var anchorRow = null;            // 标题行容器(tab 与刷新按钮所在的那一行)
@@ -985,6 +995,52 @@
     return rect;
   }
 
+  function isTabText(t) {
+    if (!t || t.length > 12) return false;
+    return TAB_TEXTS.indexOf(t) >= 0 || NEW_TAB_RE.test(t);
+  }
+
+  /** 新版顶部模块页签容器（preparationHeader-* / modules-* / module-*，哈希后缀随构建变） */
+  function inModuleTabBar(el) {
+    var p = el, depth = 0;
+    while (p && p !== document.body && depth < 6) {
+      var c = '';
+      try { c = (typeof p.className === 'string') ? p.className : ''; } catch (e) { c = ''; }
+      if (/(?:^|\s)(?:preparationHeader|modules?)[-_]/.test(c)) return true;
+      p = p.parentElement;
+      depth++;
+    }
+    return false;
+  }
+
+  /** 候选行像不像小黄车商品面板的标题行（新旧版都有「刷新列表」等面板动作 / panelHeader 类） */
+  function looksLikeGoodsHeader(row) {
+    if (!row) return false;
+    var cls = '';
+    try { cls = (typeof row.className === 'string') ? row.className : ''; } catch (e) { cls = ''; }
+    if (/(?:^|\s)panelHeader[-_]/.test(cls)) return true;
+    var t = txt(row);
+    if (!t || t.length > 240) return false;
+    return t.indexOf('刷新列表') >= 0 || t.indexOf('刷新中') >= 0 ||
+           t.indexOf('管理内容卡') >= 0 || t.indexOf('设置商品推荐卡') >= 0;
+  }
+
+  /**
+   * 从页签文案往上找商品面板标题行：宽 ≥320、高 20~80，且「像商品面板标题行」。
+   * 不能只看宽度 —— 新版的 switch 容器可能也和面板一样宽（夹在页签与 panelHeader 之间），
+   * 按特征找才能稳稳落在 panelHeader / 旧版标题行上。
+   */
+  function findGoodsHeaderRow(tabEl, readings) {
+    var el = tabEl;
+    for (var i = 0; i < 6 && el && el !== document.body; i++) {
+      var r = rectOnce(el, readings);
+      if (r.width >= 320 && r.height >= 20 && r.height <= 80 && looksLikeGoodsHeader(el)) return el;
+      el = el.parentElement;
+      if (!el) return null;
+    }
+    return null;
+  }
+
   function findAnchor(readings) {
     if (cartHeader && cartHeader.isConnected && rectOnce(cartHeader, readings).height > 8) {
       return cartHeader;
@@ -996,27 +1052,29 @@
     // 先按**文本**粗筛(纯字符串,不触发布局),再对极少数候选读矩形
     var cands = $$('div, span, a, li, button').filter(function (el) {
       var t = txt(el);
-      return t.length <= 10 && TAB_TEXTS.indexOf(t) >= 0;
+      return isTabText(t);
     });
     for (var i = 0; i < cands.length; i++) {
       var el = cands[i];
       var r = el.getBoundingClientRect();
       if (r.width < 20 || r.width > 220) continue;
       if (r.height < 12 || r.height > 50) continue;
-      var row = findTitleRow(el);
+      if (inModuleTabBar(el)) continue;          // 新版顶部模块页签不是小黄车标题
+      var row = findGoodsHeaderRow(el, readings);
       if (row) {
         anchorMode = 'title';
         anchorRow = row;
         cartHeader = row;
         return row;
       }
-      anchorMode = 'tab';          // 找不到行就退回贴文案(至少不会消失)
+      // 旧版找不到标题行时退回贴文案（至少不会消失）；新版模块页签已在上方排除
+      anchorMode = 'tab';
       cartHeader = el;
       return el;
     }
 
     var legacy = findCartHeaderLegacy();   // 旧口径兜底
-    if (legacy) { anchorMode = 'header'; cartHeader = legacy; return legacy; }
+    if (legacy && !inModuleTabBar(legacy)) { anchorMode = 'header'; cartHeader = legacy; return legacy; }
     anchorMissAt = Date.now();
     return null;
   }
@@ -3005,6 +3063,65 @@
     return null;
   }
 
+  /* ★ 2026-12-29（#182）新版中控台显隐兼容：
+   *   · 旧版布局：保持原口径 —— 锚点命中就显示（不管开没开播）。
+   *   · 新版布局（播前准备页顶部模块条 / 商品面板页签叫「上架商品」）：
+   *     按反馈要求「开播后才显示」—— 仅 liveState 判定在播时显示；
+   *     播前 / 判不出时整根从 DOM 卸下（不占位，也不挂进平台页签行）。 */
+  var layoutCache = { at: 0, row: null, v: false };
+
+  function isNewPlatformLayout() {
+    var t = Date.now();
+    if (layoutCache.row === anchorRow && t - layoutCache.at < 1000) return layoutCache.v;
+    var v = false;
+    if (anchorRow && anchorRow.isConnected) {
+      // 新版商品面板页签是「上架商品 187 / 待上架商品 —」；旧版是「直播商品 / 待上架商品」
+      v = /(^|[^待])上架商品/.test(txt(anchorRow));
+    }
+    if (!v) {
+      try { v = !!document.querySelector('[class*="preparationHeader-"]'); } catch (e) { v = false; }
+    }
+    layoutCache.at = t; layoutCache.row = anchorRow; layoutCache.v = v;
+    return v;
+  }
+
+  function liveGateOpen() {
+    var ls = window.dycLiveState;
+    if (!ls || typeof ls.judge !== 'function') return false;
+    try { return ls.judge() === 'live'; } catch (e) { return false; }
+  }
+
+  function hideHost() {
+    if (panelOpen) closePanel();
+    toolbarSlot = null;
+    if (host && host.parentNode) host.parentNode.removeChild(host);
+    if (host) host.style.display = 'none';
+    if (refs.cap) refs.cap.hidden = true;
+  }
+
+  /* ★ 2026-12-29 二改（用户 18:23 定）：新版中控台的胶囊挂在「定位」按钮的右边。
+   *   新版商品面板标题行（panelHeader）挤着页签和刷新/管理按钮，塞 224px 的胶囊会把
+   *   那一排撑变形；改为挂在序号定位控件的「定位」按钮（#dyb-nav-go）之后、「共 N 个
+   *   商品」之前。定位控件还没渲染出来时返回 null，下一拍重试；定位控件整个不在时
+   *   退到紧跟它后面。 */
+  function newUiSlot() {
+    var go = document.getElementById('dyb-nav-go');
+    if (go && go.isConnected && go.parentElement) {
+      return { parent: go.parentElement, before: go.nextElementSibling };
+    }
+    var bar = document.getElementById('dyc-toolbar');
+    if (bar && bar.isConnected && bar.parentElement) {
+      return { parent: bar.parentElement, before: bar.nextElementSibling };
+    }
+    /* 定位控件整个不在（例如定位开关关着）时退到「粘贴加车」按钮左边 —— 仍是新版商品头部那一排 */
+    var paste = null;
+    try { paste = document.querySelector('.dyc-cartpaste-btn'); } catch (e) { paste = null; }
+    if (paste && paste.isConnected && paste.parentElement) {
+      return { parent: paste.parentElement, before: paste };
+    }
+    return null;
+  }
+
   function placeBody() {
     if (!host) return;
     if (drag) {
@@ -3014,7 +3131,28 @@
     }
 
     var cap = refs.cap;
-    if (!toolbarSlot || !toolbarSlot.isConnected || !host.isConnected ||
+    if (!cartHeader || !cartHeader.isConnected) {
+      try { findAnchor(); } catch (e) { /* 找锚点失败下一拍重试 */ }
+    }
+    var newLayout = isNewPlatformLayout();
+    if (newLayout && !liveGateOpen()) {
+      hideHost();
+      return;
+    }
+    if (newLayout) {
+      /* 新版：每拍对一次目标位置（定位控件晚渲染 / 定位开关关着时先退到粘贴加车左边，
+       * 定位控件一出现就挪到「定位」按钮右边 —— 见 newUiSlot）。 */
+      var ns = newUiSlot();
+      if (ns) {
+        var targetBefore = ns.before || null;
+        var moved = host.parentElement !== ns.parent || (targetBefore && host.nextElementSibling !== targetBefore);
+        if (moved) ns.parent.insertBefore(host, targetBefore);
+        toolbarSlot = targetBefore || ns.parent;
+        host.style.display = 'inline-flex';
+        cap.hidden = false;
+        if (!observerTarget || !observerTarget.isConnected) ensureObserver();
+      }
+    } else if (!toolbarSlot || !toolbarSlot.isConnected || !host.isConnected ||
         (toolbarSlot !== host.parentElement && toolbarSlot.parentElement !== host.parentElement)) {
       var readings = [];
       var a = findAnchor(readings);
