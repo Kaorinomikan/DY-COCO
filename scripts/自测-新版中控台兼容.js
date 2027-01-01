@@ -1,14 +1,14 @@
 /**
- * 自测 · 新版中控台兼容（反馈 #182 / #183 · 2026-12-29）
+ * 自测 · 新版中控台兼容（反馈 #182 / #183 / #184 / #185 / #186 · 2027-01-01 更新）
  * ============================================================
  * 被测文件：src/live/auto-loop-lecture.js、src/content/live-state.js
  *
  * 覆盖这些用户口径：
  *   A. 新版播前准备页（顶部模块页签含「直播商品 187个」+ 商品面板页签叫「上架商品 187」）：
  *      · 锚点必须落在商品面板标题行（panelHeader），不能被顶部模块页签栏抢走；
- *      · 「开播后才显示」——播前（liveState=prelive）胶囊整根不挂载、不占位；
- *      · 出现直播信号（结束直播按钮）后胶囊显示在面板标题行的动作区里；
- *      · 回到播前（没有直播信号）后胶囊重新收起。
+ *      · 胶囊固定在【上架商品 / 待上架商品】所在面板标题行（定位按钮上一行）动作区、自动刷新灯左侧；
+ *      · 未开播 / 开播 / 状态判不出都常驻显示（2027-01-01 用户拍板，覆盖旧「开播后才显示」）；
+ *      · 胶囊末端「开启 / 停止」小按钮保留，状态翻转不强关已打开的设置面板。
  *   B. 旧版布局（页签仍叫「直播商品 / 待上架商品」）：
  *      · 保持原显示口径 —— 不需要直播信号，锚点命中就显示在面板标题行里。
  *   C. 新版播前页文案「暂未开始直播」「立即开播」能被 liveState 认成 prelive（#183）。
@@ -75,6 +75,7 @@ const NEW_PAGE = `
         <div class="switchItem-da5099">待上架商品 —</div>
       </div>
       <div class="actions-da5099">
+        <span class="dyc-ar-lamp" title="自动刷新"></span>
         <div class="actionItem-da5099">刷新列表</div>
         <div class="actionItem-da5099">管理内容卡</div>
         <div class="actionItem-da5099">设置商品推荐卡</div>
@@ -186,56 +187,61 @@ function boot(html) {
     } finally { f.dom.window.close(); }
   });
 
-  await test('新版播前页：胶囊不挂载、不占位（开播后才显示）', async () => {
+  await test('新版播前页：胶囊常驻显示在面板标题行、自动刷新左边，且保留启停小按钮（#184/#185）', async () => {
     const f = boot(NEW_PAGE);
     try {
       f.t.place();
-      assert.equal(f.w.dycLiveState.once(), 'prelive', '新版播前文案应判 prelive（#183）');
+      assert.equal(f.w.dycLiveState.once(), 'prelive', '新版播前文案仍判 prelive（#183），但不再隐藏胶囊');
       const host = f.t.host();
-      assert.ok(host, 'host 节点应已创建');
-      assert.equal(host.parentNode, null, '播前不得挂进平台 DOM');
-      assert.equal(host.style.display, 'none');
+      assert.ok(host && host.parentNode, '播前胶囊也应挂进平台 DOM');
+      assert.equal(host.style.display, 'inline-flex');
       const cap = host.shadowRoot.querySelector('.cap');
-      assert.equal(cap.hidden, true);
-      assert.equal(f.w.document.querySelector('#dyc-auto-loop-host'), null, '页面上不应存在胶囊宿主');
+      assert.equal(cap.hidden, false);
+      assert.ok(host.parentElement.className.includes('actions-da5099'), '应挂在面板标题行动作区 actions-*');
+      assert.ok(host.parentElement.parentElement.className.includes('panelHeader-da5099'), '父行应是商品面板标题行 panelHeader-*');
+      assert.ok(host.nextElementSibling && /(^|\s)dyc-ar-lamp(\s|$)/.test(host.nextElementSibling.className),
+        '胶囊应紧挨自动刷新灯左边');
+      assert.equal(host.closest('#dyc-toolbar'), null, '不能再挂进定位所在的工具栏行');
+      assert.equal(host.closest('#dyb-nav-box'), null);
+      assert.ok(host.shadowRoot.querySelector('.power'), '末端「开启/停止」小按钮必须保留');
     } finally { f.dom.window.close(); }
   });
 
-  await test('新版开播后：胶囊挂在「定位」按钮右边（不进面板标题行/模块页签）', async () => {
+  await test('新版开播后：胶囊同样在面板标题行、自动刷新左边（不进定位工具栏）', async () => {
     const f = boot(NEW_PAGE + '<button class="endLive-btn">结束直播</button>');
     try {
       f.t.place();
       const host = f.t.host();
       assert.ok(host.parentNode, '开播后胶囊应挂载');
       assert.equal(host.style.display, 'inline-flex');
-      assert.equal(host.parentElement.id, 'dyc-toolbar', '1A：应挂在工具栏里、定位控件外部右侧，实际=' + (host.parentElement.id || host.parentElement.className));
-      assert.equal(host.closest('#dyb-nav-box'), null, '1A：胶囊绝不能塞进 #dyb-nav-box 内部');
-      var prev = host.previousElementSibling;
-      assert.ok(prev && prev.getAttribute('data-dyc-tool') === 'liveLocate', '胶囊左边应是整个定位工具包裹');
-      assert.ok(prev.querySelector('#dyb-nav-box'), '定位包裹里应含定位盒');
-      var goBtn = prev.querySelector('#dyb-nav-go');
-      assert.ok(goBtn && goBtn.nextElementSibling && /dyb-nav-count/.test(goBtn.nextElementSibling.className),
-        '定位盒三件套顺序不被拆开（定位按钮右边紧挨商品总数）');
-      assert.equal(host.closest('.panelHeader-da5099'), null, '不能再插进商品面板标题行（会把那一排撑变形）');
+      assert.ok(host.parentElement.className.includes('actions-da5099'),
+        '应挂在面板标题行动作区，实际=' + (host.parentElement.id || host.parentElement.className));
+      assert.ok(host.parentElement.parentElement.className.includes('panelHeader-da5099'));
+      assert.ok(host.nextElementSibling && /dyc-ar-lamp/.test(host.nextElementSibling.className), '自动刷新左边');
+      assert.equal(host.closest('#dyc-toolbar'), null, '不再挂进 #dyc-toolbar');
+      assert.equal(host.closest('#dyb-nav-box'), null);
       assert.equal(host.closest('.modules-d32588'), null, '不能插进顶部模块页签栏');
       const cap = host.shadowRoot.querySelector('.cap');
       assert.equal(cap.hidden, false);
-      assert.equal(f.w.dycLiveState.get(), 'live');
+      assert.ok(host.shadowRoot.querySelector('.power'), '启停小按钮保留');
+      assert.equal(f.w.dycLiveState.once(), 'live', '页面在播状态本身可识别（胶囊位置不依赖它）');
     } finally { f.dom.window.close(); }
   });
 
-  await test('新版从直播回到播前：胶囊重新收起并卸下', async () => {
+  await test('新版从直播回到播前：胶囊保持原位不卸下、设置面板不强关', async () => {
     const f = boot(NEW_PAGE + '<button class="endLive-btn">结束直播</button>');
     try {
       f.t.place();
       const host = f.t.host();
       assert.ok(host.parentNode, '开播时先显示');
+      assert.equal(f.t.openPanel(), true, '设置面板先打开');
       const btn = f.w.document.querySelector('.endLive-btn');
       btn.parentNode.removeChild(btn);
       for (let i = 0; i < 4; i++) f.t.place();
-      assert.equal(host.parentNode, null, '回到播前后胶囊应卸下');
-      assert.equal(host.style.display, 'none');
-      assert.equal(f.w.document.querySelector('#dyc-auto-loop-host'), null);
+      assert.ok(host.parentNode, '回到播前后胶囊仍保留在 DOM');
+      assert.equal(host.style.display, 'inline-flex');
+      assert.ok(host.parentElement.className.includes('actions-da5099'));
+      assert.equal(f.t.panelOpen(), true, '回到播前不得强关已打开的设置面板');
     } finally { f.dom.window.close(); }
   });
 
@@ -280,25 +286,59 @@ function boot(html) {
     } finally { f.dom.window.close(); }
   });
 
-  await test('新版开播但定位控件未渲染：先不挂载，定位控件出现后补挂到按钮右边', async () => {
-    const html = NEW_PAGE.replace(/<div id="dyc-toolbar">[\s\S]*?<\/div>\s*<\/span>\s*<\/div>/, '');
-    const f = boot(html + '<button class="endLive-btn">结束直播</button>');
+  await test('新旧版识别隔离：旧版标题行内嵌定位框与自动刷新灯时，仍走旧版规则挂载（不被新版跳过/隐藏）', async () => {
+    // 这一行的动作区里有 #dyb-nav-box：新版的 panelTitleActions 会主动跳过这种行；
+    // 只有正确识别为「旧版」并走旧版分支，胶囊才能照常挂载显示。
+    const OLD_MIXED = OLD_PAGE.replace('<div class="actions-da5099">',
+      '<div class="actions-da5099"><span class="dyc-ar-lamp"></span>' +
+      '<div id="dyc-toolbar"><span class="dyc-tool" data-dyc-tool="liveLocate">' +
+      '<div id="dyb-nav-box"><button id="dyb-nav-go" type="button">定位</button></div></span></div>');
+    const f = boot(OLD_MIXED);
     try {
-      assert.ok(!f.w.document.getElementById('dyb-nav-go'), '前提：定位控件尚未渲染');
       f.t.place();
       const host = f.t.host();
-      assert.ok(host.parentNode, '开播后胶囊应挂载（全局头部兜底）');
-      assert.ok(host.parentElement.className.includes('actions-b29860'),
-        '定位控件不在时退到商品头部动作区');
-      const bar = f.w.document.createElement('div');
-      bar.id = 'dyc-toolbar';
-      bar.innerHTML = '<span class="dyc-tool" data-dyc-tool="liveLocate"><div id="dyb-nav-box">' +
-        '<button id="dyb-nav-go" type="button">定位</button><span class="dyb-nav-count">共 187 个商品</span></div></span>';
-      f.w.document.body.appendChild(bar);
+      assert.ok(host.parentNode && host.isConnected, '旧版即使行内带定位框也应挂载');
+      assert.equal(host.style.display, 'inline-flex', '旧版不得被新版规则隐藏');
+      assert.ok(host.parentElement.className.includes('actions-da5099'), '旧版仍挂面板标题行动作区');
+      assert.notEqual(host.parentElement.id, 'dyb-nav-box');
+      assert.equal(host.closest('#dyb-nav-box'), null, '不进定位盒内部');
+      assert.equal(f.w.dycLiveState.get(), 'unknown', '旧版不触发新版状态判定');
+    } finally { f.dom.window.close(); }
+  });
+
+  await test('新版自动刷新灯未渲染时：胶囊排在「刷新列表」左边', async () => {
+    const f = boot(NEW_PAGE);
+    try {
+      const lamp = f.w.document.querySelector('.dyc-ar-lamp');
+      lamp.parentNode.removeChild(lamp);
       f.t.place();
-      assert.equal(host.parentElement.id, 'dyc-toolbar', '定位控件出现后应挪到它外部右侧');
-      assert.equal(host.previousElementSibling.getAttribute('data-dyc-tool'), 'liveLocate');
-      assert.equal(host.closest('#dyb-nav-box'), null);
+      const host = f.t.host();
+      assert.ok(host.parentNode && host.parentElement.className.includes('actions-da5099'));
+      assert.ok(host.nextElementSibling && /刷新列表/.test(host.nextElementSibling.textContent),
+        '自动刷新灯不在时应排在「刷新列表」左边');
+    } finally { f.dom.window.close(); }
+  });
+
+  await test('新版面板标题行尚未渲染时：不乱挂定位行，标题行出现后自动挂回', async () => {
+    const cut = NEW_PAGE.indexOf('<div class="goodsPanel-da5099');
+    assert.ok(cut > 0, '前提：能切出面板标题行片段');
+    const panelHtml = NEW_PAGE.slice(cut);
+    const headHtml = NEW_PAGE.slice(0, cut);
+    const f = boot(headHtml);
+    try {
+      f.t.place();
+      const host = f.t.host();
+      assert.equal(host.closest('#dyc-toolbar'), null, '标题行未出来时不得挂进定位行');
+      assert.equal(host.closest('.actions-da5099'), null, '标题行未出来时不得挂进商品动作区');
+      assert.equal(host.style.display, 'none', '标题行未出来前保持隐藏');
+      const wrap = f.w.document.createElement('div');
+      wrap.innerHTML = panelHtml;
+      f.w.document.body.appendChild(wrap.firstElementChild);
+      f.t.place();
+      assert.ok(host.parentNode && host.isConnected, '标题行出现后胶囊应挂载');
+      assert.ok(host.parentElement.className.includes('actions-da5099'));
+      assert.equal(host.closest('#dyc-toolbar'), null);
+      assert.equal(host.style.display, 'inline-flex');
     } finally { f.dom.window.close(); }
   });
 
@@ -357,39 +397,39 @@ function boot(html) {
   });
 
 
-  await test('4A 直播中状态变 unknown：胶囊保持挂载、不强关已打开的设置面板；明确 prelive 才收起', async () => {
+  await test('状态切换（live / unknown / prelive）：胶囊均常驻且不强关设置面板', async () => {
     const f = boot(NEW_PAGE + '<button class="endLive-btn">结束直播</button>');
     try {
       f.t.place();
       const host = f.t.host();
       assert.ok(host.parentNode, '先确认在播并挂载');
       assert.equal(f.t.openPanel(), true, '设置面板已打开');
-      f.w.dycLiveState.judge = function () { return 'unknown'; };
-      f.t.place();
-      assert.ok(host.parentNode, 'unknown 时不得卸下已挂载胶囊');
-      assert.equal(host.style.display, 'inline-flex', 'unknown 时不得把胶囊 display 改 none');
-      assert.equal(f.t.panelOpen(), true, 'unknown 时不得强关设置面板');
-      f.w.dycLiveState.judge = function () { return 'prelive'; };
-      f.t.place();
-      assert.equal(host.parentNode, null, '明确未开播 prelive 时应收起卸下');
-      assert.equal(f.t.panelOpen(), false, '明确未开播 prelive 时关闭面板');
+      for (const st of ['unknown', 'prelive', 'live']) {
+        f.w.dycLiveState.judge = function () { return st; };
+        f.t.place();
+        assert.ok(host.parentNode, st + ' 时不得卸下胶囊');
+        assert.equal(host.style.display, 'inline-flex', st + ' 时不得把胶囊 display 改 none');
+        assert.equal(f.t.panelOpen(), true, st + ' 时不得强关设置面板');
+        assert.ok(host.parentElement.className.includes('actions-da5099'), st + ' 时位置不变');
+      }
     } finally { f.dom.window.close(); }
   });
 
-  await test('3A 布局标记加固：无 preparationHeader 但带 redesigned-* 容器按新版门控', async () => {
+  await test('3A 布局标记加固：无 preparationHeader 但带 redesigned-* 容器仍按新版位置常驻', async () => {
     const html = '<div class="pageWrap redesigned-da5099">' + OLD_PAGE.replace('goodsPanel-da5099', 'goodsPanel-x') +
       '<button class="dyc-cartpaste-btn">粘贴加车</button></div>' +
       '<span class="status-d32588">未直播</span>';
     const f = boot(html);
     try {
       f.t.place();
-      assert.equal(f.t.host().parentNode, null, '带 redesigned-* 标记即按新版门控，未直播不挂载');
+      assert.ok(f.t.host().parentNode, '带 redesigned-* 标记按新版处理，未直播也常驻挂载');
+      assert.ok(f.t.host().parentElement.className.includes('actions-da5099'));
       f.w.document.body.innerHTML += '<button class="endLive-btn">结束直播</button>';
       f.w.dycLiveState.reset();
       for (let i = 0; i < 5; i++) f.w.dycLiveState.judge(true);
       f.t.place();
       assert.ok(f.t.host().parentNode, '开播后仍按新版位置挂载');
-      assert.equal(f.t.host().closest('.panelHeader-da5099'), null);
+      assert.ok(f.t.host().closest('.panelHeader-da5099'), '开播后仍在面板标题行内');
     } finally { f.dom.window.close(); }
   });
 

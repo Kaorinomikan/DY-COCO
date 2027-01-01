@@ -3079,11 +3079,11 @@
     return null;
   }
 
-  /* ★ 2026-12-29（#182）新版中控台显隐兼容：
+  /* ★ 2026-12-29（#182）起、2027-01-01（#184/#185/#186）用户改口定稿：
    *   · 旧版布局：保持原口径 —— 锚点命中就显示（不管开没开播）。
-   *   · 新版布局（播前准备页顶部模块条 / 商品面板页签叫「上架商品」）：
-   *     按反馈要求「开播后才显示」—— 仅 liveState 判定在播时显示；
-   *     播前 / 判不出时整根从 DOM 卸下（不占位，也不挂进平台页签行）。 */
+   *   · 新版布局（播前准备页顶部模块条 / 商品面板页签叫「上架商品 / 待上架商品」）：
+   *     胶囊固定在【待上架商品 / 上架商品】所在的面板标题行（定位按钮上一行）动作区、
+   *     自动刷新灯左侧，无论开播还是没开播都常驻显示（不再按 prelive 隐藏）。 */
   var layoutCache = { at: 0, row: null, v: false };
 
   function isNewPlatformLayout() {
@@ -3105,62 +3105,54 @@
     return v;
   }
 
-  function liveGateState() {
-    var ls = window.dycLiveState;
-    if (!ls || typeof ls.judge !== 'function') return 'unknown';
+  /* ★ 2027-01-01（反馈 #184/#185/#186，用户拍板）：新版胶囊挪到【待上架商品 / 上架商品】
+   *   同一行（即定位按钮的上一行）的动作区 actions-* 里、自动刷新灯 .dyc-ar-lamp 左边，
+   *   无论开播还是没开播都常驻显示；保留胶囊末端「开启 / 停止」小按钮。
+   *   定位控件所在行（含 #dyb-nav-box / #dyc-toolbar 的那一行）绝不当目标行。 */
+  function panelTitleActions() {
+    var rows = [];
+    if (anchorRow && anchorRow.isConnected) rows.push(anchorRow);
+    if (cartHeader && cartHeader.isConnected && cartHeader !== anchorRow) rows.push(cartHeader);
     try {
-      var v = ls.judge();
-      return (v === 'live' || v === 'prelive') ? v : 'unknown';
-    } catch (e) { return 'unknown'; }
-  }
-
-  function hideHost() {
-    if (panelOpen) closePanel();
-    toolbarSlot = null;
-    if (host && host.parentNode) host.parentNode.removeChild(host);
-    if (host) host.style.display = 'none';
-    if (refs.cap) refs.cap.hidden = true;
-  }
-
-  /* ★ 2026-12-29 三改（1A 推荐方案，用户拍板）：新版胶囊挂在**整个定位控件外部右侧**。
-   *   二改插在 #dyb-nav-go 与 .dyb-nav-count 之间，会把「输入框 + 定位 + 共 N 个商品」
-   *   从中间拆开、并把定位盒从约 285px 撑到约 515px。现改为：
-   *     挂在 #dyc-toolbar 内、定位工具包裹（.dyc-tool[data-dyc-tool="liveLocate"]）之后 ——
-   *     三件套完整留在左边，胶囊紧挨定位控件右边，不进商品面板标题行。
-   *   定位控件还没渲染出来时返回 null（下一拍对位重试）；
-   *   定位控件整个不在（开关关着）时退到「粘贴加车」按钮左边。 */
-  function newUiSlot() {
-    var bar = document.getElementById('dyc-toolbar');
-    var box = document.getElementById('dyb-nav-box');
-    if (box && box.isConnected) {
-      /* 从定位盒往上爬到工具栏的直接子项（.dyc-tool 包裹或 box 本身），插到它后面 */
-      var slot = box;
-      if (bar && bar.isConnected && bar.contains(box)) {
-        while (slot.parentElement && slot.parentElement !== bar) slot = slot.parentElement;
+      var list = document.querySelectorAll('[class*="panelHeader-"]');
+      for (var i = 0; i < list.length; i++) {
+        if (rows.indexOf(list[i]) < 0) rows.push(list[i]);
       }
-      var p = slot.parentElement;
-      if (p && p !== document.body) return { parent: p, before: slot.nextElementSibling };
-    }
-    var bar = document.getElementById('dyc-toolbar');
-    if (bar && bar.isConnected && bar.parentElement) {
-      return { parent: bar.parentElement, before: bar.nextElementSibling };
-    }
-    /* 定位控件整个不在（例如定位开关关着）时退到「粘贴加车」按钮左边 —— 仍是新版商品头部那一排 */
-    var paste = null;
-    try { paste = document.querySelector('.dyc-cartpaste-btn'); } catch (e) { paste = null; }
-    if (paste && paste.isConnected && paste.parentElement) {
-      return { parent: paste.parentElement, before: paste };
-    }
-    /* 兜底：工具栏 / 定位 / 粘贴加车都还没渲染出来时，退到商品面板标题行的动作区 */
-    var a = cartHeader && cartHeader.isConnected ? cartHeader : findAnchor([]);
-    if (a && a.isConnected && !inModuleTabBar(a)) {
-      var before = findToolbarSlot(a, []);
-      if (before && before !== host && before.parentElement) {
-        return { parent: before.parentElement, before: before };
+    } catch (e) { /* 查询失败则只看缓存锚点 */ }
+    for (var j = 0; j < rows.length; j++) {
+      var row = rows[j];
+      if (!row || !row.isConnected || inModuleTabBar(row)) continue;
+      if (row.querySelector('#dyb-nav-box, #dyc-toolbar')) continue;
+      if (!/(^|[^待])上架商品|待上架商品/.test(txt(row))) continue;
+      var actions = null;
+      for (var c = row.firstElementChild; c; c = c.nextElementSibling) {
+        var cc = typeof c.className === 'string' ? c.className : '';
+        if (/(^|\s)actions-/.test(cc)) { actions = c; break; }
       }
-      if (a.parentElement) return { parent: a.parentElement, before: a.nextElementSibling };
+      if (!actions) actions = row.querySelector('[class*="actions-"]');
+      if (actions) return actions;
     }
     return null;
+  }
+
+  function newUiSlot() {
+    var actions = panelTitleActions();
+    if (!actions || !actions.parentElement) return null;
+    var before = actions.querySelector('.dyc-ar-lamp');
+    if (!before) {
+      /* 自动刷新灯不在（开关关着或尚未渲染）：退到原生「刷新列表」所在项左边，再不行排动作区最前 */
+      var refreshEl = findRefreshInRow(actions, null);
+      if (refreshEl) before = refreshEl;
+    }
+    if (before) {
+      while (before.parentElement && before.parentElement !== actions) before = before.parentElement;
+      if (before.parentElement !== actions || before === host) before = null;
+    }
+    if (!before) {
+      before = actions.firstElementChild;
+      while (before && before === host) before = before.nextElementSibling;
+    }
+    return { parent: actions, before: before || null };
   }
 
   function placeBody() {
@@ -3177,20 +3169,9 @@
     }
     var newLayout = isNewPlatformLayout();
     if (newLayout) {
-      /* 4A（2026-12-29 用户拍板）：只有明确未开播 prelive 才收起（并关面板）；
-       * 状态判不出 unknown 时不强关 —— 已挂载的保持挂载、面板保持打开，未挂载的先不挂。 */
-      var gate = liveGateState();
-      if (gate === 'prelive') {
-        hideHost();
-        return;
-      }
-      if (gate !== 'live' && !host.isConnected) {
-        host.style.display = 'none';
-        if (cap) cap.hidden = true;
-        return;
-      }
-      /* 新版：每拍对一次目标位置（定位控件晚渲染 / 定位开关关着时先退到粘贴加车左边，
-       * 定位控件一出现就挪到整个定位控件的外部右侧 —— 见 newUiSlot）。 */
+      /* 2027-01-01（#184/#185/#186 用户拍板）：去掉 prelive 隐藏与 unknown 不挂门控 ——
+       * 开播/未开播/判不出都常驻在【待上架商品】标题行动作区、自动刷新左边；
+       * 已打开的设置面板也不因状态翻转被强关。遮罩避让仍由下方 modalCovers 负责。 */
       var ns = newUiSlot();
       if (ns) {
         var targetBefore = ns.before || null;
@@ -3200,6 +3181,11 @@
         host.style.display = 'inline-flex';
         cap.hidden = false;
         if (!observerTarget || !observerTarget.isConnected) ensureObserver();
+      } else {
+        /* 面板标题行还没渲染出来（SPA 切换中）：先不占错位置，下一拍（250ms）自动重挂 */
+        toolbarSlot = null;
+        host.style.display = 'none';
+        if (cap) cap.hidden = true;
       }
     } else if (!toolbarSlot || !toolbarSlot.isConnected || !host.isConnected ||
         (toolbarSlot !== host.parentElement && toolbarSlot.parentElement !== host.parentElement)) {
