@@ -452,6 +452,128 @@ function boot(html) {
     } finally { dom.window.close(); }
   });
 
+  /* 经典版百应中控台（2027-01-02 真机报告现场）：标题是「直播中控」，
+   * 右边红底「直播中」标签不是 status-* 类名；页面上没有可见「结束直播」按钮
+   * （操作栏被隐藏）、没有 HH:MM:SS 计时器、没有商品讲解中标记。 */
+  function bootClassicHeader() {
+    const dom = new JSDOM('<!doctype html><html><body></body></html>', {
+      url: 'https://buyin.jinritemai.com/dashboard/live/control', runScripts: 'outside-only'
+    });
+    const w = dom.window;
+    w.Element.prototype.getBoundingClientRect = function () {
+      let p = this;
+      while (p) {
+        if (p.style && p.style.display === 'none') return R(0, 0, 0, 0);
+        p = p.parentElement;
+      }
+      if (this.hasAttribute('data-rect')) {
+        const a = this.getAttribute('data-rect').split(',').map(Number);
+        return R(a[0], a[1], a[2], a[3]);
+      }
+      const cls = typeof this.className === 'string' ? this.className : '';
+      if (/(^|\s)container-/.test(cls)) return R(616, 80, 1019, 151);
+      return R(656, 94, 80, 24);
+    };
+    w.eval(liveState);
+    w.dycLiveState.setTimingForTest(0);
+    return dom;
+  }
+
+  await test('经典页头标题旁「直播中」：类名任意均判 live（无按钮/计时器/讲解标记），dump 带徽标描述', async () => {
+    for (const badgeHtml of [
+      '<span class="liveTag-e6f75f" data-rect="748,96,56,20">直播中</span>',
+      '<span class="statusTag-e6f75f" data-rect="748,96,56,20">直播中</span>',
+      '<span class="tag-ab12cd" data-rect="748,96,56,20"><i></i>直播中</span>',
+      '<span data-rect="748,96,56,20">直播中</span>',
+      '<span class="liveTag-e6f75f" data-rect="748,96,56,20">直播中 00:12:33</span>'
+    ]) {
+      const dom = bootClassicHeader();
+      const w = dom.window;
+      try {
+        w.document.body.innerHTML = '<div class="container-e6f75f"><div class="headRow-x">' +
+          '<span class="title-e6f75f" data-rect="656,94,80,24">直播中控</span>' + badgeHtml +
+          '<span class="planText-x" data-rect="816,96,72,20">暂未关联场次计划</span>' +
+          '<button id="live_control_connect_plan" class="currentPlanSwitch-e6f75f" data-rect="896,101,56,24">关联计划</button>' +
+          '</div></div>';
+        assert.equal(w.dycLiveState.once(), 'live', badgeHtml + ' 应判 live');
+        assert.equal(w.dycLiveState.judge(true), 'live', 'judge 应确认在播');
+        assert.equal(w.dycLiveState.dump().badge, 'live', 'dump().badge 应为 live');
+        assert.ok(/标题旁标签/.test(w.dycLiveState.dump().badgeEl || ''), 'dump().badgeEl 记录标题旁标签来源');
+      } finally { dom.window.close(); }
+    }
+  });
+
+  await test('经典页头「直播中」防误伤：无标题/不同排/离太远/隐藏缓存/扩展内/非精确词均不认', async () => {
+    const cases = [
+      ['无标题锚点，评论区出现直播中',
+        '<div class="comment">直播中</div>', 'unknown'],
+      ['标题旁只是「暂未关联场次计划」',
+        '<div class="container-e6f75f"><span class="title-e6f75f" data-rect="656,94,80,24">直播中控</span>' +
+        '<span class="planText-x" data-rect="748,96,72,20">暂未关联场次计划</span></div>', 'unknown'],
+      ['标题旁是「直播中同款」等非精确词',
+        '<div class="container-e6f75f"><span class="title-e6f75f" data-rect="656,94,80,24">直播中控</span>' +
+        '<span class="tag-x" data-rect="748,96,80,20">直播中同款</span></div>', 'unknown'],
+      ['同页下方评论区「直播中」离标题不在同一横排',
+        '<div class="container-e6f75f"><span class="title-e6f75f" data-rect="656,94,80,24">直播中控</span></div>' +
+        '<div class="comment" data-rect="748,500,56,20">直播中</div>', 'unknown'],
+      ['横向离标题超过 280px 的文本不算',
+        '<div class="container-e6f75f"><span class="title-e6f75f" data-rect="656,94,80,24">直播中控</span>' +
+        '<div class="far" data-rect="1100,96,56,20">直播中</div></div>', 'unknown'],
+      ['display:none 缓存面板里的标题与直播中不采信',
+        '<div style="display:none"><div class="container-e6f75f">' +
+        '<span class="title-e6f75f" data-rect="656,94,80,24">直播中控</span>' +
+        '<span class="tag-x" data-rect="748,96,56,20">直播中</span></div></div>', 'unknown'],
+      ['扩展自己注入的「直播中」标签不采信',
+        '<div class="container-e6f75f"><span class="title-e6f75f" data-rect="656,94,80,24">直播中控</span>' +
+        '<div id="dyc-fake-tag"><span class="tag-x" data-rect="748,96,56,20">直播中</span></div></div>', 'unknown']
+    ];
+    for (const [label, html, expected] of cases) {
+      const dom = bootClassicHeader();
+      const w = dom.window;
+      try {
+        w.document.body.innerHTML = html;
+        w.dycLiveState.reset();
+        assert.equal(w.dycLiveState.once(), expected, label);
+      } finally { dom.window.close(); }
+    }
+  });
+
+  await test('经典标题旁标签是权威状态：下播变「未直播」可解除单向锁；隐藏 status-* 徽标不干扰', async () => {
+    const dom = bootClassicHeader();
+    const w = dom.window;
+    try {
+      w.document.body.innerHTML = '<div style="display:none"><span class="status-x">直播中</span></div>' +
+        '<div class="container-e6f75f"><span class="title-e6f75f" data-rect="656,94,80,24">直播中控</span>' +
+        '<span class="tag-x" data-rect="748,96,56,20">未直播</span></div>';
+      w.dycLiveState.reset();
+      assert.equal(w.dycLiveState.once(), 'prelive', '隐藏的 status-* 直播中不采信，采信可见标题旁未直播');
+      w.dycLiveState.reset();
+      w.document.querySelector('.tag-x').textContent = '直播中';
+      assert.equal(w.dycLiveState.judge(true), 'live', '先确认在播');
+      w.document.querySelector('.tag-x').textContent = '未直播';
+      assert.equal(w.dycLiveState.judge(true), 'prelive', '标题旁标签变未直播应解除单向锁');
+      w.document.querySelector('.tag-x').textContent = '直播中';
+      assert.equal(w.dycLiveState.judge(true), 'live', '再次开播恢复 live');
+    } finally { dom.window.close(); }
+  });
+
+  await test('未认出徽标时 dump().titleTagNear 给出标题旁可见候选的真实类名与文本', async () => {
+    const dom = bootClassicHeader();
+    const w = dom.window;
+    try {
+      w.document.body.innerHTML = '<div class="container-e6f75f">' +
+        '<span class="title-e6f75f" data-rect="656,94,80,24">直播中控</span>' +
+        '<span class="newBadge-e6f75f" data-rect="748,96,56,20">LIVE 中</span></div>';
+      w.dycLiveState.reset();
+      w.dycLiveState.judge(true);
+      const d = w.dycLiveState.dump();
+      assert.equal(d.badge, null);
+      assert.ok(Array.isArray(d.titleTagNear) && d.titleTagNear.some(function (s) {
+        return s.indexOf('newBadge-e6f75f') >= 0 && s.indexOf('LIVE 中') >= 0;
+      }), '候选摘要应包含 newBadge-e6f75f 的真实写法：' + JSON.stringify(d.titleTagNear));
+    } finally { dom.window.close(); }
+  });
+
   function sliceFn(src, name) {
     const at = src.indexOf('function ' + name + '(');
     assert.ok(at >= 0, '找不到函数 ' + name);
@@ -548,6 +670,11 @@ function boot(html) {
 
   await test('5A 诊断 page_structure 采集深度上限已从 26 提升到 30', async () => {
     assert.ok(/var DS_MAX_DEPTH = 30;/.test(diagSrc), 'diag.js 的 DS_MAX_DEPTH 应为 30');
+  });
+
+  await test('诊断第六节开播判据行展示徽标命中与未命中候选', async () => {
+    assert.ok(diagSrc.indexOf('lraw.badgeEl') >= 0 && diagSrc.indexOf('lraw.titleTagNear') >= 0,
+      'diag.js 开播判据行应带徽标命中与标题旁候选信息');
   });
 
   console.log('新版中控台兼容自测：通过 ' + passed + '，失败 ' + failed);

@@ -122,7 +122,7 @@ function setup(group) {
       f.api.setTimingForTest({ precheck: 20 });
       f.doc.getElementById('liveTag').remove();
       f.doc.body.insertAdjacentHTML('beforeend', '<div data-rbd-draggable-id="123"><button>取消讲解</button></div>');
-      f.win.dycLiveState.invalidate(); f.api.setAutoForTest(true); f.api.setGapSec(30);
+      f.win.dycLiveState.invalidate(); f.api.setAutoForTest(true); f.api.setGapSec(60);
       f.api.manualStart();
       assert.ok(await B.waitBag(() => f.clicks.s1 === 1, 6000), '手动先发一轮');
       f.api.tick();
@@ -130,7 +130,7 @@ function setup(group) {
       assert.equal(f.api.liveGate(), true);
       f.api.tick(); assert.equal(f.clicks.s1, 1, '进行中不重复发');
       // 平台已结束并重新提供候选；时钟走过本轮倒计时、设置间隔及收尾冷却。
-      offset += 8 * 60000 + 31000;
+      offset += 8 * 60000 + 65000;
       f.doc.getElementById('st1').textContent = '● 活动已结束';
       f.win.dycLiveState.invalidate(); f.api.tick();
       f.doc.getElementById('st1').innerHTML = '● 活动待开始 <a id="s2">开始活动</a>';

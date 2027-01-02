@@ -72,8 +72,11 @@ function makeBeatEnv(failIds) {
   };
   (failIds || []).forEach((id) => { env.beatTabs[id] = true; });
   const ctx = {
-    Number, Object, console, JSON,
-    saveBeatTabs() { env.savedCount++; }
+    Number, Object, console, JSON, setTimeout, clearTimeout,
+    saveBeatTabs() { env.savedCount++; },
+    /* 2027-01-02 新增依赖：dropBeatTab 释放最后一个循环标签后会调度离屏空闲回收。
+       这里用计数桩接住该副作用（真实 closeDocument 逻辑在 自测-性能按需与回收.js 验证）。 */
+    scheduleOffscreenIdleClose() { env.idleScheduled = (env.idleScheduled || 0) + 1; }
   };
   ctx.beatTabs = env.beatTabs;
   ctx.BEAT_ALARM = 'dyc:beatAlarm';   // service-worker.js 里的同名常量（兜底闹钟名）
@@ -187,4 +190,12 @@ test('循环讲解在页面卸载时注销节拍', () => {
 
 console.log('');
 console.log('节拍注销自测：' + passed + ' 通过，' + failed + ' 失败。');
+
+test('dropBeatTab 注销标签后会调度一次离屏空闲回收', () => {
+  const { ctx, env } = makeBeatEnv([11]);
+  ctx.dropBeatTab(11);
+  assert.equal(env.idleScheduled, 1, '注销后应触发空闲回收调度');
+  assert.equal(env.alarmCleared, 1, '最后一个标签注销后兜底闹钟仍照常清理');
+});
+
 process.exit(failed ? 1 : 0);

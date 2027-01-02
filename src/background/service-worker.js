@@ -48,10 +48,27 @@
 // │ 发布会被直接中止。不需要靠人记。                                 │
 // └──────────────────────────────────────────────────────────────────┘
 // 全面整改：后台统一设置写入、私有历史与反馈来源截图，更新导入的开关定义。
-var DYC_BUILD = '27.01.02.1+sw90';
+var DYC_BUILD = '27.01.02.2+sw91';
 
 // classic worker，可以 importScripts（manifest 里没有设 type: module）
-importScripts('../shared/gitee.js', '../content/flags.js', '../shared/live-control-assets.js');
+importScripts('../shared/live-control-assets.js');
+
+/* 按需加载（2027-01-02 性能优化）：SW 冷启动不再预载 gitee.js 与 flags.js，用到时再同步加载一次。
+ * 各使用函数内联「符号不在才 importScripts」一行判断，字面量路径供 check-sw-build.py 追踪依赖。 */
+/* 回放转封装组件按需注入：同标签并发合并、跨标签隔离，完成后清表项允许重试。 */
+var muxJsLoads = Object.create(null);
+function ensureMuxVendorLoaded(tabId) {
+  var key = String(tabId);
+  if (muxJsLoads[key]) return muxJsLoads[key];
+  muxJsLoads[key] = injectOneLiveFile(tabId, 'src/replay/vendor/mux.min.js').then(function (r) {
+    delete muxJsLoads[key];
+    return r;
+  }, function (e) {
+    delete muxJsLoads[key];
+    throw e;
+  });
+  return muxJsLoads[key];
+}
 
 // 设置由后台串行更新；失败不阻塞队列中的下一次操作。
 var flagWriteQueue = Promise.resolve();
@@ -70,6 +87,7 @@ function writeFeatureFlag(key, value, store) {
   if (typeof key !== 'string' || !key || typeof value !== 'boolean') {
     return Promise.reject(new Error('无效设置'));
   }
+  if (typeof dycFlagMeta !== 'function') importScripts('../content/flags.js');
   var meta = dycFlagMeta(key);
   var where = (meta && meta.store) || (store === 'debug' ? 'debug' : 'features');
   var task = flagWriteQueue.then(function () {
@@ -121,6 +139,7 @@ function historyRequest(type, items, sender) {
     return Promise.reject(new Error('无法确定消息所属页面'));
   }
   // 历史按 origin + pathname 分页保存；只接受 manifest 实际支持的业务页面。
+  if (typeof dycIsSupportedPage !== 'function') importScripts('../content/flags.js');
   if (!dycIsSupportedPage(url.href)) {
     return Promise.reject(new Error('不支持的消息页面'));
   }
@@ -165,6 +184,7 @@ function patchState(patch) {
 
 /** 执行一次真实的版本检查 */
 function runCheck(reason) {
+  if (typeof DYC_GITEE === 'undefined') importScripts('../shared/gitee.js');
   var localVersion = chrome.runtime.getManifest().version;
 
   return DYC_GITEE.fetchLatestTag().then(function (tag) {
@@ -292,6 +312,7 @@ function dropBeatTab(tabId) {
     delete beatTabs[id];
     saveBeatTabs();
     maybeStopBeatAlarm();
+    scheduleOffscreenIdleClose();
   }
   // 通知离屏文档注销（它按 msg.tabId 处理；收不到就只影响这一处，忽略错误）
   try {
@@ -377,6 +398,18 @@ chrome.runtime.onMessage.addListener(function (msg, sender, sendResponse) {
   }
 
   // ---- 剪贴板代读(2026-10-24):内容脚本读剪贴板被页面权限拦,交离屏文档读 ----
+  /* 回放转封装组件按需注入：只在真正转 TS→MP4 时由内容脚本请求注入 */
+  if (msg.type === 'dyc:ensureMuxJs') {
+    var muxTabId = sender && sender.tab && sender.tab.id;
+    if (!muxTabId) { sendResponse({ ok: false, error: '拿不到标签页' }); return true; }
+    ensureMuxVendorLoaded(muxTabId).then(function () {
+      sendResponse({ ok: true });
+    }, function (e) {
+      sendResponse({ ok: false, error: (e && e.message) || String(e) || '转封装组件加载失败' });
+    });
+    return true;
+  }
+
   if (msg.type === 'dyc:readClipboard') {
     readClipboardViaOffscreen().then(function (r) {
       sendResponse(r);
@@ -425,6 +458,7 @@ chrome.runtime.onMessage.addListener(function (msg, sender, sendResponse) {
     // 没有任何标签在收拍点了 → 兜底闹钟一起停（2026-11-01 体检 P1）：
     // 原来只删登记不清闹钟，30 秒一拍的空转伴随整个浏览器会话。
     maybeStopBeatAlarm();
+    scheduleOffscreenIdleClose();
     // 离屏文档那边也要摘,这里放行不抢答。
     return false;
   }
@@ -1078,9 +1112,14 @@ function injectMainFileAllFrames(tabId, file) {
  * 没反应、日志一条都没有)。离屏文档带扩展的 clipboardRead 权限,读的是同一块
  * 系统剪贴板,稳定可靠。
  *
- * 离屏文档按需建、建了常驻(开销可忽略,避免反复创建销毁)。
+ * 离屏文档按需建：有循环标签在收拍子或剪贴板任务进行中时保留；空闲超过 15 秒自动关闭释放内存。
  */
 var offscreenReady = null;
+/* 离屏创建/关闭串行队列：防止 closeDocument 与 createDocument 并发交错 */
+var offscreenQueue = Promise.resolve();
+var offscreenCloseTimer = 0;
+var clipboardPending = 0;
+var OFFSCREEN_IDLE_CLOSE_MS = 15000;
 
 /* ==========================================================
  * 统一闹钟兜底(2026-11-01)
@@ -1171,7 +1210,7 @@ function maybeStopBeatAlarm() {
  *   CLIPBOARD —— 读剪贴板
  *   WORKERS   —— 闹钟的节拍器跑在 Worker 里(Worker 不参与页面可见性节流)
  */
-function ensureOffscreen() {
+function ensureOffscreenNow() {
   if (offscreenReady) return offscreenReady;
   if (!(chrome.offscreen && chrome.offscreen.createDocument)) {
     return Promise.reject(new Error('本内核不支持离屏文档'));
@@ -1211,6 +1250,50 @@ function ensureOffscreen() {
   return offscreenReady;
 }
 
+/** 串行化创建入口 */
+function ensureOffscreen() {
+  var p = offscreenQueue.then(function () { return ensureOffscreenNow(); });
+  offscreenQueue = p.then(function () {}, function () {});
+  return p;
+}
+
+/** 空闲且无循环/剪贴板任务时关闭离屏文档；关闭后清缓存以便下次重建 */
+function closeOffscreenIfIdle() {
+  var p = offscreenQueue.then(function () {
+    if (Object.keys(beatTabs).length || clipboardPending > 0 || !offscreenReady) return Promise.resolve(false);
+    if (!(chrome.offscreen && chrome.offscreen.closeDocument)) return Promise.resolve(false);
+    return chromeCb(function (done) {
+      try { chrome.offscreen.closeDocument(function () { done(); }); }
+      catch (e) { done(); }
+    }, 3000).then(function () {
+      offscreenReady = null;
+      return true;
+    }, function () {
+      offscreenReady = null;
+      return false;
+    });
+  });
+  offscreenQueue = p.then(function () {}, function () {});
+  return p;
+}
+
+function scheduleOffscreenIdleClose() {
+  if (offscreenCloseTimer) clearTimeout(offscreenCloseTimer);
+  offscreenCloseTimer = setTimeout(function () {
+    offscreenCloseTimer = 0;
+    closeOffscreenIfIdle();
+  }, OFFSCREEN_IDLE_CLOSE_MS);
+}
+
+/** 在途剪贴板代读计数；结束（含失败）后调度一次空闲回收 */
+function trackClipboardTask(p) {
+  clipboardPending += 1;
+  function doneOne() {
+    clipboardPending = clipboardPending > 0 ? clipboardPending - 1 : 0;
+    scheduleOffscreenIdleClose();
+  }
+  return p.then(function (v) { doneOne(); return v; }, function (e) { doneOne(); throw e; });
+}
 /**
  * 把某个中控台标签登记进闹钟(2026-11-01)。
  *
@@ -1227,7 +1310,7 @@ function registerBeat(tabId) {
 }
 
 function readClipboardViaOffscreen() {
-  return ensureOffscreen().then(function () {
+  return trackClipboardTask(ensureOffscreen().then(function () {
     return chromeCb(function (done) {
       chrome.runtime.sendMessage({ type: 'dyc:offscreenReadClipboard' }, done);
     }, 5000);
@@ -1236,7 +1319,7 @@ function readClipboardViaOffscreen() {
     return { ok: !!r.ok, text: r.text || '', error: r.error || '' };
   }, function (e) {
     return { ok: false, text: '', error: (e && e.message) || String(e) };
-  });
+  }));
 }
 
 /**
@@ -1249,7 +1332,7 @@ function readClipboardViaOffscreen() {
  * 失败一律回 {ok:false,error},由内容脚本决定提示文案 —— 后台不判断"该怎么降级"。
  */
 function readClipboardImageViaOffscreen() {
-  return ensureOffscreen().then(function () {
+  return trackClipboardTask(ensureOffscreen().then(function () {
     return chromeCb(function (done) {
       chrome.runtime.sendMessage({ type: 'dyc:offscreenReadClipboardImage' }, done);
     }, 8000);
@@ -1264,7 +1347,7 @@ function readClipboardImageViaOffscreen() {
     };
   }, function (e) {
     return { ok: false, dataUrl: '', mime: '', size: 0, error: (e && e.message) || String(e) };
-  });
+  }));
 }
 
 /**
@@ -1424,6 +1507,7 @@ function clTrimNotesCache(map, tags) {
 }
 
 function clParseNotes(text) {
+  if (typeof DYC_GITEE === 'undefined') importScripts('../shared/gitee.js');
   return DYC_GITEE.parseReleaseNotes(text);
 }
 
@@ -1463,6 +1547,7 @@ function clDecodeUtf8(buf) {
  *   本文件不再自带任何 Gitee 专属地址。
  */
 function clFetchTags() {
+  if (typeof DYC_GITEE === 'undefined') importScripts('../shared/gitee.js');
   return DYC_GITEE.fetchTagList();
 }
 
@@ -1499,6 +1584,7 @@ function clPool(tasks, runN, worker, onTick, onItem) {
 }
 
 async function buildChangelog(fresh, emit) {
+  if (typeof DYC_GITEE === 'undefined') importScripts('../shared/gitee.js');
   var list, items, cached;
   var reuse = !fresh && clCache.data && clCache.list
     && Date.now() - clCache.at < CL_CACHE_TTL;
@@ -1590,6 +1676,7 @@ async function clFetchInto(job, tags) {
     todo.push(tag);
   }
   if (!todo.length) return;
+  if (typeof DYC_GITEE === 'undefined') importScripts('../shared/gitee.js');
   await clPool(todo, CL_FILL_CONCURRENCY, function (t) {
     return DYC_GITEE.fetchRawFile(t, 'RELEASE_NOTES.md').then(function (buf) {
       return { notes: clParseNotes(clDecodeUtf8(buf)) };

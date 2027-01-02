@@ -1529,8 +1529,13 @@
       var lv = lbSt.live || 'unknown';
       var gateOpen = lbSt.gate === true;
       var lvText = lv === 'live' ? '在播' : (lv === 'idle' ? '**未开播/已下播**' : '认不出');
+      var lraw = lbSt.liveRaw || {};
       L.push('- 开播判据:' + lvText +
-        ' · 自动动作' + (gateOpen ? '放行（按间隔确认）' : '**已暂停**（只有明确在播才动作）'));
+        ' · 自动动作' + (gateOpen ? '放行（按间隔确认）' : '**已暂停**（只有明确在播才动作）') +
+        (lraw.badgeEl ? (' · 徽标 ' + lraw.badgeEl) : ''));
+      if (!lraw.badgeEl && lraw.titleTagNear && lraw.titleTagNear.length) {
+        L.push('  · 标题旁可见标签候选:' + lraw.titleTagNear.join('；'));
+      }
       var ck = lbSt.check || {};
       if (ck.min) {
         L.push('- 确认节拍:每 ' + ck.min + ' 分钟自己开一次抽屉' +
@@ -1551,6 +1556,36 @@
         ' · 行 ' + (lbSc.rows || 0) + ' 个 · 全页「开始活动」链接 ' + (lbSc.startLinks || 0) + ' 个' +
         (lbSc.searchPh ? (' · 搜索框「' + clamp(lbSc.searchPh, 20) + '」') : '') +
         (lbSc.drawerCls ? (' · 容器 ' + lbSc.drawerCls + (lbSc.drawerBox ? (' ' + lbSc.drawerBox) : '')) : ''));
+      var lvNow = lbSc.visibleOverlaysNow || [];
+      var lvParts = [];
+      for (var vi = 0; vi < lvNow.length && vi < 5; vi++) {
+        var lv = lvNow[vi];
+        lvParts.push((lv.bag ? '福袋' : '其他') + '[' + (lv.cls || '?') + '] ' + lv.rect + ' op=' + (lv.op || '?'));
+      }
+      L.push('- 采报告瞬间可见大弹层:' + lvNow.length + ' 个' + (lvParts.length ? (' —— ' + lvParts.join(' | ')) : ''));
+      /* 抽屉目击（2027-01-02）：静态快照抓不到「闪一下就关」的抽屉；把非插件隐形的
+       * 可见抽屉出现记录与入口点击记录（含跨刷新 sessionStorage 留存）直接列出来。 */
+      var wit = lbSc.witness || [];
+      if (!wit.length) {
+        L.push('- 抽屉目击:暂无（含本标签页刷新前记录在内都没抓到可见抽屉或福袋入口点击；若你刚看到了，请截图随报告一起发）');
+      } else {
+        L.push('- 抽屉目击(最近 ' + Math.min(wit.length, 6) + ' 条 · 时刻(距页面加载ms) 事件 [来源上下文]):');
+        wit.slice(-6).forEach(function (w) {
+          var inf = w.info || {}, desc = '';
+          if (w.kind === 'appear') {
+            desc = '屏幕出现' + (inf.bag ? '福袋抽屉' : '其他抽屉/弹层') +
+              (inf.title ? ('「' + clamp(inf.title, 26) + '」') : '') +
+              ' 尺寸位置 ' + (inf.rect || '?') +
+              ' [' + (inf.ctx || '') + ']';
+          } else if (w.kind === 'entry-click') {
+            desc = '福袋入口被点击：' + (inf.trusted ? '真人点击' : '程序合成点击') +
+              ' [' + (inf.ghost ? '当时在隐形中' : '当时未隐形') + (inf.src ? (', 来源 ' + inf.src) : '') + ']';
+          } else {
+            desc = String(w.kind || '?');
+          }
+          L.push('  - `' + (w.time || '?') + '` (页载+' + (w.relMs || 0) + 'ms) ' + desc);
+        });
+      }
       var lbRows = lbSc.detail || [];
       var pt = lbSc.pageText;
       if (!lbSc.panel && !lbRows.length) {

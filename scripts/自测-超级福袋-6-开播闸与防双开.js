@@ -100,6 +100,7 @@ const {
 
   /* ㋅⑤ 对照：在播时自动发福袋照常点（同一份用例，只差 live 信号） */
   env = await boot({ watch: true, auto: true, live: 'on', onStartClick: 'running' });
+  env.api.passGapForTest();   // 间隔已过（本组测开播闸，非间隔）
   env.tick();
   await sleep(300);
   ok(env.clicks.s1 === 1, '㋅⑤ 在播时自动发福袋照常点「开始活动」');
@@ -223,12 +224,14 @@ const {
     drawerRowHtml: '<span id="ds40">● 活动待开始</span><a id="dstart">开始活动</a>'
   });
   bp.api.setAutoForTest(true);
+  bp.api.passGapForTest();   // 间隔已过，单独验 holdDrawAt 闸
   bp.api.setTimingForTest({ tick: 120, afterDrawLag: 0 });
   bp.openDrawer();
   bp.api.tick();
   ok(bp.clicks.dstart === 0, '㋅⑬ 读数没到期 → 不开始下一轮（防倒计时读错导致双开）');
   await sleep(1100);
-  bp.api.tick();
+  bp.api.passGapForTest();   // hold 到期后把间隔也拨为已过
+  await waitBag(function () { bp.api.tick(); return bp.clicks.dstart === 1; }, 3000);
   ok(bp.clicks.dstart === 1, '㋅⑬ 读数到期后才点下一轮（开始下一轮没被拦死）');
 
   /* ㋅⑭ 没有「已结束」证据时先别续（用户 2026-11-03 深夜：「先检查上一个福袋
@@ -239,6 +242,7 @@ const {
     drawerRowHtml: '<span id="ds50">● 活动进行中</span>'
   });
   bp.api.setAutoForTest(true);
+  bp.api.passGapForTest();   // 间隔已过，单独验 30s 结束证据闸
   bp.api.setTimingForTest({ tick: 120, afterDrawLag: 0, resumeQuiet: 400 });
   bp.openDrawer();
   bp.api.tick();
@@ -305,6 +309,7 @@ const {
    * 这条只验「有话说、说得出机器码」，不绑具体文案 —— 文案是给人读的。 */
   bp = await bootBagPage();
   bp.api.setAutoForTest(true);
+  bp.api.passGapForTest();   // 间隔已过，专门验候选有无的诊断码
   bp.api.setTimingForTest({ tick: 999999, lock: 0 });
   bp.openDrawer();
   bp.doc.querySelector('#drawer tbody').innerHTML =
@@ -346,6 +351,45 @@ const {
     '㋅⑯ 那句人话带上剩余时间，与同一份快照的读数对得上：' + (av && av.why));
   ok(bp.api.snapshot().auto.why.indexOf('间隔') > -1,
     '㋅⑯ 顺带说明「结束后按间隔 N 秒发」，间隔设 0 也照样写明');
+
+  /* ㋅⑰ 经典页头标题旁「直播中」直通福袋开播闸（2027-01-02 真机诊断：
+   * 标题「直播中控」旁红标「直播中」，非 status-* 类名；无结束直播按钮、
+   * 无 HH:MM:SS 计时器、无商品讲解标记 ⇒ 旧版 everLive 恒 false、streak 43。
+   * 用户口径：「只要这里写着直播中就是直播状态了」。 */
+  bp = await bootBagPage(
+    '<div class="container-e6f75f"><div class="headRow-x">' +
+    '<span class="title-e6f75f">直播中控</span>' +
+    '<span class="liveTag-e6f75f">直播中</span>' +
+    '<span class="planText-x">暂未关联场次计划</span>' +
+    '<button id="live_control_connect_plan" class="currentPlanSwitch-e6f75f">关联计划</button>' +
+    '</div></div>',
+    { live: 'none' }
+  );
+  bp.api.setAutoForTest(true);
+  bp.api.tick();
+  ok(bp.api.liveState() === 'live',
+    '㋅⑰ 只有标题旁「直播中」标签（无其它在播信号）也判 live：' + bp.api.liveState());
+  ok(bp.api.liveGate() === true, '㋅⑰ 标题旁「直播中」时开播闸打开');
+  ok(bp.api.snapshot().liveRaw && bp.api.snapshot().liveRaw.everLive === true,
+    '㋅⑰ liveRaw.everLive 变 true（旧版恒 false）');
+  bp.api.confirmNow();
+  ok(await waitBag(function () { return bp.clicks.entry === 1; }, 3000),
+    '㋅⑰ 到点自动开抽屉确认（不再卡在「认不出」）');
+
+  /* 反向对照：同样写着「直播中」但不在标题旁（模拟远处/异排容器）⇒ 仍不开 */
+  bp = await bootBagPage(
+    '<div class="container-e6f75f">' +
+    '<span class="title-e6f75f">直播中控</span></div>' +
+    '<span class="tag-far" style="height:20px">直播中</span>',
+    { live: 'none' }
+  );
+  bp.api.setAutoForTest(true);
+  bp.api.tick();
+  ok(bp.api.liveState() === 'unknown' && bp.api.liveGate() === false,
+    '㋅⑰ 远离标题的「直播中」不顶开播（防误伤反向对照）');
+  bp.api.confirmNow();
+  await sleep(1600);
+  ok(bp.clicks.entry === 0, '㋅⑰ 反向对照：远离标题的「直播中」不开抽屉');
 
   summary();
 })();

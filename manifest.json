@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "可可助手",
-  "version": "27.01.02.1",
+  "version": "27.01.02.2",
   "description": "抖音、微信小店、视频号、小红书的直播与店铺助手",
   "permissions": [
     "storage",
@@ -283,7 +283,6 @@
         "src/replay/m3u8.js",
         "src/replay/replay-meta.js",
         "src/replay/replay-ui.js",
-        "src/replay/vendor/mux.min.js",
         "src/replay/replay-writer.js",
         "src/replay/replay-guard.js",
         "src/replay/replay-download.js"
@@ -469,7 +468,6 @@
         "src/replay/m3u8.js",
         "src/replay/replay-meta.js",
         "src/replay/replay-ui.js",
-        "src/replay/vendor/mux.min.js",
         "src/replay/replay-writer.js",
         "src/replay/replay-guard.js",
         "src/replay/replay-download.js"

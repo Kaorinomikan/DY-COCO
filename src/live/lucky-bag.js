@@ -163,7 +163,7 @@
  *       「一行都没读到」仍按「读不到 ≠ 没有」处理，绝不清（防双开闸不能失效）。
  *
  * 【2026-11-03 深夜 · 判据认不出时用福袋现场补强闸门 + 开始下一轮前先确认真结束】
- *   ① 用户：「福袋结束不会自动续福袋」。诊断现场 flags.auto=true 却从不开始下一轮；
+ *   ① 用户：「福袋结束不会自动发下一轮」。诊断现场 flags.auto=true 却从不开始下一轮；
  *      liveRaw 显示 banner/timerEl 全 false、everLive 始终 false、streak 89 ——
  *      判据在这台百应中控台上**一次都没认出在播**，开播闸恒关，整条自动链路废掉。
  *      → liveGateOpen 增加「福袋现场」这一路比文案更硬的证据：
@@ -261,6 +261,18 @@
   /* 总闸（2026-11-01 05:31 加；深夜起是 popup 里唯一的福袋开关）：
    * 关 ⇒ 监视、悬浮窗、自动发福袋全部停；缺省当开（`!== false`）。 */
   var FLAG_GATE = 'luckyBag';
+
+  /* 抽屉隐形运行（2027-01-02 用户定稿）：恒生效、不做开关、不可修改（同浮层让位口径）。
+   * 只给插件自己开的抽屉套透明与鼠标穿透；用户自己开的一律不隐。 */
+  var GHOST_ATTR = 'data-dyc-bag-ghost';
+  var GHOST_STYLE_ID = 'dyc-bag-ghost-style';
+  var GHOST_CLOSE_RESTORE_MS = 420;   // 确认抽屉已关闭后的稳定等待（覆盖关闭动画收尾），再撤透明
+  var GHOST_CLOSE_RETRY_MS = 1200;    // 关闭阶段若抽屉还开着，隔多久补发一次关抽屉
+  var GHOST_CLOSE_MAX_MS = 15000;     // 关闭阶段最长兜底（期间始终透明，绝不裸撤开着抽屉的样式）
+  var GHOST_MAX_MS = 30000;          // 单轮隐形硬上限：超时强制恢复可见并收尾
+  var GHOST_OPEN_GRACE_MS = 3500;    // 点入口后抽屉还没开出来的宽限
+  var GHOST_DIALOG_MS = 5000;        // 点「开始活动」后二次确认框的隐形窗
+  var BAG_BOUNCE_GUARD_MS = 12000;   // 我们关抽屉后 12 秒内防平台「关完又自己弹回」守卫窗
 
   var TICK_MS = 2500;          // 常规拍：开始是分钟级，2.5 秒足够
   /* 点完多久内必须看到「进行中」。
@@ -513,25 +525,21 @@
   /* 「发福袋间隔」滑条（2026-11-05 用户）。
    * 用户原话：「当倒计时结束后，会自动数这个设定的时间，时间到了才会执行
    * 下一轮福袋，当然在这个前提下，依然遵守自动发福袋的流程」。
-   *   · 量程 0~5 分钟、步进 30 秒；默认 0（保持原有节奏）；
-   *   · **0 ≠ 0 秒抢发**（2026-11-05 用户二次强调「滑动在 0 的话，不是真的
-   *     0 秒杀，依然是我之前设定的时间秒数间隔，防止前后冲突」）。
-   *     0 只表示这一层「不额外加等」；它后面那串原有的安全间隔一条都不减：
-   *       - AFTER_DRAW_LAG_MS（15 秒）结果落定后的收尾冷却；
-   *       - RESUME_QUIET_MS（30 秒）结束证据窗口（没读到「已结束」才要等）；
-   *       - holdDrawAt 到期、anyRunningNow 防双开、lockUntil 防连点、
-   *         真人开抽屉 10 秒让路。
-   *     换句话说：这条滑条只在「本来已经允许发」的基础上再往后推，
-   *     不是「允许发」的唯一或第一道闸。
+   *   · 量程 1~5 分钟、步进 1 分钟（60 秒）；默认 1 分钟；
+   *   · **不能有真实 0 分钟**（2027-01-02 用户拍板去掉 0 档）：
+   *     旧版 0 档只是「跳过本层判断」，一旦读到「已结束」且 lastRunningAt
+   *     较早，15/30 秒基础闸都已过期，会 0 秒抢发下一轮。现取消 0 档，
+   *     面板可选值最小就是 1 分钟，从上一轮结束锚点起算实打实等满 1 分钟；
+   *     老存档里存的 0 秒经 clampGap 自动钳到 60 秒（1 分钟）生效。
    *   · 只在「自动发福袋」开关打开时生效，关着时滑条置灰不可拖；
    *   · 起算点是**上一轮倒计时到期时刻**（lastRoundEndAt），不是「最后一次
    *     看到进行中」—— 后者可能比真正结束早十几秒，会让间隔缩水。
-   * 单位统一用「秒」存盘：30 秒一档用分钟小数存会出现 0.5 的浮点误差。 */
+   * 单位统一用「秒」存盘：按 60 秒（1 分钟）一档取整，存盘值与刻度严格一致。 */
   var GAP_KEY = 'dycBagGapSec';
-  var GAP_MIN = 0;
+  var GAP_MIN = 60;
   var GAP_MAX = 300;
-  var GAP_STEP = 30;
-  var GAP_DEF = 0;
+  var GAP_STEP = 60;
+  var GAP_DEF = 60;
   var CONFIRM_OPEN_WAIT = 1200;   // 点开抽屉后等它渲染
   var CONFIRM_READ_WAIT = 400;    // 面板出来后到读数之间再留一拍
   var CONFIRM_HARD_GAP = 60000;   // 硬上限：一分钟内绝不再开第二次
@@ -613,7 +621,7 @@
    * 陈旧超过这个窗口 ⇒ 圆钮自行降级为「未开始」并把状态写回（不等下一拍）。
    * 20 秒 ≈ 8 拍：正常跑动时绝无可能触发，只有真停摆才会。 */
   var STALE_READING_MS = 20000;
-  /* 判据认不出时的「在播证据」窗口（2026-11-03 深夜 真机「福袋结束不会自动续福袋」）。
+  /* 判据认不出时的「在播证据」窗口（2026-11-03 深夜 真机「福袋结束不会自动发下一轮」）。
    *
    * 现象：诊断 liveRaw = { state:'unknown', streak:89, everLive:false,
    * banner:false, timerEl:false } —— 百应中控台上那套「结束直播 / HH:MM:SS」
@@ -908,6 +916,8 @@
   var panelHost = null;
   var panelShadow = null;
   var panelOpen = false;
+  var panelPlaceTimer = 0;        // 面板开着时轻量跟随浮动按钮/气泡位置（签名变了才重摆）
+  var lastPlaceSig = '';
   var pRefs = null;              // 面板里那几处文字/滑块的引用（只建一次）
   var sliderDrag = false;        // 正在拖滑块：这一拍不许把值刷回去
   var slide = { cur: CHECK_DEF, target: CHECK_DEF, raf: 0, drag: null, rect: null };
@@ -950,7 +960,23 @@
   var lastConfirmAt = 0;
   var nextConfirmAt = 0;
   var confirmBusy = false;
+  /* 手动刷新读数调用 tick() 期间为 true：tick 只跑读数/倒计时更新，隔离一切写动作与状态机迁移 */
+  var manualPureRead = false;
   var openedByUs = false;        // 只有我们自己开的抽屉才关，用户开着的绝不关
+  var ghostState = {             // 隐形会话状态（active 为真时抽屉处于隐形保护中）
+    active: false, closing: false, sawOpen: false, ownsDrawer: false,
+    startedAt: 0, reason: '', dialogUntil: 0,
+    closeSinceAt: 0, closedStableAt: 0, lastCloseRetryAt: 0, dialogLastSeenAt: 0,
+    timer: 0, capTimer: 0, closeTimer: 0,
+    styleEl: null, preDialogs: [], preBodyKids: [],
+    lastAnchorAt: 0, wraps: [], inlineSaved: [],
+    observer: null, mutPending: false, mutTimer: 0, lastMutFlushAt: 0
+  };
+  /* 关窗回弹守卫状态（仅关窗后守卫窗期间运行，过期/用户点入口/离页立即断开） */
+  var lastOwnCloseAt = 0;
+  var bounceGuardTimer = 0;
+  var bounceGuardObserver = null;
+  var bounceGuardMutPending = false;
   var confirmStat = '';          // 最近一次确认的结果（诊断用）
   /* 抽屉没关掉的诊断标记（2026-11-04）。以前直接拼在 confirmStat 尾巴上，
    * 结果「已发出，剩 03:12（没关掉）」这种结论文案被过程态改写 ——
@@ -1099,13 +1125,22 @@
    * 可点判定（AGENTS 第 53 条：不含视口条件 —— 视口只影响「点不点」）
    * 节点在文档 + 真实尺寸 + 没被禁用 + 不是灰字
    */
+  function inGhost(el) {
+    for (var p = el, i = 0; p && i < 24; i++, p = p.parentElement) {
+      if (p.getAttribute && p.getAttribute(GHOST_ATTR)) return true;
+    }
+    return false;
+  }
+
   function clickable(el) {
     if (!el || !el.isConnected) return false;
     if (!hasBox(el)) return false;
     if (el.disabled) return false;
     if (el.getAttribute && el.getAttribute('aria-disabled') === 'true') return false;
     try {
-      if (window.getComputedStyle(el).pointerEvents === 'none') return false;
+      /* 隐形会话里容器刻意 pointer-events:none（让前台穿透鼠标），
+       * 点击走程序派发不受影响；非隐形节点仍按原判据拦 disabled 指针。 */
+      if (!inGhost(el) && window.getComputedStyle(el).pointerEvents === 'none') return false;
     } catch (e) { /* 老内核取不到就跳过 */ }
     return !looksGrayed(el);
   }
@@ -1664,17 +1699,46 @@
    * 那会让路判断(bagYieldToRefresh)在抽屉弹出那一瞬误判。 */
   var drawerCache = null;
 
-  function drawerRootByText() {
-    var vw = 0;
+  function vwWidth() {
     try {
-      vw = window.innerWidth || (document.documentElement && document.documentElement.clientWidth) || 0;
-    } catch (e0) { vw = 0; }
+      return window.innerWidth || (document.documentElement && document.documentElement.clientWidth) || 0;
+    } catch (e) { return 0; }
+  }
+
+  /**
+   * 抽屉内部元素「此刻在屏幕上露出来」（专供「抽屉开着 / 挡视线让位」判据，不改 clickable 判据）。
+   *
+   * 2027-01-02 真机诊断实证：平台收起抽屉有时不卸载也不 display:none，只把面板用 transform
+   * 推到视口右侧外（vw=1707 时面板停在 left=1691、right=2651，只剩 16px 搭边，里面搜索框
+   * 在 left=1743、「开始活动」在 left=2521）。旧版 hasBox 只量宽高 ≥1，把这种滑出态判成
+   * 「抽屉开着」：圆钮被 applyLiveGate 永久藏掉（用户报「小概率福袋按钮不见了」）、
+   * closeNote 卡「没关掉」、__dycBagPanelOpen 一直 true 把自动刷新卡死在让路上。
+   */
+  function drawerPartOnScreen(el) {
+    if (!hasBox(el)) return false;
+    var vw = vwWidth();
+    if (!vw) return true;
+    var r = null;
+    try { r = el.getBoundingClientRect(); } catch (eR) { return false; }
+    if (!r) return false;
+    var overlap = Math.min(r.right, vw) - Math.max(r.left, 0);
+    return overlap >= Math.min(40, r.width);
+  }
+
+  /** 抽屉容器本身展开的几何判据：宽高超线 + 右缘贴视口右 + 左缘至少进视口 120px（排除滑出零头搭边） */
+  function drawerPanelOnScreen(r, vw) {
+    if (!r || r.width < 380 || r.height < 260) return false;
+    if (!vw) return true;
+    return r.right >= vw - 24 && r.left >= vw * 0.25 && r.left <= vw - 120;
+  }
+
+  function drawerRootByText() {
+    var vw = vwWidth();
 
     if (drawerCache && drawerCache.isConnected) {
       var cr = null;
       try { cr = drawerCache.getBoundingClientRect(); } catch (e3) { cr = null; }
-      if (cr && cr.width >= 380 && cr.height >= 260
-          && (!vw || (cr.right >= vw - 24 && cr.left >= vw * 0.25))) {
+      if (drawerPanelOnScreen(cr, vw)) {
         return drawerCache;
       }
       drawerCache = null;
@@ -1699,10 +1763,9 @@
       if (t.indexOf('福袋') < 0 && t.indexOf('奖品') < 0 && t.indexOf('中奖') < 0) continue;
       var r;
       try { r = el.getBoundingClientRect(); } catch (e2) { continue; }
-      /* 关着的抽屉（display:none / 卸载）矩形为 0，天然被这条挡掉 */
-      if (r.width < 380 || r.height < 260) continue;
-      if (vw && r.right < vw - 24) continue;           // 右缘必须贴着视口右边
-      if (vw && r.left < vw * 0.25) continue;          // 左缘不许伸到左半屏
+      /* 关着的抽屉（display:none / 卸载）矩形为 0，天然被这条挡掉；
+       * 滑出到视口右侧外仍留 DOM 的抽屉由 drawerPanelOnScreen 一并挡掉 */
+      if (!drawerPanelOnScreen(r, vw)) continue;
       var area = r.width * r.height;
       if (!best || area < bestArea) { best = el; bestArea = area; }
     }
@@ -1729,7 +1792,7 @@
     var ins = document.querySelectorAll('input[placeholder]');
     for (var i = 0; i < ins.length; i++) {
       var el = ins[i];
-      if (isExtNode(el) || !hasBox(el)) continue;
+      if (isExtNode(el) || !drawerPartOnScreen(el)) continue;
       var ph = String(el.getAttribute('placeholder') || '');
       if (ph && RE_SEARCH_PH.test(ph)) {
         fastCache = { at: Date.now(), open: true };
@@ -1758,7 +1821,7 @@
   }
 
   function panelInfo() {
-    var out = { open: false, by: '', searchPh: '', startLinks: 0, drawerCls: '', drawerBox: '' };
+    var out = { open: false, by: '', searchPh: '', startLinks: 0, drawerCls: '', drawerBox: '', offscreen: false };
 
     var ins = document.querySelectorAll('input[placeholder]');
     for (var i = 0; i < ins.length; i++) {
@@ -1766,6 +1829,7 @@
       if (isExtNode(el) || !hasBox(el)) continue;
       var ph = String(el.getAttribute('placeholder') || '');
       if (!ph || !RE_SEARCH_PH.test(ph)) continue;
+      if (!drawerPartOnScreen(el)) { out.offscreen = true; continue; }
       out.open = true;
       out.by = '搜索框';
       out.searchPh = ph;
@@ -1777,6 +1841,7 @@
       /* 入口按钮自己也写着「超级福袋-活动管理」—— 那是门，不是抽屉。
        * 认成「抽屉已开」的后果很重：确认节拍会以为你开着，从此一次都不开。 */
       if (leaf && isClickableTag(leaf)) leaf = null;
+      if (leaf && !drawerPartOnScreen(leaf)) { out.offscreen = true; leaf = null; }
       if (leaf) {
         out.open = true;
         out.by = '标题「' + tight(text(leaf)).slice(0, 14) + '」';
@@ -1804,13 +1869,24 @@
      * 顺便把条数带出去当诊断读数（0 = 没有可点的活动）。
      * 2026-11-02 深夜：精确匹配扑空且抽屉已认出来时，再走一次宽松识别
      *（只影响"识别/计数"，点击仍走严格校验）。 */
-    out.startLinks = findExactLeaf(document.body, START_TEXT, 12).length;
-    if (!out.startLinks && out.open) {
-      out.startLinks = findStartish(document.body, 12, true).length;
+    var sList = findExactLeaf(document.body, START_TEXT, 12);
+    out.startLinks = sList.length;
+    var visStart = 0;
+    for (var iS = 0; iS < sList.length; iS++) {
+      if (drawerPartOnScreen(sList[iS])) visStart++;
     }
-    if (!out.open && out.startLinks) {
+    if (!out.startLinks && out.open) {
+      var stList = findStartish(document.body, 12, true);
+      out.startLinks = stList.length;
+      for (var jS = 0; jS < stList.length; jS++) {
+        if (drawerPartOnScreen(stList[jS])) visStart++;
+      }
+    }
+    if (!out.open && out.startLinks && visStart > 0) {
       out.open = true;
       out.by = '活动行链接';
+    } else if (!out.open && out.startLinks && visStart === 0) {
+      out.offscreen = true;
     }
     return out;
   }
@@ -1818,6 +1894,966 @@
   /** 旧接口：只问在不在 */
   function panelPresent() {
     return panelInfo().open;
+  }
+
+  /* ==========================================================
+   * 四·四、抽屉隐形引擎（2027-01-02 定稿：恒生效、无开关）
+   * ----------------------------------------------------------
+   * 只改「外观层」：挂 data-dyc-bag-ghost 属性 + 一份 !important 样式表。
+   *   · panel / mask / dlg：opacity:0 !important（组透明度，开关动画全程不漏光）；
+   *   · wrap：只 pointer-events:none（不一定只是抽屉的壳，绝不用 opacity 误伤同壳其他弹窗）；
+   *   · mask：opacity:0 + pointer-events:none（遮罩既看不见也不挡前台鼠标）；
+   *   · 不动 display / transform / left / width / height —— 矩形几何原样保留，
+   *     drawerRootByText、hasBox、panelInfo 照常认出抽屉、照常读行点「开始活动」。
+   * 样式不碰平台元素原有的内联 style，收尾统一摘属性 + 移除 <style>。
+   * ========================================================== */
+
+  function gRect(el) {
+    try { return el.getBoundingClientRect(); } catch (e) { return { width: 0, height: 0 }; }
+  }
+
+  function gPos(el) {
+    try { return window.getComputedStyle(el).position; } catch (e) { return ''; }
+  }
+
+  function ghostCssText() {
+    /* transition-property 限定 transform：CSS 过渡在层叠里高于 !important，
+     * 不禁 opacity 过渡会让「变成 opacity:0」按过渡曲线从 1 慢慢淡到 0（开的一瞬半透明漏出） */
+    return '[data-dyc-bag-ghost="panel"],[data-dyc-bag-ghost="mask"],[data-dyc-bag-ghost="dlg"]{opacity:0 !important;transition-property:transform !important;}' +
+      '[data-dyc-bag-ghost="wrap"],[data-dyc-bag-ghost="panel"],[data-dyc-bag-ghost="mask"],[data-dyc-bag-ghost="dlg"]{pointer-events:none !important;}' +
+      '[data-dyc-bag-ghost="panel"] a,[data-dyc-bag-ghost="panel"] button,[data-dyc-bag-ghost="panel"] [role="button"],[data-dyc-bag-ghost="panel"] [role="link"],' +
+      '[data-dyc-bag-ghost="dlg"] a,[data-dyc-bag-ghost="dlg"] button,[data-dyc-bag-ghost="dlg"] [role="button"],[data-dyc-bag-ghost="dlg"] [role="link"]{pointer-events:auto !important;}' +
+      '[data-dyc-bag-ghost="panel"] [role="dialog"],[data-dyc-bag-ghost="panel"] [role="alertdialog"],' +
+      '[data-dyc-bag-ghost="panel"] [aria-modal="true"],[data-dyc-bag-ghost="dlg"] [role="dialog"]{opacity:0 !important;}';
+  }
+
+  function ensureGhostStyle() {
+    if (ghostState.styleEl && ghostState.styleEl.isConnected) return;
+    var st = null;
+    try {
+      st = document.getElementById(GHOST_STYLE_ID);
+      if (!st) {
+        st = document.createElement('style');
+        st.id = GHOST_STYLE_ID;
+        st.setAttribute('type', 'text/css');
+        (document.head || document.documentElement).appendChild(st);
+      }
+      st.textContent = ghostCssText();
+      ghostState.styleEl = st;
+    } catch (e) { ghostState.styleEl = st; }
+  }
+
+  /** 把节点被我们改过的内联 opacity 恢复成原值（没动过就摘干净） */
+  function restoreGhostInline(el) {
+    var list = ghostState.inlineSaved || [];
+    for (var i = 0; i < list.length; i++) {
+      if (list[i].el !== el) continue;
+      var it = list[i];
+      list.splice(i, 1);
+      try {
+        if (it.op) el.style.setProperty('opacity', it.op, it.pri || '');
+        else el.style.removeProperty('opacity');
+        if (!it.hadStyleAttr && !el.style.cssText && el.hasAttribute('style')) el.removeAttribute('style');
+      } catch (eR) {}
+      return;
+    }
+  }
+
+  function tagGhostNode(el, kind) {
+    if (!el || el.nodeType !== 1 || isExtNode(el)) return;
+    try {
+      if (el.getAttribute(GHOST_ATTR) !== kind) el.setAttribute(GHOST_ATTR, kind);
+      if (kind === 'panel' || kind === 'mask' || kind === 'dlg') {
+        /* 内联 opacity:0 !important 优先级高于一切样式表规则（真机实证节点带内联 opacity !important 会压过我们的 <style>）。
+         * 只在值/优先级不一致时写，避免重复写 style 属性触发自身 MutationObserver 回环；原内联值存档收尾原样恢复。 */
+        var curOp = el.style.getPropertyValue('opacity');
+        var curPri = el.style.getPropertyPriority('opacity');
+        if (curOp === '0' && curPri === 'important') return;
+        var alreadySaved = false;
+        for (var i = 0; i < ghostState.inlineSaved.length; i++) {
+          if (ghostState.inlineSaved[i].el === el) { alreadySaved = true; break; }
+        }
+        if (!alreadySaved) {
+          if (ghostState.inlineSaved.length > 400) return;
+          ghostState.inlineSaved.push({
+            el: el, op: curOp, pri: curPri, hadStyleAttr: el.hasAttribute('style')
+          });
+        }
+        el.style.setProperty('opacity', '0', 'important');
+      } else if (kind === 'wrap') {
+        /* wrap 只穿透鼠标不压透明度；若同一节点先前被贴过 panel 写过内联透明，立刻恢复原内联值 */
+        restoreGhostInline(el);
+      }
+    } catch (e) { /* 节点刚被平台卸载时忽略 */ }
+  }
+
+  function findBagSearchInput() {
+    var ins = document.querySelectorAll('input[placeholder]');
+    for (var i = 0; i < ins.length; i++) {
+      var el = ins[i];
+      if (isExtNode(el) || !drawerPartOnScreen(el)) continue;
+      var ph = String(el.getAttribute('placeholder') || '');
+      if (ph && RE_SEARCH_PH.test(ph)) return el;
+    }
+    return null;
+  }
+
+  /** 抽屉周边的全屏遮罩：既不碰抽屉子树、也不碰带 role=dialog 的兄弟面板 */
+  function tagMasksAround(anchor, wrapEl) {
+    if (!anchor || anchor === document.body || anchor === document.documentElement) return;
+    var vw = window.innerWidth || 1024, vh = window.innerHeight || 768;
+    var list = [];
+    var i, m;
+    if (wrapEl) {
+      if (wrapEl.children) {
+        for (i = 0; i < wrapEl.children.length; i++) list.push(wrapEl.children[i]);
+      }
+      /* 遮罩偶发套在包装层里：在 wrap 子树里按「标签 + 几何」找，不认类名 */
+      try {
+        var boxes = wrapEl.querySelectorAll('div, section, aside');
+        for (i = 0; i < boxes.length && i < 60; i++) list.push(boxes[i]);
+      } catch (eQ) {}
+    }
+    /* 同级兄弟层：向外找最多 8 层（连到 body 直属子层），遮罩常与抽屉外壳并列挂在 body 下 */
+    var scopeParent = wrapEl ? wrapEl.parentElement : anchor.parentElement;
+    for (var s = 0; s < 8 && scopeParent && scopeParent !== document.documentElement; s++) {
+      if (scopeParent.children) {
+        for (i = 0; i < scopeParent.children.length; i++) list.push(scopeParent.children[i]);
+      }
+      if (scopeParent === document.body) break;
+      scopeParent = scopeParent.parentElement;
+    }
+    for (i = 0; i < list.length; i++) {
+      m = list[i];
+      if (!m || m.nodeType !== 1 || isExtNode(m)) continue;
+      if (m.contains(anchor) || anchor.contains(m)) continue;
+      var tag = String(m.tagName || '').toUpperCase();
+      if (tag === 'STYLE' || tag === 'SCRIPT' || tag === 'LINK') continue;
+      if (m.getAttribute('role') === 'dialog' || m.getAttribute('role') === 'alertdialog') continue;
+      if (m.getAttribute(GHOST_ATTR) === 'panel' || m.getAttribute(GHOST_ATTR) === 'wrap') continue;
+      /* 真遮罩里不含按钮/链接/输入框——防把别的全屏面板当成遮罩隐掉 */
+      try { if (m.querySelector('button, a, input')) continue; } catch (eB) {}
+      var pos = gPos(m);
+      if (pos !== 'fixed' && pos !== 'absolute') continue;
+      var r = gRect(m);
+      if (r.width >= vw * 0.75 && r.height >= vh * 0.75) tagGhostNode(m, 'mask');
+    }
+  }
+
+  /** 会话开始后新挂到 body 的全屏 fixed 层（先挂遮罩、后回包内容时，连先到的遮罩也不闪） */
+  function tagNewBodyLayers(anchors) {
+    if (!document.body || !document.body.children) return;
+    var kids = document.body.children;
+    var vw = window.innerWidth || 1024, vh = window.innerHeight || 768;
+    var pre = ghostState.preBodyKids || [];
+    for (var i = 0; i < kids.length; i++) {
+      var el = kids[i];
+      if (!el || el.nodeType !== 1 || pre.indexOf(el) >= 0 || isExtNode(el)) continue;
+      var tag = String(el.tagName || '').toUpperCase();
+      if (tag === 'STYLE' || tag === 'SCRIPT' || tag === 'LINK') continue;
+      if (el.getAttribute('role') === 'dialog' || el.getAttribute('role') === 'alertdialog') continue;
+      if (gPos(el) !== 'fixed' && gPos(el) !== 'absolute') continue;
+      var r = gRect(el);
+      if (r.width < vw * 0.8 || r.height < vh * 0.8) continue;
+      var bagInp = findBagSearchInput();
+      if (bagInp && el.contains(bagInp)) {
+        tagGhostNode(el, 'wrap');
+        rememberWrap(el);
+        tagPortalSiblings(el, anchors || []);
+      } else if (tight(text(el)).length < 40) tagGhostNode(el, 'mask');
+    }
+  }
+
+  function rememberWrap(el) {
+    if (!el || ghostState.wraps.indexOf(el) >= 0) return;
+    ghostState.wraps.push(el);
+    if (ghostState.wraps.length > 6) ghostState.wraps = ghostState.wraps.slice(-6);
+  }
+
+  /** 会话前已存在的用户弹窗（或其外层壳）：绝不动它的透明度 */
+  function isOrContainsPreDialog(el) {
+    var pre = ghostState.preDialogs || [];
+    for (var i = 0; i < pre.length; i++) {
+      var pd = pre[i];
+      if (!pd) continue;
+      if (el === pd) return true;
+      try { if (el.contains && el.contains(pd)) return true; } catch (eC) {}
+    }
+    return false;
+  }
+
+  /**
+   * 抽屉 portal 外壳下的「非锚点兄弟分支」一并压透明（贴 mask：opacity:0 + pointer-events:none）：
+   * 外壳 wrap 自身只有鼠标穿透、没有透明度；若同壳下还有骨架层、副抽屉层或自带输入框的面板壳
+   * 不在锚点的父链上，只贴锚点父链会整块漏出。这里把 wrap（含其内部全宽定位包装层）的直接子层里
+   * 不含当前抽屉锚点的分支统一压掉，含锚点的窄层分支已由 tagGhostDrawerChain 整链压 panel。
+   */
+  function tagPortalSiblings(wrapEl, anchors) {
+    if (!wrapEl || !wrapEl.children || isExtNode(wrapEl)) return;
+    var vw = window.innerWidth || 1024;
+    var queue = [wrapEl], qi = 0;
+    var visited = 0;
+    while (qi < queue.length && visited < 30) {
+      var box = queue[qi++];
+      var kids = box.children;
+      for (var i = 0; i < kids.length; i++) {
+        visited++;
+        var c = kids[i];
+        if (!c || c.nodeType !== 1 || isExtNode(c)) continue;
+        var t = String(c.tagName || '').toUpperCase();
+        if (t === 'STYLE' || t === 'SCRIPT' || t === 'LINK' || t === 'MAIN') continue;
+        if (isOrContainsPreDialog(c)) continue;
+        var hasAnchor = false;
+        for (var a = 0; a < anchors.length; a++) {
+          var an = anchors[a];
+          if (!an || !an.isConnected) continue;
+          if (c === an || (c.contains && c.contains(an))) { hasAnchor = true; break; }
+        }
+        if (hasAnchor) {
+          /* 全宽中间包装层继续往下查它的兄弟层；窄面板层本身已被 chain 贴 panel 组透明覆盖 */
+          var cr = gRect(c), cp = gPos(c);
+          if (cr.width >= vw * 0.96 && (cp === 'fixed' || cp === 'absolute')) queue.push(c);
+          continue;
+        }
+        tagGhostNode(c, 'mask');
+      }
+    }
+  }
+
+  function syncKnownWraps(anchors) {
+    var list = ghostState.wraps || [];
+    if (!list.length) return;
+    var alive = [];
+    for (var i = 0; i < list.length; i++) {
+      var w = list[i];
+      if (!w || !w.isConnected || isExtNode(w)) continue;
+      alive.push(w);
+      tagPortalSiblings(w, anchors || []);
+    }
+    ghostState.wraps = alive;
+  }
+
+  /** 限时窗内新出现的确认框（会话开始前已存在的弹窗绝不碰） */
+  function syncGhostDialogs() {
+    var now = Date.now();
+    var ds = document.querySelectorAll('[role="dialog"], [role="alertdialog"]');
+    for (var i = 0; i < ds.length; i++) {
+      var d = ds[i];
+      if (!d || isExtNode(d) || !hasBox(d)) continue;
+      if (ghostState.preDialogs.indexOf(d) >= 0) continue;
+      if (d.getAttribute(GHOST_ATTR) === 'dlg') { ghostState.dialogLastSeenAt = now; continue; }
+      if (d.getAttribute(GHOST_ATTR)) continue;      // 抽屉自身面板已挂 panel，保持原标记
+      tagGhostNode(d, 'dlg');
+      ghostState.dialogLastSeenAt = now;
+      /* 弹窗配套的遮罩常在它的外层容器里：把容器内非 dlg 的全屏 fixed 兄弟层一起穿透 */
+      var wrap = d.parentElement;
+      if (wrap && wrap !== document.body && wrap !== document.documentElement && wrap.children) {
+        var vw = window.innerWidth || 1024, vh = window.innerHeight || 768;
+        for (var j = 0; j < wrap.children.length; j++) {
+          var sib = wrap.children[j];
+          if (!sib || sib === d || isExtNode(sib) || sib.contains(d)) continue;
+          if (gPos(sib) === 'fixed' || gPos(sib) === 'absolute') {
+            var sr = gRect(sib);
+            if (sr.width >= vw * 0.75 && sr.height >= vh * 0.75) tagGhostNode(sib, 'mask');
+          }
+        }
+      }
+    }
+  }
+
+  /** 当前还有没有我们挂过隐形标签、且仍在渲染尺寸内的确认框 */
+  function anyGhostDialogVisible() {
+    var list = document.querySelectorAll('[' + GHOST_ATTR + '="dlg"]');
+    for (var i = 0; i < list.length && i < 20; i++) {
+      if (hasBox(list[i])) return true;
+    }
+    return false;
+  }
+
+  function closePollMs() {
+    var v = Math.floor(GHOST_CLOSE_RESTORE_MS / 2);
+    return v < 60 ? 60 : (v > 160 ? 160 : v);
+  }
+
+  function scheduleCloseTick(ms) {
+    if (ghostState.closeTimer) clearTimeout(ghostState.closeTimer);
+    ghostState.closeTimer = setTimeout(closeTick, ms || closePollMs());
+  }
+
+  /** 关闭闭环专用节拍：自己清自己，不与开场 interval 双跑 */
+  function closeTick() {
+    ghostState.closeTimer = 0;
+    if (!ghostState.active || !ghostState.closing) return;
+    syncGhostNodes();
+    if (ghostState.active && ghostState.closing) scheduleCloseTick(closePollMs());
+  }
+
+  /** 收集当前所有可见抽屉锚点：全部命中的搜索框（不只第一个）+ 抽屉根（覆盖多分支/多实例） */
+  /**
+   * 视口内肉眼可见的「福袋抽屉壳/面板」元素（不等搜索框与表格特征词渲染）：
+   * 认平台真实抽屉类名（buyin-drawer-content-wrapper / buyin-drawer / auxo / aurora）与 role=dialog，
+   * 必须含抽屉标题「管理超级福袋活动」且不在会话前用户原弹窗 preDialogs 内；只留最内层壳（父链打标覆盖外壳）。
+   */
+  function bagDrawerShellElsOnScreen() {
+    var out = [];
+    var list = null;
+    try {
+      list = document.querySelectorAll('.buyin-drawer-content-wrapper, .buyin-drawer, .auxo-drawer, .aurora-drawer, [role="dialog"]');
+    } catch (eQ) { list = null; }
+    for (var i = 0; list && i < list.length && i < 30; i++) {
+      var el = list[i];
+      if (!el || isExtNode(el) || !hasBox(el) || !drawerPartOnScreen(el)) continue;
+      if (ghostState.preDialogs && ghostState.preDialogs.indexOf(el) >= 0) continue;
+      var pos = gPos(el);
+      if (pos !== 'fixed' && pos !== 'absolute') continue;
+      if (!isChainRenderedVisible(el)) continue;
+      var t = text(el) || '';
+      if (t.length > 6000 || t.indexOf('管理超级福袋活动') < 0) continue;
+      var outer = false;
+      for (var k = 0; k < out.length; k++) {
+        if (out[k].contains && out[k].contains(el)) { outer = true; break; }   // el 是已收内层壳的外层祖先
+      }
+      if (outer) continue;
+      for (var j = out.length - 1; j >= 0; j--) {
+        if (el.contains && el.contains(out[j])) out.splice(j, 1);             // 新内层壳比已收外层更精确，换掉外层
+      }
+      out.push(el);
+    }
+    return out;
+  }
+
+  function collectGhostAnchors() {
+    var out = [];
+    function pushUniq(el) {
+      if (!el || out.indexOf(el) >= 0 || out.length >= 12) return;
+      for (var i = 0; i < out.length; i++) {
+        /* 同一锚点或祖先已收录就不重复（祖先链会覆盖到同一个外壳） */
+        if (out[i] === el) return;
+      }
+      out.push(el);
+    }
+    var ins = null;
+    try { ins = document.querySelectorAll('input[placeholder]'); } catch (eQ) { ins = null; }
+    if (ins) {
+      for (var i = 0; i < ins.length; i++) {
+        var el = ins[i];
+        if (!el || isExtNode(el) || !drawerPartOnScreen(el)) continue;
+        var ph = String(el.getAttribute('placeholder') || '');
+        if (ph && RE_SEARCH_PH.test(ph)) pushUniq(el);
+      }
+    }
+    var root = null;
+    try { root = drawerRootByText(); } catch (eR) { root = null; }
+    pushUniq(root);
+    /* 抽屉标题壳常先于搜索框挂载且是独立 role=dialog：含「管理超级福袋活动」的可见非原弹窗 dialog 也列为锚点，
+     * 覆盖输入框还没渲染出来的首刷空窗（会话开始前已存在的 preDialogs 绝不收录）。 */
+    var dlgs = null;
+    try { dlgs = document.querySelectorAll('[role="dialog"], [role="alertdialog"]'); } catch (eD) { dlgs = null; }
+    if (dlgs) {
+      for (var k = 0; k < dlgs.length && out.length < 8; k++) {
+        var d = dlgs[k];
+        if (!d || isExtNode(d) || !drawerPartOnScreen(d)) continue;
+        if (ghostState.preDialogs && ghostState.preDialogs.indexOf(d) >= 0) continue;
+        var dt = text(d) || '';
+        if (dt.length < 4000 && dt.indexOf('管理超级福袋活动') >= 0) pushUniq(d);
+      }
+    }
+    /* 连输入框和特征词都没有的「抽屉标题壳」本身也列为锚点：保证壳一挂载整条祖先链立即透明 */
+    var shells = bagDrawerShellElsOnScreen();
+    for (var s = 0; s < shells.length; s++) pushUniq(shells[s]);
+    return out;
+  }
+
+  /**
+   * 从任一抽屉内部锚点沿父链向上完整打标，直到抽屉最外层外壳：
+   *   · 宽 < vw*0.96 的各级容器（含 position:static 的内层包装、外层 drawer-panel 本体）一律标 panel(opacity:0)；
+   *     —— 组透明度让它的背景、边框、标题、所有分支子树一起变透明，不再只隐表格分支漏白壳；
+   *   · 遇到宽 >= vw*0.96 的层：fixed/absolute 视为抽屉 portal 外壳标 wrap（只穿透鼠标、不压整屏透明度）并停止；
+   *     其余（如 #app 静态全宽布局容器）不贴任何标签直接停止；
+   *   · 安全护栏：绝不给 body / documentElement / MAIN / role=main 贴标签；最多向上 60 层。
+   * 2027-01-02 真机目击实证：旧版只从最小面积内层块向上走 14 层，外框 960x929@830,0 在 19 层之上未被贴标，
+   * 头部与搜索分支又与内层块不同父，导致整只白抽屉明晃晃挂在屏幕上。
+   */
+  function tagGhostDrawerChain(anchor, allAnchors) {
+    if (!anchor) return;
+    if (anchor.getAttribute && anchor.getAttribute('role') === 'dialog') tagGhostNode(anchor, 'panel');
+    var vw = window.innerWidth || 1024;
+    var wrapEl = null;
+    var boundary = null;
+    var cur = anchor;
+    for (var up = 0; cur && cur !== document.body && cur !== document.documentElement && up < 60; up++, cur = cur.parentElement) {
+      if (isExtNode(cur)) break;
+      var tag = String(cur.tagName || '').toUpperCase();
+      if (tag === 'MAIN' || cur.getAttribute('role') === 'main') break;
+      var cr = gRect(cur), cp = gPos(cur);
+      if (cr.width >= vw * 0.96) {
+        boundary = cur;
+        if (cp === 'fixed' || cp === 'absolute') { wrapEl = cur; tagGhostNode(cur, 'wrap'); }
+        break;
+      }
+      tagGhostNode(cur, 'panel');
+    }
+    if (boundary) { rememberWrap(boundary); tagPortalSiblings(boundary, allAnchors || [anchor]); }
+    tagMasksAround(anchor, wrapEl);
+  }
+
+  function syncGhostNodes() {
+    if (!ghostState.active) return;
+    try {
+      var now = Date.now();
+      /* 关总闸 / 离开作用域：有隐形中的抽屉就转入关闭闭环收干净，绝不直接裸撤透明 */
+      if (!ghostState.closing && (!flags.watch || scopeSuspended)) {
+        ghostState.closing = true;
+        ghostState.closeSinceAt = Date.now();
+        ghostState.closedStableAt = 0;
+        if (ghostState.timer) { clearInterval(ghostState.timer); ghostState.timer = 0; }
+        if (ghostState.capTimer) { clearTimeout(ghostState.capTimer); ghostState.capTimer = 0; }
+        scheduleCloseTick(closePollMs());
+      }
+
+      /* 二次确认框窗口独立按 dialogUntil 走：平台点完「开始活动」把抽屉收了，
+       * 后面弹出的「确定」框仍要保住隐形直到窗口结束（不被抽屉消失连带收掉）。 */
+      var anchors = collectGhostAnchors();
+      if (anchors.length) ghostState.lastAnchorAt = now;
+      /* 隐形会话全程补标新弹出的 dialog（preDialogs 内用户原有弹窗跳过）：
+       * 抽屉自身的 role=dialog 壳可能先于输入框出现，不能等点完开始活动的 dialogUntil 窗口才管。 */
+      syncGhostDialogs();
+      for (var a = 0; a < anchors.length; a++) tagGhostDrawerChain(anchors[a], anchors);   // closing 期间同样补挂
+      /* 无锚点的骨架/loading 间隙也持续照看已知外壳与新增 body 层，绝不让中间帧失去透明保护 */
+      syncKnownWraps(anchors);
+      tagNewBodyLayers(anchors);
+
+      if (!ghostState.closing) {
+        if (!anchors.length) {
+          /* 短暂 loading/骨架屏会让搜索框与特征文字同时消失，绝不能立刻 finishStopGhost 裸撤外壳。
+           * 只有连续 2 秒无锚点且轻量判据也确认抽屉没开着、确认框窗口也结束时，才转关闭闭环收尾。 */
+          fastCache.at = 0;
+          var lastA = ghostState.lastAnchorAt || ghostState.startedAt || now;
+          if (!isDrawerOpenFast() && now - lastA > 2000 && ghostState.dialogUntil <= now &&
+              (ghostState.sawOpen || now - ghostState.startedAt > GHOST_OPEN_GRACE_MS)) {
+            if (ghostState.ownsDrawer || openedByUs) requestCloseGhost();
+            else finishStopGhost();
+          }
+          return;
+        }
+        ghostState.sawOpen = true;
+        if (!openedByUs && now - ghostState.startedAt > 1500) {
+          /* 归属已交回（不是我们开的了）：绝不把不属于自己的抽屉留着隐形 */
+          finishStopGhost();
+        }
+        return;
+      }
+
+      /* ---- 关闭闭环（closing）：撤透明的唯一依据是「抽屉已关且稳定了」 ---- */
+      var drawerOpenNow = isDrawerOpenFast();
+      if (!drawerOpenNow) {
+        if (!ghostState.closedStableAt) ghostState.closedStableAt = now;
+        var stableOk = (now - ghostState.closedStableAt) >= GHOST_CLOSE_RESTORE_MS;
+        /* 二次确认框若还挂在屏幕上就等它（最多到 dialogUntil 窗口结束），不再傻等满固定 5 秒 */
+        var dlgBusy = ghostState.dialogUntil > now && anyGhostDialogVisible();
+        if (stableOk && !dlgBusy) finishStopGhost();
+        return;
+      }
+      ghostState.closedStableAt = 0;
+      /* 抽屉还没关掉：继续保持透明，并每隔 GHOST_CLOSE_RETRY_MS 补发一次关抽屉 */
+      if (!ghostState.lastCloseRetryAt || now - ghostState.lastCloseRetryAt >= GHOST_CLOSE_RETRY_MS) {
+        ghostState.lastCloseRetryAt = now;
+        doForceCloseDom();
+      }
+      /* 极端平台连关十几轮都不收的最后兜底（正常一两轮内早就关了） */
+      if (now - (ghostState.closeSinceAt || now) > GHOST_CLOSE_MAX_MS) {
+        note('抽屉关闭超时强退', { detail: '多次补关未收，撤销隐形保护' });
+        finishStopGhost();
+        try { doForceCloseDom(); } catch (eLast) {}
+      }
+    } catch (eSync) {
+      /* 平台正在重排 DOM 时单个节点读取异常绝不能打断会话，下一拍再补 */
+    }
+  }
+
+  /** 元素新增监听（仅隐形会话期间挂）：在微任务里于首帧绘制前补打标签，杜绝 0~60ms 裸奔闪屏 */
+  function onGhostDomMutations(mutations) {
+    if (!ghostState.active) return;
+    var hasChange = false;
+    for (var i = 0; i < mutations.length && !hasChange; i++) {
+      var m = mutations[i];
+      if (!m) continue;
+      if (m.type === 'attributes') {
+        var t = m.target;
+        if (!t || isExtNode(t)) continue;
+        if (m.attributeName === 'style') {
+          /* 已挂透明标签的节点若内联已是 0!important，就是这次同步自己写的 → 跳过防自触发回环 */
+          var gk = t.getAttribute(GHOST_ATTR);
+          if (gk && gk !== 'wrap' && t.style &&
+              t.style.getPropertyValue('opacity') === '0' && t.style.getPropertyPriority('opacity') === 'important') {
+            continue;
+          }
+          /* 平台改了内联样式（可能是重写 opacity 或靠 style 把抽屉显示出来）→ 必须补查 */
+          hasChange = true;
+        } else {
+          /* class / hidden 切换显示态（平台复用抽屉 DOM 只靠改 class 拉出抽屉）→ 补查（同步函数不写 class，无回环） */
+          hasChange = true;
+        }
+        continue;
+      }
+      var an = m.addedNodes;
+      if (!an) continue;
+      for (var j = 0; j < an.length; j++) {
+        if (an[j] && an[j].nodeType === 1) { hasChange = true; break; }
+      }
+    }
+    if (!hasChange) return;              // 纯文本变化（倒计时跳动等）直接忽略，不空跑扫描
+    scheduleGhostMutFlush();
+  }
+
+  /** 每轮 DOM 变化一律合批到单次微任务补标（浏览器绘制前必清空微任务队列），彻底消除旧版 25ms 定时器裸奔窗 */
+  function scheduleGhostMutFlush() {
+    if (ghostState.mutPending) return;
+    if (ghostState.mutTimer) { clearTimeout(ghostState.mutTimer); ghostState.mutTimer = 0; }
+    ghostState.mutPending = true;
+    Promise.resolve().then(function () {
+      ghostState.mutPending = false;
+      ghostState.lastMutFlushAt = Date.now();
+      if (ghostState.active) syncGhostNodes();
+    });
+  }
+
+  function startGhostObserver() {
+    if (typeof MutationObserver !== 'function' || !document.body) return;
+    if (ghostState.observer) { try { ghostState.observer.disconnect(); } catch (eD) {} }
+    try {
+      var ob = new MutationObserver(onGhostDomMutations);
+      ob.observe(document.body, {
+        childList: true, subtree: true,
+        attributes: true, attributeFilter: ['class', 'style', 'hidden']
+      });
+      ghostState.observer = ob;
+    } catch (eO) { ghostState.observer = null; }
+  }
+
+  /** 无条件撤掉隐形样式与全部属性（仅在抽屉已关、用户亲手接管、或开场重置时调用） */
+  function finishStopGhost() {
+    var hadSession = ghostState.active || !!ghostState.styleEl || !!ghostState.closeTimer || !!ghostState.observer;
+    if (ghostState.observer) { try { ghostState.observer.disconnect(); } catch (eOD) {} ghostState.observer = null; }
+    if (ghostState.mutTimer) { clearTimeout(ghostState.mutTimer); ghostState.mutTimer = 0; }
+    ghostState.mutPending = false;
+    if (ghostState.timer) { clearInterval(ghostState.timer); ghostState.timer = 0; }
+    if (ghostState.capTimer) { clearTimeout(ghostState.capTimer); ghostState.capTimer = 0; }
+    if (ghostState.closeTimer) { clearTimeout(ghostState.closeTimer); ghostState.closeTimer = 0; }
+    ghostState.active = false;
+    ghostState.closing = false;
+    ghostState.sawOpen = false;
+    ghostState.ownsDrawer = false;
+    ghostState.dialogUntil = 0;
+    ghostState.closeSinceAt = 0;
+    ghostState.closedStableAt = 0;
+    ghostState.lastCloseRetryAt = 0;
+    ghostState.dialogLastSeenAt = 0;
+    ghostState.preDialogs = [];
+    ghostState.preBodyKids = [];
+    ghostState.lastAnchorAt = 0;
+    ghostState.wraps = [];
+    var savedInline = (ghostState.inlineSaved || []).slice();
+    for (var si = 0; si < savedInline.length; si++) restoreGhostInline(savedInline[si].el);
+    ghostState.inlineSaved = [];
+    if (ghostState.styleEl && ghostState.styleEl.parentNode) {
+      try { ghostState.styleEl.parentNode.removeChild(ghostState.styleEl); } catch (eR) {}
+    }
+    ghostState.styleEl = null;
+    var leftover = null;
+    try { leftover = document.querySelectorAll('[' + GHOST_ATTR + ']'); } catch (eQ) { leftover = null; }
+    if (leftover) {
+      for (var i = 0; i < leftover.length; i++) {
+        try { leftover[i].removeAttribute(GHOST_ATTR); } catch (eA) {}
+      }
+    }
+    if (hadSession) note('抽屉隐形已还原', {});
+  }
+
+  /**
+   * 进入「边隐形边关抽屉」闭环（deferred 与 immediate 只决定旧版测试兼容签名）：
+   * 开启关闭轮询，直到抽屉真正关掉并稳定 GHOST_CLOSE_RESTORE_MS 后才撤透明。
+   */
+  function requestCloseGhost() {
+    if (!ghostState.active && !ghostState.ownsDrawer) return;   // 与隐形会话无关的（如用户自开抽屉）不接管
+    ghostState.active = true;
+    ghostState.closing = true;
+    ghostState.ownsDrawer = true;
+    var now = Date.now();
+    if (!ghostState.closeSinceAt || ghostState.closeSinceAt > now) ghostState.closeSinceAt = now;
+    ghostState.closedStableAt = 0;
+    if (ghostState.timer) { clearInterval(ghostState.timer); ghostState.timer = 0; }
+    if (ghostState.capTimer) { clearTimeout(ghostState.capTimer); ghostState.capTimer = 0; }
+    ensureGhostStyle();
+    syncGhostNodes();
+    scheduleCloseTick(closePollMs());
+  }
+
+  /**
+   * 结束隐形入口：deferMs>0 → 走关闭闭环（确认关干净才撤样式）；
+   * deferMs=0 → 立即撤样式（仅限用户亲手接管或测试显式强撤，调用方不得拿它替代关抽屉）。
+   */
+  function stopGhost(deferMs) {
+    if (!ghostState.active && !ghostState.styleEl && !ghostState.closeTimer) return;
+    if (typeof deferMs === 'number' && deferMs > 0) { requestCloseGhost(); return; }
+    finishStopGhost();
+  }
+
+  /** 在我们自己点入口开抽屉之前调用：从点击那一瞬起后续渲染出的抽屉就落在隐形层里 */
+  function startGhost(reason) {
+    if (scopeSuspended || !flags.watch) return;
+    finishStopGhost();
+    ghostState.active = true;
+    ghostState.closing = false;
+    ghostState.sawOpen = false;
+    ghostState.ownsDrawer = true;
+    ghostState.startedAt = Date.now();
+    ghostState.reason = reason || '';
+    ghostState.dialogUntil = 0;
+    ghostState.lastAnchorAt = ghostState.startedAt;
+    ghostState.wraps = [];
+    try { ghostState.preDialogs = Array.prototype.slice.call(document.querySelectorAll('[role="dialog"], [role="alertdialog"]')); } catch (e0) { ghostState.preDialogs = []; }
+    try { ghostState.preBodyKids = Array.prototype.slice.call(document.body.children || []); } catch (e1) { ghostState.preBodyKids = []; }
+    ensureGhostStyle();
+    startGhostObserver();
+    syncGhostNodes();
+    ghostState.timer = setInterval(syncGhostNodes, 300);
+    ghostState.capTimer = setTimeout(function () {
+      ghostState.capTimer = 0;
+      /* 30 秒硬上限：同样走「隐形中把自己开的抽屉关掉」闭环，绝不先露出来再关 */
+      if (!ghostState.active) return;
+      try {
+        requestCloseGhost();
+        doForceCloseDom();
+      } catch (eCap) {}
+      note('抽屉隐形超时兜底', { detail: '已转入隐形关窗闭环收尾' });
+    }, GHOST_MAX_MS);
+    /* 开场前 300ms 加密快拍：平台先挂遮罩、后渲染内容时也能尽早压进隐形层 */
+    [60, 150, 300].forEach(function (d) {
+      setTimeout(function () { if (ghostState.active && !ghostState.closing) syncGhostNodes(); }, d);
+    });
+    note('抽屉隐形开启', { reason: ghostState.reason });
+  }
+
+  /** 关总闸 / 离开作用域时的收尾：把自己开的抽屉在隐形状态下收掉，再完整清理 */
+  function closeOwnDrawerOnShutdown() {
+    try {
+      if (openedByUs) { closeBagPanel(); return; }
+      if (ghostState.active) { forceClosePanel(); return; }
+    } catch (eShut) {}
+    if (ghostState.styleEl || ghostState.closeTimer) finishStopGhost();
+  }
+
+  /* ==========================================================
+   * 四·六、抽屉目击记录（2027-01-02 · 只观测不改任何行为）
+   * ----------------------------------------------------------
+   * 背景：用户刷新后头几秒看到抽屉「闪一下就没了」，静态诊断报告采集时抽屉已不在，
+   * 福袋自身 ring 又是空的（没开抽屉）。这里专门记录「非插件隐形的可见抽屉/弹层」
+   * 出现时刻（含距页面加载毫秒数 relMs）、标题、坐标与当时的插件状态上下文；
+   * 同时记录福袋入口的每一次点击（真人 isTrusted 还是程序派发、来源脚本栈）。
+   * 结果存 sessionStorage 跨刷新保留最近 12 条，随 probe() 进诊断报告。
+   * 铁律：绝不在这里关任何抽屉、不点任何按钮，纯读取记录。
+   * ========================================================== */
+
+  var WITNESS_KEY = 'dycBagDrawerWitness';
+  var WITNESS_MAX = 12;
+  var witnessList = [];
+  var witnessOpenEls = [];
+  var witnessTimer = 0;
+  var witnessPumpTimer = 0;
+  var witnessObserver = null;
+  var witnessInited = false;
+  var witnessPaused = false;
+
+  function hhmmssMs(ts) {
+    var d = new Date(ts);
+    function p(n, w) { var s = String(n); while (s.length < (w || 2)) s = '0' + s; return s; }
+    return p(d.getHours()) + ':' + p(d.getMinutes()) + ':' + p(d.getSeconds()) + '.' + p(d.getMilliseconds(), 3);
+  }
+
+  function saveWitnessList() {
+    try { window.sessionStorage.setItem(WITNESS_KEY, JSON.stringify(witnessList)); } catch (eS) { /* 存不上只留内存 */ }
+  }
+
+  function loadWitnessList() {
+    try {
+      var raw = window.sessionStorage.getItem(WITNESS_KEY);
+      var arr = raw ? JSON.parse(raw) : [];
+      if (Object.prototype.toString.call(arr) === '[object Array]') witnessList = arr.slice(-WITNESS_MAX);
+    } catch (eL) { witnessList = []; }
+  }
+
+  function pushWitness(kind, info) {
+    var now = Date.now();
+    var origin = now;
+    try { if (window.performance && window.performance.timeOrigin) origin = window.performance.timeOrigin; } catch (eT) {}
+    witnessList.push({ t: now, relMs: Math.max(0, Math.round(now - origin)), kind: kind, info: info || {} });
+    if (witnessList.length > WITNESS_MAX) witnessList = witnessList.slice(-WITNESS_MAX);
+    saveWitnessList();
+  }
+
+  function witnessSnapshot() {
+    return witnessList.slice(-10).map(function (it) {
+      return { time: hhmmssMs(it.t), relMs: it.relMs || 0, kind: it.kind, info: it.info || {} };
+    });
+  }
+
+  function visibleOverlayBoxForInput(inp) {
+    var vw = window.innerWidth || 1024;
+    var cur = inp, best = inp;
+    for (var i = 0; i < 10 && cur && cur !== document.body && cur !== document.documentElement; i++, cur = cur.parentElement) {
+      if (isExtNode(cur)) break;
+      var r = gRect(cur);
+      if (r.width < 200) break;
+      if (r.width < vw * 0.96) best = cur;   // 贴右抽屉本体，不收整屏 wrapper
+      else break;
+    }
+    return best;
+  }
+
+  /**
+   * 浏览器真实绘制口径判断节点是否可见：沿祖先链逐个查 display / visibility / opacity 连乘。
+   * 绝不看 data-dyc-bag-ghost 属性标签本身——标签挂了不等于渲染真的透明（平台内联 !important 可压过样式表），
+   * 只有 computed 透明度连乘 >=0.05 且无 display:none / visibility:hidden 才算用户肉眼可见。
+   */
+  function isChainRenderedVisible(el) {
+    var opProd = 1;
+    for (var p = el, i = 0; p && p.nodeType === 1 && i < 30; i++, p = p.parentElement) {
+      var cs = null;
+      try { cs = window.getComputedStyle(p); } catch (eC) { break; }
+      if (!cs) break;
+      if (cs.display === 'none' || cs.visibility === 'hidden') return false;
+      opProd *= parseFloat(cs.opacity || '1');
+      if (opProd < 0.05) return false;
+    }
+    return opProd >= 0.05;
+  }
+
+  function pushCandidateOverlay(out, box, bag) {
+    if (!box || isExtNode(box) || !hasBox(box) || !isChainRenderedVisible(box)) return;
+    /* wrap 是纯穿透外壳（自身无透明度但内部内容已透明），不是可见白盒面板，跳过防容器误报 */
+    if (box.getAttribute && box.getAttribute(GHOST_ATTR) === 'wrap') return;
+    var pos = gPos(box);
+    if (pos !== 'fixed' && pos !== 'absolute') {
+      /* 有些抽屉面板本体 position:relative，往上找它的 fixed/absolute 外壳来算矩形 */
+      var fp = box.parentElement;
+      for (var u = 0; fp && fp !== document.body && u < 20; u++, fp = fp.parentElement) {
+        if (isExtNode(fp)) break;
+        var fpPos = gPos(fp);
+        if (fpPos === 'fixed' || fpPos === 'absolute') {
+          if (hasBox(fp) && isChainRenderedVisible(fp)) { box = fp; pos = fpPos; }
+          break;
+        }
+      }
+    }
+    if (pos !== 'fixed' && pos !== 'absolute') return;
+    var r = gRect(box);
+    if (r.width < 260 || r.height < 180) return;
+    if (!drawerPartOnScreen(box)) return;
+    var vh = window.innerHeight || 768;
+    if (r.bottom <= 0 || r.top >= vh) return;
+    /* 嵌套去重：保留面积最小的贴合面板根 */
+    for (var k = 0; k < out.length; k++) {
+      var prev = out[k].el;
+      if (prev === box) return;
+      if (prev.contains(box)) { out[k] = { el: box, bag: bag }; return; }
+      if (box.contains(prev)) return;
+    }
+    out.push({ el: box, bag: bag });
+  }
+
+  /** 找出此刻屏幕上真正肉眼可见的大抽屉/弹层（按 computed 链判断，不信标签属性） */
+  function collectVisibleOverlays() {
+    var out = [];
+    var nodes = null;
+    try { nodes = document.querySelectorAll('input[placeholder], [role="dialog"], [role="alertdialog"]'); } catch (eQ) { nodes = null; }
+    for (var i = 0; nodes && i < nodes.length; i++) {
+      var n = nodes[i];
+      if (!n || isExtNode(n) || !hasBox(n) || !isChainRenderedVisible(n)) continue;
+      var box = null, bag = false;
+      if (String(n.tagName).toUpperCase() === 'INPUT') {
+        var ph = String(n.getAttribute('placeholder') || '');
+        if (!ph || !RE_SEARCH_PH.test(ph) || !drawerPartOnScreen(n)) continue;
+        box = visibleOverlayBoxForInput(n);
+        bag = true;
+      } else {
+        box = n;
+      }
+      pushCandidateOverlay(out, box, bag || (text(box).indexOf('管理超级福袋活动') >= 0 || text(box).indexOf('福袋活动') >= 0));
+    }
+    /* 补扫没有 role=dialog、输入框 placeholder 未就绪但肉眼可见的福袋面板壳（类名带 drawer/modal/panel 或含标题词） */
+    var divs = null;
+    try { divs = document.querySelectorAll('div, aside, section'); } catch (eQ2) { divs = null; }
+    var cap = divs ? Math.min(divs.length, 6000) : 0;
+    var checkedRect = 0;
+    for (var j = 0; j < cap; j++) {
+      var el = divs[j];
+      if (!el || isExtNode(el)) continue;
+      if (el.getAttribute(GHOST_ATTR) === 'wrap') continue;
+      var cls = el.className;
+      if (typeof cls !== 'string' || !/drawer|modal|dialog|panel|popup/i.test(cls)) continue;
+      if (checkedRect++ > 120) break;
+      var rr = gRect(el);
+      if (rr.width < 360 || rr.height < 240) continue;
+      var pos2 = gPos(el);
+      if (pos2 !== 'fixed' && pos2 !== 'absolute' && pos2 !== 'relative') continue;
+      if (!drawerPartOnScreen(el)) continue;
+      if (!isChainRenderedVisible(el)) continue;
+      var tx = text(el) || '';
+      if (tx.length > 6000) continue;
+      if (tx.indexOf('管理超级福袋活动') < 0 && tx.indexOf('福袋活动') < 0) continue;
+      pushCandidateOverlay(out, el, true);
+    }
+    return out;
+  }
+
+  function liveVisibleOverlaysSnapshot() {
+    var found = collectVisibleOverlays();
+    var out = [];
+    for (var i = 0; i < found.length && i < 8; i++) {
+      var el = found[i].el, r = gRect(el);
+      out.push({
+        bag: found[i].bag ? 1 : 0,
+        rect: Math.round(r.width) + 'x' + Math.round(r.height) + '@' + Math.round(r.left) + ',' + Math.round(r.top),
+        cls: String(el.className || '').slice(0, 60),
+        op: (window.getComputedStyle(el) || {}).opacity || ''
+      });
+    }
+    return out;
+  }
+
+  function checkWitnessNow() {
+    if (witnessPaused || scopeSuspended) return;
+    var now = Date.now();
+    var found = collectVisibleOverlays();
+    var nextEls = [];
+    for (var i = 0; i < found.length; i++) {
+      var item = found[i], el = item.el;
+      nextEls.push(el);
+      if (witnessOpenEls.indexOf(el) >= 0) continue;
+      var r = gRect(el);
+      var rectStr = Math.round(r.width) + 'x' + Math.round(r.height) + '@' + Math.round(r.left) + ',' + Math.round(r.top);
+      var clsShort = String(el.className || '').replace(/\s+/g, '.').slice(0, 36) || '(无类名)';
+      var ctx = 'ghost=' + (ghostState.active ? 1 : 0) +
+        ',插件开=' + (openedByUs ? 1 : 0) +
+        ',用户近10秒点入口=' + ((now - userBagOpenAt) < 10000 ? 1 : 0) +
+        ',类=' + clsShort +
+        ',阶段=' + phase;
+      pushWitness('appear', { bag: item.bag ? 1 : 0, title: tight(text(el)).slice(0, 28), rect: rectStr, ctx: ctx });
+    }
+    witnessOpenEls = nextEls;
+  }
+
+  function scheduleWitnessCheck() {
+    if (witnessPaused || scopeSuspended || witnessTimer) return;
+    witnessTimer = setTimeout(function () {
+      witnessTimer = 0;
+      checkWitnessNow();
+    }, 120);
+  }
+
+  function onWitnessMut(mutations) {
+    if (witnessPaused || scopeSuspended) return;
+    for (var i = 0; i < mutations.length; i++) {
+      var m = mutations[i];
+      if (!m) continue;
+      if (m.type === 'attributes') {
+        /* 平台抽屉复用常驻 DOM 只改 class/style 拉出来时，同样触发检查（忽略扩展自身节点防抖动） */
+        if (m.target && m.target.nodeType === 1 && !isExtNode(m.target)) { scheduleWitnessCheck(); return; }
+        continue;
+      }
+      if ((m.addedNodes && m.addedNodes.length) || (m.removedNodes && m.removedNodes.length)) {
+        scheduleWitnessCheck();
+        return;
+      }
+    }
+  }
+
+  function onWitnessClick(e) {
+    if (witnessPaused || scopeSuspended || !e || !e.target) return;
+    var node = e.target;
+    for (var d = 0; d < 4 && node && node !== document.body; d++) {
+      if (node.nodeType === 1 && !isExtNode(node)) {
+        var raw = String(node.textContent || '');
+        if (raw.length <= 40) {
+          var s = tight(raw);
+          if (s && BAG_ENTRY_CANDIDATES.indexOf(s) >= 0) {
+            var src = '';
+            try {
+              var lines = String((new Error()).stack || '').split('\n');
+              for (var k = 1; k < lines.length; k++) {
+                if (lines[k].indexOf('.js') >= 0 && lines[k].indexOf('lucky-bag.js') < 0) {
+                  src = lines[k].replace(/^\s+at\s+/, '').trim().slice(0, 90);
+                  break;
+                }
+              }
+              if (!src && lines[2]) src = lines[2].replace(/^\s+at\s+/, '').trim().slice(0, 90);
+            } catch (eE) {}
+            pushWitness('entry-click', {
+              trusted: e.isTrusted ? 1 : 0,
+              ghost: ghostState.active ? 1 : 0,
+              src: src
+            });
+            return;
+          }
+        }
+      }
+      node = node.parentElement;
+    }
+  }
+
+  function startWitnessObserve() {
+    witnessPaused = false;
+    if (typeof MutationObserver === 'function' && document.body) {
+      try {
+        if (!witnessObserver) witnessObserver = new MutationObserver(onWitnessMut);
+        witnessObserver.observe(document.body, {
+          childList: true, subtree: true,
+          attributes: true, attributeFilter: ['class', 'style', 'hidden', 'open', 'aria-hidden']
+        });
+      } catch (eO) {}
+    }
+    /* 500ms 周期兜底巡检（离页断开）：CSS 动画/位移或任何漏触发属性的场景也保证 0.5s 内被抓到 */
+    if (witnessPumpTimer) clearInterval(witnessPumpTimer);
+    witnessPumpTimer = setInterval(checkWitnessNow, 500);
+    checkWitnessNow();
+  }
+
+  function stopWitnessObserve() {
+    witnessPaused = true;
+    if (witnessObserver) { try { witnessObserver.disconnect(); } catch (eD) {} }
+    if (witnessTimer) { clearTimeout(witnessTimer); witnessTimer = 0; }
+    if (witnessPumpTimer) { clearInterval(witnessPumpTimer); witnessPumpTimer = 0; }
+    witnessOpenEls = [];
+  }
+
+  function initWitness() {
+    if (witnessInited) return;
+    witnessInited = true;
+    loadWitnessList();
+    document.addEventListener('click', onWitnessClick, true);
+    startWitnessObserve();
+    /* 首屏平台恢复抽屉常在 0~2 秒短暂出现后收起：加密三拍补抓 */
+    [50, 800, 2000].forEach(function (d) {
+      setTimeout(function () { if (!witnessPaused && !scopeSuspended) checkWitnessNow(); }, d);
+    });
+  }
+
+  /** 用户亲手点了福袋入口：立即归还可见现场；平台若是 toggle 把它关了，再替你点开 */
+  function onUserOpenEntry() {
+    userBagOpenAt = Date.now();
+    stopBounceGuard(true);          // 真人点入口：立即解除关窗回弹守卫，抽屉完全交给用户
+    if (!ghostState.active) return;
+    stopGhost(0);
+    note('用户接管抽屉', { detail: '亲手点入口，立即撤销隐形归还现场' });
+    setTimeout(function () {
+      try {
+        if (ghostState.active || Date.now() - userBagOpenAt > 1500) return;
+        if (panelInfo().open) return;
+        var en = bagEntry();
+        if (en) fireClickOnly(en);
+      } catch (eU) { /* 尽力归还，不抛错 */ }
+    }, 120);
   }
 
   /* ==========================================================
@@ -1928,7 +2964,8 @@
     }
     /* 浮层盖住了就藏起来，浮层关掉再露 —— 与「上滑到顶」等控件同一口径。
      * 另外把「福袋抽屉自己开着」也算作浮层：那种情况下圆钮同样压在抽屉上。 */
-    if (coveredByOverlay() || isDrawerOpenFast()) {
+    /* 隐形会话期间抽屉虽开着但完全透明、不遮人 —— 圆钮不跟着闪隐 */
+    if (coveredByOverlay() || (isDrawerOpenFast() && !ghostState.active)) {
       badgeHost.style.visibility = 'hidden';
       badgeCovered = true;
       return;
@@ -2090,8 +3127,9 @@
     nextConfirmAt = now + lookGapMs();
     /* 用 fireClickOnly 而不是 fireClick：后者会顺带找「确定」确认框，
      * 抽屉里若有「确定」按钮（创建活动表单），会被误点。 */
+    startGhost(force ? '手动刷新' : '确认节拍');
     try { fireClickOnly(entry); confirmStat = '已开抽屉'; }
-    catch (e) { confirmStat = '点入口失败'; }
+    catch (e) { stopGhost(0); confirmStat = '点入口失败'; }
 
     setTimeout(function () {
       readPanelThenReport(force, false);
@@ -2149,6 +3187,13 @@
     /* 本条读数是否「一切正常」（真读到进行中）。决定消息点色（2026-11-03）：
      * 绿色＝有福袋在跑，灰色＝没跑 / 没读到 / 读失败（要人多看一眼）。 */
     var sawRunning = false;
+    /* 2027-01-02 定稿：手动刷新 = 纯读数不打乱续发。
+     * tick 内只跑扫描与倒计时/读数记账，隔离 clickStart / doStop / noneStreak / maybeAutoClose / maybeFreshWait，
+     * 不改原间隔锚点 lastRoundEndAt；间隔到点后由正常周期 tick 照常自动开始下一轮。 */
+    var prevPure = manualPureRead;
+    /* 定稿口径：仅在「发福袋间隔」设定的等待期（面板上正走「等 mm:ss」即 gapWaitLeft()>0）内点
+     * 手动刷新（force=true）时走纯读；其余时刻的手动刷新与自动确认节拍保持原有 tick 行为。 */
+    manualPureRead = prevPure || (!!force && gapWaitLeft() > 0);
     try {
       tick();
       /* 手动刷新必须能「证伪」（2026-11-03 深夜真机：「福袋已经停了很久了，
@@ -2177,6 +3222,7 @@
       else if (sawRows || emptyRead) stat = '没有进行中的福袋';
       else stat = '没读到（抽屉还没渲染出内容）';
     } catch (e2) { stat = '读数失败'; sawRunning = false; }
+    finally { manualPureRead = prevPure; }
 
     /* 2026-11-02 23:50 真机（用户反馈）：**刷新网页后第一次点手动刷新
      * 必定失败**，报「没有进行中的福袋」，第二次才读到 10 分 58 秒。
@@ -2211,7 +3257,13 @@
     }
 
     confirmStat = force ? ('手动刷新｜' + stat) : stat;
-    if (!keepOpen) closeBagPanel();
+    /* 上面 tick() 里若刚点了「开始活动」（phase 转 starting / pendingClick 已挂上），
+     * 抽屉此刻是点击校验与二次确认的现场 —— 绝不能关、更不能撤隐形，交给点击结案链路收尾。 */
+    var justClickedStart = (phase === 'starting' || !!pendingClick);
+    if (!keepOpen && !justClickedStart) closeBagPanel();
+    else if (!keepOpen && justClickedStart) {
+      note('确认后转点击校验', { detail: '抽屉保持隐形不关' });
+    }
     confirmBusy = false;
     markBagBusy(600);            // 关闭动画期间的余量，之后按真实状态走
     /* note 自带「手动刷新｜」前缀，这里只传 stat，别叠成两遍 */
@@ -2356,6 +3408,97 @@
    *         ② maybeAutoClosePanel（有进行中，替用户收挡视线的抽屉）。
    */
   function forceClosePanel() {
+    /* 进入「边隐形边关」闭环：由抽屉真关干净来驱动撤透明，不再按固定 700ms 盲撤 */
+    armBounceGuard();
+    requestCloseGhost();
+    doForceCloseDom();
+  }
+
+  /* ==========================================================
+   * 关窗回弹守卫（2027-01-02 真机实证）
+   * ----------------------------------------------------------
+   * 真机报告：手动刷新 17:11:33 隐形开抽屉 → 37.14 读到结果关窗 → 37.91 关净还原透明，
+   * 但 39.03（1.12 秒后）抽屉在没有任何人点入口的情况下重新可见出现（960x929@730,0），
+   * 此时 openedByUs 已清、ghost=0、userBagOpenAt 也没更新，两边规则都不管，亮屏约 5 秒
+   * 才被「有进行中替你收」慢速收掉。平台内部状态同步/晚回包会把关掉的抽屉重新挂回 DOM。
+   *
+   * 守卫口径：每次我们发起关抽屉起 12 秒内挂临时监听，若用户未亲手点过入口、
+   * 抽屉又在非隐形状态下出现，立即在绘制前微任务里重新套隐形并走关闭闭环收掉。
+   * 用户在窗口内亲手点入口（document 捕获阶段先更新 userBagOpenAt）立即解除守卫，绝不碰用户的抽屉。
+   * ========================================================== */
+  function stopBounceGuard(clearStamp) {
+    if (bounceGuardTimer) { clearInterval(bounceGuardTimer); bounceGuardTimer = 0; }
+    if (bounceGuardObserver) { try { bounceGuardObserver.disconnect(); } catch (eD) {} bounceGuardObserver = null; }
+    bounceGuardMutPending = false;
+    if (clearStamp) lastOwnCloseAt = 0;
+  }
+
+  function armBounceGuard() {
+    if (scopeSuspended || !flags.watch) return;
+    lastOwnCloseAt = Date.now();
+    if (bounceGuardTimer) clearInterval(bounceGuardTimer);
+    bounceGuardTimer = setInterval(checkBounceBack, 200);
+    if (!bounceGuardObserver && typeof MutationObserver === 'function' && document.body) {
+      try {
+        bounceGuardObserver = new MutationObserver(function (muts) {
+          if (!lastOwnCloseAt || bounceGuardMutPending) return;
+          var hasChange = false;
+          for (var i = 0; i < muts.length && !hasChange; i++) {
+            var m = muts[i];
+            if (!m) continue;
+            if (m.type === 'attributes') {
+              var t = m.target;
+              if (!t || isExtNode(t)) continue;
+              if (m.attributeName === 'style' && t.getAttribute(GHOST_ATTR) && t.style &&
+                  t.style.getPropertyValue('opacity') === '0' && t.style.getPropertyPriority('opacity') === 'important') continue;
+              hasChange = true;
+              continue;
+            }
+            var an = m.addedNodes;
+            for (var j = 0; an && j < an.length; j++) {
+              if (an[j] && an[j].nodeType === 1) { hasChange = true; break; }
+            }
+          }
+          if (!hasChange) return;
+          bounceGuardMutPending = true;
+          Promise.resolve().then(function () {
+            bounceGuardMutPending = false;
+            checkBounceBack();
+          });
+        });
+        bounceGuardObserver.observe(document.body, {
+          childList: true, subtree: true,
+          attributes: true, attributeFilter: ['class', 'style', 'hidden']
+        });
+      } catch (eO) { bounceGuardObserver = null; }
+    }
+  }
+
+  function checkBounceBack() {
+    try {
+      if (!lastOwnCloseAt) { stopBounceGuard(false); return; }
+      var now = Date.now();
+      if (scopeSuspended || !flags.watch || now - lastOwnCloseAt > BAG_BOUNCE_GUARD_MS) {
+        stopBounceGuard(true);
+        return;
+      }
+      /* 我们关窗之后用户亲手点过入口：抽屉归用户，守卫彻底退出 */
+      if (userBagOpenAt > lastOwnCloseAt) { stopBounceGuard(true); return; }
+      if (ghostState.active || confirmBusy || pendingClick || phase === 'starting') return;
+      fastCache.at = 0;
+      if (!isDrawerOpenFast() && !drawerRootByText() && !bagDrawerShellElsOnScreen().length) return;
+
+      /* 命中非用户操作的回弹：首帧绘制前先压透明，再立即进入隐形关窗闭环 */
+      startGhost('关窗回弹补收');
+      requestCloseGhost();
+      doForceCloseDom();
+      lastOwnCloseAt = now;          // 本次补收同样享满守卫窗（若平台再弹还能接着收）
+      note('关窗回弹补收', { detail: '关窗后非用户操作弹回的抽屉，已即时隐形重新收起' });
+    } catch (eB) { /* 单拍异常不打断守卫，下一拍继续 */ }
+  }
+
+  /** 纯关抽屉 DOM 动作（不碰隐形状态，供关闭闭环内部重试时复用） */
+  function doForceCloseDom() {
     try { dispatchEsc(); } catch (e) {}
     /* 2026-11-02 深夜：Esc 发出去就作废抽屉判定的短缓存。
      * 否则同一拍里（读数是关抽屉之前算的）缓存还写着"开着"，
@@ -2508,9 +3651,8 @@
   }
 
   /* ── 「发福袋间隔」滑条（2026-11-05）────────────────────────
-   * 与确认间隔同一套长久记忆（chrome.storage.local），默认 0 分钟。
-   * 默认 0 是刻意的：这条只该在用户主动拖过之后改变节奏，不能因为
-   * 升级就让所有老用户的每一轮都凭空晚几分钟。 */
+   * 与确认间隔同一套长久记忆（chrome.storage.local），默认 1 分钟。
+   * 2027-01-02 起取消 0 档：老存档若存过 0，读档时经 clampGap 钳到 60 秒。 */
   function loadGapSec() {
     try {
       if (!(window.chrome && chrome.storage && chrome.storage.local)) return;
@@ -2520,6 +3662,8 @@
           gapSec = clampGap(v);
           gapSlide.cur = gapSlide.target = gapSec;
           paintPanel();
+          /* 老存档若存的是 0（已取消的 0 档），读档钳到 60 秒后顺手回写磁盘，保持一致 */
+          if (v !== gapSec) saveGapSec(gapSec);
         }
       });
     } catch (e) { /* 读不到就按 0 走 */ }
@@ -2535,13 +3679,15 @@
     paintPanel();
   }
 
-  /** 钳进 0~300 秒并吸附到 30 秒档（拖动中与松手都走这一支，
-   *  所以画面上的值与存盘的值永远是同一套刻度）。 */
+  /** 钳进 0~300 秒并吸附到 60 秒（1 分钟）档（拖动中与松手都走这一支，
+   *  所以画面上的值与存盘的值永远是同一套刻度；老存档 30 秒倍数也在读档时就近吸附）。 */
+  /** 钳进 60~300 秒并吸附到 1 分钟档：老存档 0 秒也会被抬到 60 秒（绝无 0 分钟） */
   function clampGap(v) {
     v = Math.round(Number(v) || 0);
     if (v < GAP_MIN) v = GAP_MIN;
     if (v > GAP_MAX) v = GAP_MAX;
-    return Math.round(v / GAP_STEP) * GAP_STEP;
+    v = Math.round(v / GAP_STEP) * GAP_STEP;
+    return Math.max(GAP_MIN, Math.min(GAP_MAX, v));
   }
 
   /** 0 → 「0 分钟」；30 → 「0 分 30 秒」；90 → 「1 分 30 秒」。
@@ -2627,7 +3773,7 @@
       quietSince = 0;
       noneStreak = 0;
       runPanelStreak = 0;
-    } else {
+    } else if (!manualPureRead) {
       maybeConfirm();
     }
 
@@ -2654,7 +3800,7 @@
     if (!rows.length && !cardsNow.length) {
       quietSince = 0;
       noneStreak = 0;
-      settlePendingClick([], []);
+      if (!manualPureRead) settlePendingClick([], []);
       /* 2026-11-03 00:13 真机：手动刷新刚读到「有 2 个福袋进行中，最早剩
        * 9 分 17 秒」，抽屉一关（我们自己关的）、页面又不渲染进行中卡片，
        * 下一拍就什么都看不见 —— 旧版在这里无条件清零，圆钮约 20 秒后回到
@@ -2699,7 +3845,7 @@
     quietSince = 0;
 
     /* ---- 校验上一次点击 ---- */
-    if (settlePendingClick(rows, cardsNow) === 'fail') return;
+    if (!manualPureRead && settlePendingClick(rows, cardsNow) === 'fail') return;
 
     /* ---- 逐行比对状态迁移 ---- */
     var anyRunning = false;
@@ -2908,7 +4054,8 @@
 
     /* ---- 有进行中就替用户收抽屉（防双开闸的姊妹动作，2026-11-01 定稿）----
      * 闸关着时不收（这是写动作）；同时把连续拍数清零，免得闸一开就立刻收。 */
-    if (gateOpen) maybeAutoClosePanel(anyRunningNow);
+    if (manualPureRead) { /* 纯读手动刷新不动自动关窗计数 */ }
+    else if (gateOpen) maybeAutoClosePanel(anyRunningNow);
     else runPanelStreak = 0;
 
     /* ---- 异常行（2026-11-01 用户定「遇异常即停」）----
@@ -2919,13 +4066,14 @@
         sayRowError(errRowText);
       }
       /* halted 中不再重复停机（已在停机监视里，异常行本身不参与候选） */
-      if (gateOpen && flags.auto && phase === 'live') { doStop('row-error', errRowText); return; }
+      if (!manualPureRead && gateOpen && flags.auto && phase === 'live') { doStop('row-error', errRowText); return; }
     }
 
     /* ---- 卡死：**只对平台给过倒计时的行**判 ----
      * 读不到时间的行绝不猜（用户定「读不到只显示进行中」）——
-     * 拿面板填的 5 分钟去卡一个 10 分钟的活动，会把正常的场停掉。 */
-    if (gateOpen && flags.auto && anyRunningNow) {
+     * 拿面板填的 5 分钟去卡一个 10 分钟的活动，会把正常的场停掉。
+     * 手动刷新纯读期不做卡死停机：判停机走 tick 正常拍，别让人点一下刷新把正常间隔变成停机补发。 */
+    if (!manualPureRead && gateOpen && flags.auto && anyRunningNow) {
       var nowT = Date.now();
       for (var sk in runningSince) {
         if (!Object.prototype.hasOwnProperty.call(runningSince, sk)) continue;
@@ -2939,7 +4087,7 @@
     /* 复核期（2026-11-03 晚）绝不点候选：上一笔还没核对完，再点就是双开。
      * phase 已停在 starting，这里再显式拦一道 —— 这个分支只看 pendingClick，
      * 不看 phase，漏了就等于复核期间照发第二个。 */
-    if (gateOpen && flags.auto && pendingCand && !pendingClick && !reverify && !probe) {
+    if (!manualPureRead && gateOpen && flags.auto && pendingCand && !pendingClick && !reverify && !probe) {
       /* 重载后先等一个间隔（2026-11-08）：本拍已经找到可点的「待开始」行，
        * 说明读到的是「没有进行中」的真现场 —— 正是用户说的「确认没有福袋
        * 进行，就开始等设定的间隔，再继续发」。钉下锚点后本拍不发。 */
@@ -3035,7 +4183,8 @@
 
     /* 这一拍没进上面的分支 —— 把「为什么没进」记下来（纯诊断）。
      * 顺序与分支条件一一对应，不要在这里加任何判定。 */
-    if (!flags.auto) setAutoVeto('auto-off');
+    if (manualPureRead) setAutoVeto('manual-pure-read');
+    else if (!flags.auto) setAutoVeto('auto-off');
     else if (!gateOpen) setAutoVeto('gate');
     else if (!pendingCand) setAutoVeto('no-cand');
     else if (pendingClick) setAutoVeto('pending');
@@ -3045,7 +4194,7 @@
     /* ---- 无可点判定（只在自动执行下一轮模式下停机；halted 中保持已停） ---- */
     /* 复核期不算「没有活动」（2026-11-03 晚）：抽屉被平台收起、卡片还没回包
      * 的这十几秒里本来就读不到东西，照旧累加会提前停机。 */
-    if (gateOpen && flags.auto && phase !== 'halted' && !reverify) {
+    if (!manualPureRead && gateOpen && flags.auto && phase !== 'halted' && !reverify) {
       if (!anyPending && !anyRunning) {
         /* 开奖收尾冷静期内不累积：开奖后候选（新一轮「待开始」的行）
          * 要等平台刷新列表才出现，列表在换页 ≠ 没有活动 —— 若照旧
@@ -3254,7 +4403,11 @@
     phase = 'live';
     paintPanel();
     paintBadge();
-    /* 不关窗 —— 弹窗是用户自己开的，插件不动它。 */
+    /* 用户自己开的抽屉不动；插件自己隐形开的那一轮已经核完，
+     * 顺手收掉并结束隐形（留着会让自动刷新一直让路、抽屉一直开着）。 */
+    if (ghostState.active && !ghostState.closing && openedByUs) {
+      try { closeBagPanel(); } catch (eGC) {}
+    }
   }
 
   /** 当前能拿到的最早剩余时间（毫秒），0 = 没读到倒计时。
@@ -3515,7 +4668,8 @@
     } catch (e0) {}
     confirmStat = reverifyHead() + '复核中…（第 ' + reverify.n + ' 次）';
     paintPanel();
-    try { fireClickOnly(entry); } catch (e1) {}
+    startGhost('复核');
+    try { fireClickOnly(entry); } catch (e1) { stopGhost(0); }
     setTimeout(readReverify, CONFIRM_OPEN_WAIT + CONFIRM_READ_WAIT);
   }
 
@@ -3676,6 +4830,7 @@
     var entry = bagEntry();
     if (!entry) { probeMiss(); return; }
     probe.weOpened = true;
+    openedByUs = true;             // 追读开的抽屉归我们：closeBagPanel 只认这个标记（隐形下尤其不能留开）
     confirmBusy = true;
     try {
       window.__dycBagBusyUntil = Date.now() + CONFIRM_OPEN_WAIT + CONFIRM_READ_WAIT + 900;
@@ -3684,7 +4839,8 @@
     confirmStat = (probe.manual ? '手动发福袋｜' : '自动发福袋｜') + '追读倒计时…（第 ' +
       (probe.n + 1) + ' 次）';
     paintPanel();
-    try { fireClickOnly(entry); } catch (e1) {}
+    startGhost('追读倒计时');
+    try { fireClickOnly(entry); } catch (e1) { stopGhost(0); }
     setTimeout(readProbe, CONFIRM_OPEN_WAIT + CONFIRM_READ_WAIT);
   }
 
@@ -3880,7 +5036,8 @@
       window.__dycBagBusyUntil = now + CONFIRM_OPEN_WAIT + CONFIRM_READ_WAIT + 900;
       window.__dycBagPanelOpen = true;
     } catch (e0) {}
-    try { fireClickOnly(entry); } catch (e1) {}
+    startGhost('手动发福袋');
+    try { fireClickOnly(entry); } catch (e1) { stopGhost(0); }
     setTimeout(function () {
       /* 2026-11-02 晚修「已经有一个福袋了还发下一个」：
        * 原来只读一次（开抽屉后 1.6 秒）——平台渲染慢一点就读到空页面，
@@ -4182,9 +5339,17 @@
    * 记 1.5 秒防重，多次 fireClick 不会连点同一个框）。
    */
   function tryClickConfirmOnce() {
+    /* 点完「开始活动」后平台若弹「确定」二次确认框：在限时窗内新弹出的也一并隐形 */
+    if (ghostState.active) {
+      ghostState.dialogUntil = Date.now() + GHOST_DIALOG_MS;
+      try { syncGhostDialogs(); } catch (eG) {}
+    }
     [350, 1200, 2500, 4000].forEach(function (delay) {
       setTimeout(function () {
         if (Date.now() - confirmClickedAt < 1500) return;   // 已经点过了
+        if (ghostState.active && ghostState.dialogUntil > Date.now()) {
+          try { syncGhostDialogs(); } catch (eGD) {}
+        }
         var dlg = null;
         var ds = document.querySelectorAll('[role="dialog"], [role="alertdialog"]');
         for (var i = 0; i < ds.length; i++) {
@@ -4307,7 +5472,14 @@
    *  自动发福袋没开 / 闸没开就不承诺，返回空串。 */
   function autoNextHint() {
     if (!flags.auto || !liveGateOpen()) return '';
-    var wait = lastRunningAt ? Math.max(0, lastRunningAt + AFTER_DRAW_LAG_MS - Date.now()) : 0;
+    var now = Date.now();
+    var wait = lastRunningAt ? Math.max(0, lastRunningAt + AFTER_DRAW_LAG_MS - now) : 0;
+    /* 最小间隔改 1 分钟后：承诺秒数必须同时算上「发福袋间隔」剩余量，
+     * 不能嘴上说 15 秒、实际按滑条等满 60 秒（文案与真实闸门同源）。 */
+    if (phase !== 'halted' && gapSec > 0 && lastRoundEndAt) {
+      var gw = lastRoundEndAt + gapSec * 1000 - now;
+      if (gw > wait) wait = gw;
+    }
     var sec = Math.ceil(wait / 1000);
     return sec > 1 ? ('约 ' + sec + ' 秒后自动发下一轮') : '准备自动发下一轮';
   }
@@ -4473,7 +5645,7 @@
 
   function onUserClick(e) {
     if (isUserStopClick(e)) { doStop('user-takeover'); return; }
-    if (userOpenedBagDrawer(e)) userBagOpenAt = Date.now();
+    if (userOpenedBagDrawer(e)) onUserOpenEntry();
   }
 
   function stopLoop() {
@@ -4494,6 +5666,9 @@
     pendingClick = null;
     cancelReverify();          // 停机/停下就别再复核了（它会把抽屉重新翻开）
     cancelProbe();             // 只读追读同理：没有再确认的必要了
+    /* 停机也要把自己开的抽屉收掉，且全程保持隐形到关干净（旧版只撤透明不关抽屉，抽屉直接亮屏幕上） */
+    if (openedByUs) { try { closeBagPanel(); } catch (eDC) {} }
+    else if (ghostState.active) { try { forceClosePanel(); } catch (eDC2) {} }
     setHoldDraw(0);            // 停机/停下就别再拿旧读数走秒了
     drawAt = 0;
     liveRunning = false;
@@ -4533,6 +5708,9 @@
   /** 离开中控台：停扫描、摘圆钮与面板；内存读数保留，回来能接上 */
   function suspendByScope() {
     if (scopeSuspended) return;
+    stopWitnessObserve();
+    closeOwnDrawerOnShutdown();
+    stopBounceGuard(true);
     scopeSuspended = true;
     stopLoop();
     cancelReverify();
@@ -4553,6 +5731,7 @@
   function resumeByScope() {
     if (!scopeSuspended) return;
     scopeSuspended = false;
+    startWitnessObserve();
     note('回到中控台，福袋恢复');
     if (!flags.watch) return;
     phase = 'live';
@@ -4577,6 +5756,8 @@
      * 否则用户在中控台外向来自助切页时，开关回声会把圆钮又建回来。 */
     if (scopeSuspended) {
       if (!gate) {
+        closeOwnDrawerOnShutdown();
+        stopBounceGuard(true);
         stopLoop();
         phase = 'off';
         pendingClick = null;
@@ -4592,6 +5773,8 @@
     }
 
     if (!gate) {
+      closeOwnDrawerOnShutdown();
+      stopBounceGuard(true);
       stopLoop();
       phase = 'off';
       pendingClick = null;
@@ -4632,6 +5815,7 @@
 
   function boot() {
     if (!/live\/control/.test(location.href)) return;    // 只在中控台跑
+    initWitness();                                       // 目击器尽早开抓首屏头两秒抽屉
     if (typeof dycReadFlags !== 'function' || typeof dycWatchFlags !== 'function') return;
 
     dycReadFlags().then(function (f) {
@@ -5156,6 +6340,7 @@
    * 加载那几拍会把间隔凭空扣掉。
    */
   function maybeFreshWait() {
+    if (manualPureRead) return false;     // 手动刷新纯读：不把间隔锚点钉成「现在」而顺延用户等待
     if (!freshWaitPending || !flags.auto || !autoOn) return false;
     /* 档案还没读回来就先别钉锚点（2026-11-08）：chrome.storage 是异步的，
      * 第一拍可能在回调之前跑；这时若先钉了「现在」，等档案回来时
@@ -5384,6 +6569,7 @@
   }
 
   function destroyPanel() {
+    stopPlaceWatch();
     window.removeEventListener('resize', placePanel);
     window.removeEventListener('orientationchange', placePanel);
     document.removeEventListener('pointerdown', onDocDown, true);
@@ -5515,8 +6701,11 @@
        * 会贴面板边缘、跟轨道上的刻度差一截。 */
       '.labs,.glabs{position:relative;height:13px;color:#9aa1ab;font-size:10px;margin:2px ' + SLIDE_INSET + 'px 0}',
       '.labs span,.glabs span{position:absolute;transform:translateX(-50%);white-space:nowrap}',
-      '.labs span.f,.glabs span.f{transform:translateX(0)}',
-      '.labs span.l,.glabs span.l{transform:translateX(-100%)}',
+      /* 全部标签统一以文字中心对准刻度线（translateX(-50%)）：
+       * 容器 .labs/.glabs 已带 margin:0 SLIDE_INSET，标签 left 写纯百分比，
+       * 两端不再用 translateX(0)/(-100%) 把文字往内推，保证「3」正好落在刻度 3 上。 */
+      '.labs span.f,.glabs span.f{transform:translateX(-50%)}',
+      '.labs span.l,.glabs span.l{transform:translateX(-50%)}',
       '.labs span.rec{color:#ff3a4a;font-weight:600}',
       /* ── 「自动发福袋」开关行（2026-11-01 深夜，popup 子开关挪进来）──
        * 行样式对齐「确认间隔」(.slab)；开关是自绘 toggle（老内核没有
@@ -5574,6 +6763,7 @@
     setTimeout(placePanel, 0);
     window.addEventListener('resize', placePanel);
     window.addEventListener('orientationchange', placePanel);
+    startPlaceWatch();
     /* 点面板外面自动收起（2026-11-01 05:26 用户要求）：
      * 用 capture 抢在页面自己的处理之前判定，减少「点了外面但页面先响应」的错位。 */
     document.addEventListener('pointerdown', onDocDown, true);
@@ -5635,6 +6825,149 @@
     };
   }
 
+  /** 两个 {left,top,right,bottom} 取外接并集 */
+  function unionBox(a, b) {
+    return { left: Math.min(a.left, b.left), top: Math.min(a.top, b.top),
+      right: Math.max(a.right, b.right), bottom: Math.max(a.bottom, b.bottom) };
+  }
+
+  /** 元素及其祖先是否处于显示态（visibility:hidden / display:none 不算挡路按钮） */
+  function isElShownForAvoid(el) {
+    for (var p = el, i = 0; p && p.nodeType === 1 && i < 8; i++, p = p.parentElement) {
+      try {
+        var cs = window.getComputedStyle(p);
+        if (cs && (cs.display === 'none' || cs.visibility === 'hidden')) return false;
+      } catch (eC) { /* 读取异常按可见保守处理 */ }
+    }
+    return true;
+  }
+
+  /** 提示气泡矩形：只在「紧挨按钮附近、尺寸正常」时才并入按钮保护区。
+   *  注意 tip 平时 opacity:0 也有真实布局宽高，正好用来预留悬停时弹出的位置。 */
+  function tipBoxNear(btnRect, tipEl) {
+    if (!tipEl) return null;
+    var tr = gRect(tipEl);
+    if (!tr || tr.width < 20 || tr.height < 8 || tr.width > 360 || tr.height > 90) return null;
+    var bcx = (btnRect.left + btnRect.right) / 2;
+    var tcx = (tr.left + tr.right) / 2;
+    if (Math.abs(tcx - bcx) > 200 || Math.abs(tr.top - btnRect.top) > 120) return null;
+    return unionBox(btnRect, tr);
+  }
+
+  /** 收集全部可见浮动按钮 + 气泡的保护区（已外扩 PANEL_GAP 间隙） */
+  function collectFloatButtonZones() {
+    var W = window.innerWidth || 1024, H = window.innerHeight || 768;
+    var out = [];
+    function pushBox(b) {
+      if (!b || !(b.right > b.left) || !(b.bottom > b.top)) return;
+      out.push({ left: b.left - PANEL_GAP, top: b.top - PANEL_GAP,
+        w: (b.right - b.left) + PANEL_GAP * 2, h: (b.bottom - b.top) + PANEL_GAP * 2 });
+    }
+    /* 1) 福袋圆钮 + 它的悬停气泡 */
+    if (badgeHost && isElShownForAvoid(badgeHost)) {
+      var br = gRect(badgeHost);
+      if (br && br.width >= 20 && br.height >= 20) {
+        var bt = badgeShadow ? tipBoxNear(br, badgeShadow.querySelector('.tip')) : br;
+        pushBox(bt || br);
+      }
+    }
+    /* 2) 其它可见浮动按钮：上下滑、全能搜索、指示灯、讲解胶囊等（fixed 且尺寸像按钮） */
+    var nodes = [];
+    try {
+      var a = document.querySelectorAll('.dyc-back-top, .dyc-back-bottom, [id^="dyb-"], [id^="dyc-"]');
+      for (var i = 0; i < a.length; i++) nodes.push(a[i]);
+    } catch (eQ) {}
+    for (var k = 0; k < nodes.length; k++) {
+      var el = nodes[k];
+      if (!el || el === panelHost || el === badgeHost) continue;
+      if (panelHost && el.closest && el.closest('#dyb-bag-panel')) continue;
+      var tn = String(el.tagName || '').toUpperCase();
+      if (tn === 'STYLE' || tn === 'SCRIPT' || tn === 'LINK') continue;
+      if (gPos(el) !== 'fixed') continue;
+      if (!isElShownForAvoid(el)) continue;
+      var r = gRect(el);
+      if (!r || r.width < 20 || r.height < 20 || r.width > 320 || r.height > 320) continue;
+      if (r.left > W || r.right < 0 || r.top > H || r.bottom < 0) continue;
+      var dup = false;
+      for (var j = 0; j < out.length; j++) {
+        var z = out[j];
+        if (r.left >= z.left && r.top >= z.top && r.right <= z.left + z.w && r.bottom <= z.top + z.h) { dup = true; break; }
+      }
+      if (dup) continue;
+      var box2 = (el.querySelector ? tipBoxNear(r, el.querySelector('.dyc-tip')) : null) || r;
+      pushBox(box2);
+    }
+    return out;
+  }
+
+  /**
+   * 纯函数：给定首选 (left, top)，在保护区之外挑「离首选最近且零相交」的落点。
+   * 找不到零相交时取相交面积最小者，但**始终把面板完整钳在视口内**。
+   * zones 每项为 {left, top, w, h}（可已含间隙）。
+   */
+  function avoidButtonZones(left, top, pw, ph, zones, W, H) {
+    zones = zones || [];
+    function clampP(l, t) {
+      var maxL = Math.max(PANEL_MARGIN, W - pw - PANEL_MARGIN);
+      var maxT = Math.max(PANEL_MARGIN, H - ph - PANEL_MARGIN);
+      l = Math.max(PANEL_MARGIN, Math.min(l, maxL));
+      t = Math.max(PANEL_MARGIN, Math.min(t, maxT));
+      return { left: Math.round(l), top: Math.round(t) };
+    }
+    function ovArea(l, t) {
+      var sum = 0;
+      for (var i = 0; i < zones.length; i++) {
+        var z = zones[i];
+        var ox = Math.min(l + pw, z.left + z.w) - Math.max(l, z.left);
+        var oy = Math.min(t + ph, z.top + z.h) - Math.max(t, z.top);
+        if (ox > 0 && oy > 0) sum += ox * oy;
+      }
+      return sum;
+    }
+    var cands = [];
+    function add(l, t) { cands.push(clampP(l, t)); }
+    add(left, top);
+    for (var i = 0; i < zones.length && i < 24; i++) {
+      var z = zones[i];
+      add(z.left - pw, top);          // 挪到该保护区左侧（竖向不动）
+      add(left, z.top - ph);          // 挪到该保护区上方（横向不动）
+      add(z.left - pw, z.top - ph);   // 左上方组合
+    }
+    var bandMinL = Infinity, bandMinT = Infinity;
+    for (var b = 0; b < zones.length; b++) {
+      var zb = zones[b];
+      if (top + ph > zb.top && top < zb.top + zb.h) {
+        if (zb.left < bandMinL) bandMinL = zb.left;
+        if (zb.top < bandMinT) bandMinT = zb.top;
+      }
+    }
+    if (bandMinL < Infinity) {
+      add(bandMinL - pw, top);
+      add(bandMinL - pw, bandMinT - ph);
+    }
+    var best = null, bestArea = Infinity, bestDist = Infinity;
+    for (var c = 0; c < cands.length; c++) {
+      var cd = cands[c];
+      var area = ovArea(cd.left, cd.top);
+      var dist = Math.abs(cd.left - left) + Math.abs(cd.top - top);
+      if (area === 0) return cd;               // 候选顺序已按贴近首选优先级排列
+      if (area < bestArea || (area === bestArea && dist < bestDist)) {
+        bestArea = area; bestDist = dist; best = cd;
+      }
+    }
+    return best || clampP(left, top);
+  }
+
+  /** 保护区签名：位置、宽高、面板自身尺寸任一变化才重摆，不重写样式 */
+  function panelZonesSig(zones, pw, ph) {
+    var s = pw + 'x' + ph + '|';
+    for (var i = 0; i < zones.length; i++) {
+      var z = zones[i];
+      s += Math.round(z.left) + ',' + Math.round(z.top) + ',' + Math.round(z.w) + ',' + Math.round(z.h) + ';';
+    }
+    return s;
+  }
+
   /* 面板定位：优先圆钮左侧（底边对齐），左边放不下改到上方（右缘对齐），
    * 最后无论如何 clamp 进视口 —— 用户要求「不能越界不能跑到屏幕外」。 */
   function placePanel() {
@@ -5648,15 +6981,9 @@
     var pw = panelHost.offsetWidth || 250;
     var ph = panelHost.offsetHeight || 200;
 
-    /* 圆钮坐标必须用 badgePos() 的**实时值**，不能再用写死的 BADGE_RIGHT。
-     * 圆钮是跟着「上滑到顶」按钮算的（那颗按钮的 right 会在 17~36 之间变），
-     * 面板若读常量，两边一不一致就往右偏、直接压在圆钮身上 ——
-     * 用户 2026-11-01 的原话就是「福袋按钮不要浮在半框上面」。 */
     var bp = badgePos();
     var r = panelRect(W, H, bp, pw, ph);
 
-    /* 上方也塞不进：把面板压到「圆钮顶边以上」的高度，内容内部滚动。
-     * 否则矮窗口下面板会盖住圆钮 —— 用户要求不遮挡。 */
     if (r.rawTop < PANEL_MARGIN && inner) {
       var spaceUp = r.by - PANEL_GAP - PANEL_MARGIN;
       if (spaceUp > 100) {
@@ -5668,19 +6995,45 @@
 
     var left = r.left;
     var top = r.top;
-
-    /* ---- 终局保证（2026-11-01 05:33 用户再次报「压到福袋按钮」）----
-     * 抽成纯函数 resolveOverlap()，自测能直接给矮窗口场景验证。 */
     var fixed = resolveOverlap(left, top, pw, ph, r.bx, r.by);
     left = fixed.left;
     top = fixed.top;
 
-    panelHost.style.left = Math.round(left) + 'px';
-    panelHost.style.top = Math.round(top) + 'px';
-    panelHost.style.visibility = 'visible';
+    /* 浮动按钮与气泡终局避让（2027-01-02 用户：「浮动框不能压到浮动按钮上面」）：
+     * 面板自己让位挪开，绝不靠隐藏任何浮动按钮。 */
+    var zones = collectFloatButtonZones();
+    var av = avoidButtonZones(left, top, pw, ph, zones, W, H);
+    left = av.left;
+    top = av.top;
 
-    /* 面板自己记一份最终几何，给自测断言「绝不与圆钮相交」用 */
+    var ls = Math.round(left) + 'px', ts = Math.round(top) + 'px';
+    if (panelHost.style.left !== ls) panelHost.style.left = ls;
+    if (panelHost.style.top !== ts) panelHost.style.top = ts;
+    if (panelHost.style.visibility !== 'visible') panelHost.style.visibility = 'visible';
+
     panelHost.__dycGeom = { left: left, top: top, w: pw, h: ph, bx: r.bx, by: r.by };
+    lastPlaceSig = panelZonesSig(zones, pw, ph);
+  }
+
+  function startPlaceWatch() {
+    if (panelPlaceTimer) return;
+    panelPlaceTimer = setInterval(function () {
+      if (!panelHost || !panelOpen) {
+        if (panelPlaceTimer) { clearInterval(panelPlaceTimer); panelPlaceTimer = 0; }
+        return;
+      }
+      try {
+        var pw = panelHost.offsetWidth || 250;
+        var ph = panelHost.offsetHeight || 200;
+        var sig = panelZonesSig(collectFloatButtonZones(), pw, ph);
+        if (sig !== lastPlaceSig) placePanel();
+      } catch (eP) {}
+    }, 400);
+  }
+
+  function stopPlaceWatch() {
+    if (panelPlaceTimer) { clearInterval(panelPlaceTimer); panelPlaceTimer = 0; }
+    lastPlaceSig = '';
   }
 
   /**
@@ -5782,7 +7135,7 @@
       function mkLab(v, cls, txt) {
         var s = document.createElement('span');
         s.className = cls;
-        s.style.left = trackPos(pctOf(v));
+        s.style.left = labelPos(pctOf(v));
         s.textContent = txt;
         labs.appendChild(s);
       }
@@ -5837,10 +7190,10 @@
       gq.type = 'button';
       gq.className = 'qh';
       gq.textContent = '?';
-      gq.setAttribute('aria-label', '说明：倒计时结束后再等这么久才发下一轮；0 只是不加等，防冲突间隔照旧；只在打开「自动发福袋」后生效。');
+      gq.setAttribute('aria-label', '说明：上一轮结束后再等满这里的分钟数才发下一轮（最小 1 分钟，不会结束就立即连发）；只在打开「自动发福袋」后生效。');
       var gtip = document.createElement('span');
       gtip.className = 'qtip';
-      gtip.textContent = '倒计时结束后再等这么久才发下一轮；0 只是不加等，防冲突间隔照旧；只在打开「自动发福袋」后生效。';
+      gtip.textContent = '上一轮结束后再等满这里的分钟数才发下一轮（最小 1 分钟，不会结束就立即连发）；只在打开「自动发福袋」后生效。';
       function gtipOn() { gtip.classList.add('show'); gq.classList.add('on'); }
       function gtipOff() { gtip.classList.remove('show'); gq.classList.remove('on'); }
       gq.addEventListener('pointerenter', gtipOn);
@@ -5865,7 +7218,7 @@
       var grail = document.createElement('div'); grail.className = 'grail';
       var gfill = document.createElement('div'); gfill.className = 'gfill';
       gtk.appendChild(grail); gtk.appendChild(gfill);
-      /* 每 30 秒一根刻度：11 根刚好铺满，0 / 5 两端由标签说明单位 */
+      /* 每 1 分钟一根刻度：1~5 分钟共 5 根（无 0 档），5 个数字标签各自落在刻度正下方 */
       var gmarks = document.createElement('div');
       var gmh = '';
       for (var gsec = GAP_MIN; gsec <= GAP_MAX; gsec += GAP_STEP) {
@@ -5880,11 +7233,13 @@
       gw.appendChild(gtk);
 
       var glabs = document.createElement('div'); glabs.className = 'glabs';
-      var gl0 = document.createElement('span'); gl0.className = 'f'; gl0.textContent = '0';
-      gl0.style.left = trackPos(gapPctOf(GAP_MIN));
-      var gl1 = document.createElement('span'); gl1.className = 'l'; gl1.textContent = '5 分钟';
-      gl1.style.left = trackPos(gapPctOf(GAP_MAX));
-      glabs.appendChild(gl0); glabs.appendChild(gl1);
+      for (var gm = 1; gm <= 5; gm++) {
+        var gl = document.createElement('span');
+        gl.className = gm === 1 ? 'f' : (gm === 5 ? 'l' : '');
+        gl.textContent = String(gm);
+        gl.style.left = labelPos(gapPctOf(gm * 60));
+        glabs.appendChild(gl);
+      }
       gw.appendChild(glabs);
       box.appendChild(gw);
 
@@ -6070,6 +7425,19 @@
   /* ==========================================================
    * 十一·五、滑条（阻尼 + 刻度 + 推荐值）
    * ========================================================== */
+
+  /**
+   * 刻度数字标签在 .labs/.glabs 内部的 left 百分比：
+   * 容器自身已有 margin:0 SLIDE_INSET（宽度 = 轨道宽 − 2*inset），这里只写纯 p%，
+   * 标签在面板里的绝对位置 = SLIDE_INSET + (W − 2*SLIDE_INSET)*p —— 与刻度 trackPos 完全重合。
+   * 旧版把 trackPos（内含又一次 18px 内缩）写进已缩进的容器，导致标签整体右偏 18px（标 3 落在刻度 4 上）。
+   */
+  function labelPos(pct) {
+    var p = Number(pct);
+    if (!isFinite(p)) p = 0;
+    p = Math.max(0, Math.min(100, p));
+    return Number(p.toFixed(6)) + '%';
+  }
 
   /** 3 分钟 = 0%，10 分钟 = 100% */
   function pctOf(v) {
@@ -6291,7 +7659,7 @@
     /* 拖动中数字跟着走（松手时才写盘，与确认间隔同口径）。
      * 这里读 **target** 而不是 cur：cur 是动画中间态（可能是 135.4 秒），
      * 显示出来就是「2 分 15 秒」这种不在刻度上的值，与「步进 30 秒」矛盾。
-     * target 已经过 clampGap 吸附，永远是 30 的倍数。 */
+     * target 已经过 clampGap 吸附，永远是 60 的倍数（整分钟）。 */
     if (gapDrag && pRefs.gval) {
       var t = fmtGap(gapSlide.target);
       if (pRefs.gval.textContent !== t) pRefs.gval.textContent = t;
@@ -6300,7 +7668,7 @@
 
   function gapDampStep() {
     var d = gapSlide.target - gapSlide.cur;
-    /* 半秒以内直接落位：这条的最小刻度是 30 秒（1800ms），
+    /* 半秒以内直接落位：这条的最小刻度是 1 分钟（60000ms），
      * 追到 0.01 的精度没有视觉意义，只会多跑几帧。 */
     if (Math.abs(d) < 0.5) {
       gapSlide.cur = gapSlide.target;
@@ -6347,7 +7715,7 @@
       if (!gapSlide.drag) return;
       if (typeof e.buttons === 'number' && e.buttons === 0 && isReal(e)) { onEnd(e); return; }
       cancelAt = 0;
-      gapDampTo(valueAt(e.clientX));    // clampGap 里已经吸附到 30 秒档
+      gapDampTo(valueAt(e.clientX));    // clampGap 里已经吸附到 1 分钟档
       markUserDrag(true);
       e.stopPropagation();
     }
@@ -6408,7 +7776,7 @@
     gapWinEnd = onEnd;
     window.addEventListener('pointerup', onEnd, true);
 
-    /* 键盘：左右/上下箭头各走一档（30 秒） */
+    /* 键盘：左右/上下箭头各走一档（1 分钟 / 60 秒） */
     tk.addEventListener('keydown', function (e) {
       if (!autoOn) return;
       var d = e.key === 'ArrowRight' || e.key === 'ArrowUp' ? GAP_STEP
@@ -6459,6 +7827,7 @@
       panelInfo: panelInfo,
       panelRect: panelRect,
       resolveOverlap: resolveOverlap,
+      avoidButtonZones: avoidButtonZones,
       scanRows: scanRows,
       statusOf: statusOf,
       winnersOf: winnersOf,
@@ -6582,6 +7951,9 @@
         searchPh: info.searchPh,
         drawerCls: info.drawerCls || '',
         drawerBox: info.drawerBox || '',
+        offscreen: !!info.offscreen,
+        witness: witnessSnapshot(),
+        visibleOverlaysNow: liveVisibleOverlaysSnapshot(),
         startLinks: info.startLinks,
         live: liveState,
         gate: liveGateOpen(),
@@ -6662,6 +8034,19 @@
     },
     lastRoundEndAt: function () { return lastRoundEndAt; },
     setRoundEndAtForTest: function (t) { lastRoundEndAt = Number(t) || 0; },
+    /* 测试专用：把「上一轮早已结束、间隔已等完」的台账摆干净。
+     * 只清**已过期**的 holdDrawAt / rowDrawAt（不动未到期的在跑凭据），
+     * 关掉 freshWaitPending，锚点放在 1 天前使间隔闸与 fresh-gap 都立即放行；
+     * 间隔机制本身的测试请用真实时间偏移，不要调它。 */
+    passGapForTest: function () {
+      var now = Date.now();
+      if (holdDrawAt && holdDrawAt <= now) holdDrawAt = 0;
+      for (var k in rowDrawAt) {
+        if (Object.prototype.hasOwnProperty.call(rowDrawAt, k) && rowDrawAt[k] <= now) delete rowDrawAt[k];
+      }
+      lastRoundEndAt = now - 86400000;
+      freshWaitPending = false;
+    },
     /* 「自动发福袋」面板开关（2026-11-01 深夜）：自测直落点 + 元素出口 */
     setAutoForTest: function (v) { autoOn = !!v; flags.auto = flags.watch && autoOn; paintPanel(); },
     autoOn: function () { return autoOn; },
@@ -6677,6 +8062,9 @@
       }
       if (drawAt) drawAt = Date.now() - 10000;
       setHoldDraw(0);
+      /* 上一轮刚到期 ⇒ 间隔起算锚点也落在刚到期时刻（清掉 running 期间记下的未来锚点，
+       * 否则真实时间没走的情况下未来锚点会把间隔一直往后推） */
+      lastRoundEndAt = Date.now() - 10000;
       runningFactUntil = 0;      // 到点后「确认在跑」的凭据同样作废（2026-11-04）
       /* 到点验证也一起拨到过去（2026-11-04）：真实世界里时间走过到期时刻，
        * 验证就该发生；测试里时间不走，不同步拨这条就永远排不上。 */
@@ -6685,6 +8073,19 @@
     /* 用户亲手开抽屉（2026-11-04）：jsdom 造不出 isTrusted，只能走这个入口
      * 验「真人开抽屉后 10 秒内自动候选让路」。 */
     userOpenedForTest: function () { userBagOpenAt = Date.now(); },
+    /* 隐形抽屉（2027-01-02）：自测直读状态、同步补挂、模拟真人点入口 */
+    ghostStateForTest: function () {
+      return {
+        active: ghostState.active, closing: ghostState.closing,
+        sawOpen: ghostState.sawOpen, reason: ghostState.reason,
+        dialogUntil: ghostState.dialogUntil,
+        hasStyle: !!(ghostState.styleEl && ghostState.styleEl.isConnected)
+      };
+    },
+    syncGhostForTest: function () { syncGhostNodes(); },
+    stopGhostForTest: function (deferMs) { stopGhost(typeof deferMs === 'number' ? deferMs : 0); },
+    doStopForTest: function (reason) { doStop(reason || 'no-activity'); },
+    userClickEntryForTest: onUserOpenEntry,
     confirmNow: function () { nextConfirmAt = 0; maybeConfirm(); },
     manualRefresh: function () { ensureScanning(); maybeConfirm(true); },
     manualStart: manualStart,
@@ -6696,6 +8097,7 @@
       runProbe();
     },
     probeState: function () { return probe ? { n: probe.n, manual: probe.manual } : null; },
+    startProbeForTest: function (manual) { scheduleProbe(!!manual); },
     /* 阶梯自查（2026-11-08）：自测要能直接读「用到第几档 / 还要等多久」，
      * 不能靠推时钟把 9 分钟走完。 */
     retryState: function () {
@@ -6766,6 +8168,13 @@
       if (typeof o.reverifyWatchdog === 'number') REVERIFY_WATCHDOG_MS = o.reverifyWatchdog;
       if (typeof o.probe === 'number') PROBE_DELAY_MS = o.probe;
       if (typeof o.panelReadMs === 'number') PANEL_READ_MAX_MS = o.panelReadMs;
+      if (typeof o.ghostMaxMs === 'number') GHOST_MAX_MS = o.ghostMaxMs;
+      if (typeof o.ghostCloseMs === 'number') GHOST_CLOSE_RESTORE_MS = o.ghostCloseMs;
+      if (typeof o.bounceGuardMs === 'number') BAG_BOUNCE_GUARD_MS = o.bounceGuardMs;
+      if (typeof o.ghostRetryMs === 'number') GHOST_CLOSE_RETRY_MS = o.ghostRetryMs;
+      if (typeof o.ghostCloseMaxMs === 'number') GHOST_CLOSE_MAX_MS = o.ghostCloseMaxMs;
+      if (typeof o.ghostGraceMs === 'number') GHOST_OPEN_GRACE_MS = o.ghostGraceMs;
+      if (typeof o.ghostDialogMs === 'number') GHOST_DIALOG_MS = o.ghostDialogMs;
       // 改锁时顺便清掉已经生效的那一把 —— 否则上一拍留下的 2 秒锁
       // 会把紧接着的用例挡在外面，看起来像「功能不点」
       if (typeof o.lock === 'number') { CLICK_LOCK_MS = o.lock; lockUntil = 0; }

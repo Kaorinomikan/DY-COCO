@@ -110,10 +110,26 @@ function rect(left, top, width, height) {
 
 /** 每个用例自己摆一份「页面」：选择器 → 节点数组 */
 let registry = {};
+const moInstances = [];
 /** 命中测试垫片：用例设成 (x, y) => [最上层, …, 最下层]，不设则视为「什么都没压」 */
 let efpStub = null;
+/** mock 的 querySelectorAll：支持逗号联合选择器（并集去重），贴近真实 DOM 语义 */
+function mockQsa(sel, reg) {
+  const r = reg || registry;
+  if (Object.prototype.hasOwnProperty.call(r, sel)) return r[sel];
+  if (String(sel).indexOf(',') !== -1) {
+    const out = [];
+    for (const part of String(sel).split(',')) {
+      const list = r[part.trim()] || [];
+      for (const el of list) if (out.indexOf(el) === -1) out.push(el);
+    }
+    return out;
+  }
+  return [];
+}
+
 const doc = {
-  querySelectorAll(sel) { return registry[sel] || []; },
+  querySelectorAll(sel) { return mockQsa(sel); },
   documentElement: { clientWidth: 1600, clientHeight: 900 },
   body: { nodeType: 1, tagName: 'BODY' },
   hidden: false,
@@ -127,7 +143,7 @@ const win = {
   getComputedStyle(el) { return (el && el._cs) || { display: 'block', position: 'static', zIndex: 'auto' }; }
 };
 class FakeMutationObserver {
-  constructor(fn) { this.fn = fn; }
+  constructor(fn) { this.fn = fn; moInstances.push(this); }
   observe() {}
   disconnect() {}
 }
@@ -183,14 +199,15 @@ const FN_NAMES = [
   'isOursDeep', 'isFlowScroller', 'hitLayerAt', 'geometricHit', 'bigImageHit', 'covering', 'covers',
   'setStyle', 'restoreStyle', 'restoreOne', 'applyOne', 'tick',
   'scheduleEvaluation', 'observeRoots', 'ensureObserver', 'stopPump', 'startPump',
-  'bind', 'unbind', 'sync'
+  'bind', 'unbind', 'sync', 'invalidateRects'
 ];
 const VAR_NAMES = [
   'CACHE_MS', 'PUMP_MS', 'COVER_RATIO', 'MIN_SIDE', 'MIN_AREA',
   'BIG_IMG_RATIO', 'BIG_IMG_HITS', 'SAMPLE_N', 'ROOT_SCAN_MS',
   'PANEL_SEL_STRONG', 'PANEL_SEL_WEAK', 'boundEls', 'rectCache', 'rectAt',
   'pumpTimer', 'seenToken', 'HIDDEN_ATTR', 'LOWER_ATTR', 'observedRoots',
-  'lastRootScan', 'evaluateTimer', 'observer', 'eventsBound', 'lastCover'
+  'lastRootScan', 'evaluateTimer', 'observer', 'eventsBound', 'lastCover',
+  'rootsCache', 'rootsCacheAt'
 ];
 
 function buildModule() {
@@ -661,7 +678,7 @@ group('M. 多层浮层与恢复边界');
   const ctrl = rect(760, 400, 120, 36);
   const panel = new FakeEl({ cls: 'shadow-drawer', rect: rect(600, 300, 600, 400), cs: { position: 'fixed', zIndex: '1000' } });
   const shadowRegistry = { '[class*="drawer"]': [panel] };
-  const shadow = { querySelectorAll(sel) { return shadowRegistry[sel] || []; } };
+  const shadow = { querySelectorAll(sel) { return mockQsa(sel, shadowRegistry); } };
   const host = new FakeEl({}); host.shadowRoot = shadow;
   registry['*'] = [host];
   m.invalidate();
@@ -726,6 +743,105 @@ group('N. 竖排两枚钮中间那条缝');
   ok('N5 口径红线：5 点采样、门槛沿用 COVER_RATIO', m.SAMPLE_N === 5 && m.COVER_RATIO === 0.35,
     '得到 ' + m.SAMPLE_N + ' / ' + m.COVER_RATIO);
   summaryLine('N1~N5 宿主中间有缝', true);
+}
+
+/* ---------- O. 性能优化回归（2027-01-02）：联合查询恢复选择器优先级 ---------- */
+group('O. 联合查询保序');
+{
+  const { m } = fresh();
+  const ctrl = rect(1500, 800, 50, 50);
+  const a = new FakeEl({ cls: 'modal-a', rect: rect(1400, 700, 200, 200), cs: { position: 'fixed' } });
+  const b = new FakeEl({ cls: 'modal-b', rect: rect(1400, 700, 200, 200), cs: { position: 'fixed' } });
+  a.matches = function (sel) { return sel === '.auxo-modal-root'; };
+  b.matches = function (sel) { return sel === '[role="dialog"]'; };
+
+  const baseDocQsa = doc.querySelectorAll;
+  doc.querySelectorAll = function (q) {
+    // 模拟真实浏览器：逗号联合查询按 DOM 文档序返回（b 在文档树中排在 a 前面）
+    if (String(q).indexOf(',') !== -1) return [b, a];
+    return baseDocQsa(q);
+  };
+  m.invalidate();
+  const w = m.covering(ctrl);
+  ok('O1 联合查询后仍按选择器优先级返回（STRONG[0] 的 a 优先于后部 [role=dialog] 的 b）',
+    w === a, (w && w.className) || 'null');
+  doc.querySelectorAll = baseDocQsa;
+}
+
+group('P. 观察器只在平台侧变更时作废缓存');
+{
+  const { m } = fresh();
+  const ctrl = new FakeEl({ cls: 'dyc-back-top', rect: rect(1500, 800, 50, 50) });
+  ctrl.id = 'dyb-back-top';
+  m.bind(ctrl);
+  const mo = moInstances[moInstances.length - 1];
+  ok('P0 绑定后已建立 MutationObserver', !!mo && typeof mo.fn === 'function');
+
+  const origQsa = doc.querySelectorAll;
+  let qsaCalls = 0;
+  doc.querySelectorAll = function (q) { qsaCalls++; return origQsa(q); };
+  m.invalidate();
+  m.covers(rect(1500, 800, 50, 50));
+  const baseCalls = qsaCalls;
+
+  // 扩展自身控件改 class/style → 回调判为 irrelevant，不作废缓存
+  mo.fn([{ type: 'attributes', target: ctrl }]);
+  m.covers(rect(1500, 800, 50, 50));
+  ok('P1 扩展自身节点属性变更不清浮层缓存、不重扫选择器', qsaCalls === baseCalls, qsaCalls + ' vs ' + baseCalls);
+
+  // 平台节点改 class → 作废缓存，下一次查询重扫
+  const platNode = new FakeEl({ cls: 'plat-box' });
+  mo.fn([{ type: 'attributes', target: platNode }]);
+  m.covers(rect(1500, 800, 50, 50));
+  ok('P2 平台节点属性变更正常作废缓存并重新扫描', qsaCalls > baseCalls, qsaCalls + ' vs ' + baseCalls);
+  doc.querySelectorAll = origQsa;
+}
+
+/* ---------- Q. 抖音福袋隐形抽屉子树不参与窗口避让（用户拍板 A，2027-01-02） ---------- */
+group('Q. 隐形福袋抽屉（含 wrap 与透明组内子层）不让浮动按钮隐身，真实可见弹窗照常让位');
+{
+  const { m } = fresh();
+  const ctrl = rect(780, 620, 50, 50);
+  const btn = new FakeEl({ cls: 'sim-float-btn', rect: ctrl, cs: { position: 'fixed', display: 'block' } });
+  btn.style.visibility = '';
+  m.bind(btn);
+
+  // Q1：wrap 穿透外壳自身没有 opacity:0（opacity 仍是 1）且类名命中强选择器 → 不算挡道，按钮不隐身
+  const ghostWrap = new FakeEl({
+    cls: 'aurora-drawer', rect: rect(0, 0, 1600, 900),
+    cs: { position: 'fixed', zIndex: '1000', opacity: '1' }
+  });
+  ghostWrap.setAttribute('data-dyc-bag-ghost', 'wrap');
+  registry = { '.aurora-drawer': [ghostWrap] };
+  m.invalidate();
+  m.tick();
+  ok('Q1 带 data-dyc-bag-ghost 的 wrap 外壳（自身 opacity=1）不算遮挡浮层、绑定按钮不隐身',
+    m.covers(ctrl) === false && btn.style.visibility === '', JSON.stringify(btn.style.visibility));
+
+  // Q2：panel 组透明度为 0，但内部子下拉/子弹窗自身 getComputedStyle().opacity 仍为 1（CSS opacity 不继承）→ 同样不触发避让
+  const ghostPanel = new FakeEl({
+    cls: 'aurora-drawer', rect: rect(500, 0, 960, 900),
+    cs: { position: 'fixed', zIndex: '1000', opacity: '0' }
+  });
+  ghostPanel.setAttribute('data-dyc-bag-ghost', 'panel');
+  const innerDrop = new FakeEl({
+    cls: 'auxo-dropdown', parent: ghostPanel, rect: rect(700, 580, 300, 200),
+    cs: { position: 'fixed', zIndex: '2000', opacity: '1' }
+  });
+  registry = { '.auxo-drawer': [ghostPanel], '.auxo-dropdown': [innerDrop] };
+  m.invalidate();
+  m.tick();
+  ok('Q2 幽灵 panel 内自身 opacity=1 的子下拉层（祖先继承透明组）也不触发按钮让位隐身',
+    m.covers(ctrl) === false && btn.style.visibility === '', JSON.stringify(btn.style.visibility));
+
+  // Q3：去掉幽灵标签（模拟用户自己点开的可见抽屉或平台可见弹窗）→ 照常让位隐藏，证明只豁免隐形抽屉
+  delete ghostWrap.attrs['data-dyc-bag-ghost'];
+  delete ghostPanel.attrs['data-dyc-bag-ghost'];
+  registry = { '.auxo-drawer': [ghostWrap], '.auxo-dropdown': [innerDrop] };
+  m.invalidate();
+  m.tick();
+  ok('Q3 同样几何但没有隐形标签的真实抽屉/弹窗 → 按钮照常让位 visibility:hidden（边界清晰）',
+    m.covers(ctrl) === true && btn.style.visibility === 'hidden', JSON.stringify(btn.style.visibility));
 }
 
 /* ============================================================

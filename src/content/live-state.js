@@ -19,6 +19,9 @@
  *      命中即在播。先做纯文本匹配、命中后才判可见（把重排次数压到命中数）。
  *   ② HH:MM:SS 计时器**递增** —— 在播。递减是开播倒计时，不算。
  *   ③ 平台商品行内明确的讲解中标记、取消讲解或弹出讲解卡控件 —— 在播。
+ *   ③b 页头标题「直播中控 / 直播中控台」同一横排紧邻的状态徽标 ——
+ *      写「直播中」即在播（2027-01-01 用户定：只要这里写直播中就是直播状态），
+ *      类名不限（经典页头徽标常叫 liveTag-* / tag-*，不是 status-*）。
  *   ④ 「开始直播 / 未开播 / 直播已结束」类文案 —— 未开播。
  *      这一档是福袋模块原有的判据（2026-11-01），合并时**不能丢** ——
  *      丢了就等于「页面上明明写着未开播，判据却认不出」。
@@ -111,6 +114,10 @@
   /* 横幅缓存 */
   var _bannerHit = null;
   var _bannerAt = 0;
+
+  /* 最近一次徽标判定现场（只供 dump() 诊断，不参与判定） */
+  var _lastBadge = null;
+  var _badgeDesc = '';
 
   /* ---------- 工具 ---------- */
 
@@ -300,44 +307,136 @@
     return false;
   }
 
+  /** 徽标文本口径（传入前须先 norm 去空白）：只认完全相等或带纯计时后缀 */
+  function badgeKindOf(t) {
+    if (!t || t.length > 24) return null;
+    if (t === '未直播' || t === '未开播' || t === '暂未开始直播') return 'prelive';
+    if (t === '直播中' || t === '正在直播' || /^直播中[\s0-9:：]+$/.test(t)) return 'live';
+    return null;
+  }
+
+  /** 诊断用短描述：tag.前两个类名「原始文本（只合并连续空白）」 */
+  function badgeDescOf(el, t) {
+    var cls = typeof el.className === 'string' ? el.className.trim().split(/\s+/).slice(0, 2).join('.') : '';
+    var raw = String(el.textContent || '').replace(/\s+/g, ' ').replace(/^\s+|\s+$/g, '');
+    return el.tagName.toLowerCase() + (cls ? '.' + cls : '') + '「' + (raw || String(t || '')).slice(0, 24) + '」';
+  }
+
   /**
-   * 新版中控台页头的状态徽标（`preparationHeader-*` 里的 `status-*` span）。
+   * 经典版页头标题旁的「直播中」标签（不限类名）。
    *
-   * 2026-12-29 二改（用户 18:23 反馈「新版界面识别不了有没有开播」）：
-   *   播前页页头写着「未直播」，开播后同一位置变成「直播中」——
-   *   这是新版页面最直接的信号，比全页找按钮 / 文案稳定。
-   * 只认类名里带 `status-` 词根的叶子（CSS Modules 哈希后缀随构建变，认词根），
-   * 因此导航里的「未直播」等普通文本不会误命中（未加进 OFF_TEXTS 也是这个原因）。
+   * 2027-01-02 真机报告：百应经典中控台标题是「直播中控」（容器 .container-e6f75f），
+   * 标题右边一枚红底「直播中」标签（非 status-* 类名，例如 liveTag-* / tag-*）。
+   * 此时页面没有「结束直播」可见按钮（操作栏常被隐藏）、没有 HH:MM:SS 计时器、
+   * 也没有商品讲解中标记，三路信号全落空 ⇒ everLive 恒 false。
    *
+   * 用户定稿口径：「只要这里写着直播中就是直播状态了」。
+   * 防误伤四道闸（缺一不可）：
+   *   ① 先找**可见纯叶子**标题「直播中控 / 直播中控台」作锚点 —— 没有标题不认；
+   *   ② 只在标题向上 ≤4 层的邻近父容器内找，且元素本身可见（排除 display:none
+   *      缓存页 / SPA 切走的旧面板）；
+   *   ③ 文本严格等于状态词（badgeKindOf），且不含标题本身（防外层容器误命中）；
+   *   ④ 几何上与标题同一横排、横向紧邻（左缘不早于标题左缘 24px、不晚于标题右缘 280px，
+   *      纵向与标题相交容差 16px）—— 评论区 / 商品名 / 远处面板的「直播中」不命中。
+   *
+   * @param {Array} outInfo 可选，传入数组时把标题旁短文本候选也塞进去（诊断用）
    * @return {'prelive'|'live'|null}
    */
-  function statusBadge() {
-    var els;
-    try { els = document.querySelectorAll('[class*="status-"]'); } catch (e) { return null; }
-    for (var i = 0; i < els.length; i++) {
-      var el = els[i];
-      /* 3A：徽标里可能嵌圆点 <i> 或计时 <span> 子节点，不再要求纯叶子；
-       * 但仍要求类名 token 就是 status-* 且文本完全匹配（长度 ≤24），防外层容器误命中。 */
-      if (isExtNode(el)) continue;
-      var cls = typeof el.className === 'string' ? el.className : '';
-      if (!/(^|\s)status[-_]/.test(cls)) continue;        // 必须就是 status-* 徽标本身
-      var t = norm(el.textContent);
-      if (!t || t.length > 24) continue;
-      if (t === '未直播' || t === '未开播' || t === '暂未开始直播') return 'prelive';
-      if (t === '直播中' || t === '正在直播' || /^直播中[\s0-9:：]+$/.test(t)) return 'live';
+  function headerTagBadge(outInfo) {
+    var titles;
+    try { titles = document.querySelectorAll('span, div, h1, h2, h3, strong'); } catch (e) { return null; }
+    var checked = 0;
+    for (var i = 0; i < titles.length && checked < 4; i++) {
+      var title = titles[i];
+      if (!title || title.firstElementChild || insideExt(title)) continue;
+      var tt = norm(title.textContent);
+      if (tt !== '直播中控' && tt !== '直播中控台') continue;
+      if (!visible(title)) continue;
+      checked++;
+      var tr = title.getBoundingClientRect();
+
+      var preFound = null;
+      var scope = title.parentElement;
+      for (var depth = 0; scope && depth < 4; depth++) {
+        if (scope === document.body || scope === document.documentElement) break;
+        try {
+          var sr = scope.getBoundingClientRect();
+          if (sr && sr.height > 400) break;
+        } catch (e0) { /* 读不到尺寸不中断，下面还有自身矩形检查 */ }
+
+        var cands = [];
+        try { cands = scope.querySelectorAll('span, div, i, em, b, strong, p'); } catch (e1) { cands = []; }
+        for (var j = 0; j < cands.length; j++) {
+          var el = cands[j];
+          if (!el || el === title || insideExt(el) || !visible(el)) continue;
+          if (typeof el.contains === 'function' && el.contains(title)) continue;
+          var t = norm(el.textContent);
+          if (!t || t.length > 24) continue;
+          var r = el.getBoundingClientRect();
+          if (!r || !(r.width > 1 && r.height > 1)) continue;
+          var near = r.left >= tr.left - 24 && (r.left - tr.right) <= 280 &&
+                     r.bottom > tr.top - 16 && r.top < tr.bottom + 16;
+          if (!near) continue;
+          if (outInfo && outInfo.length < 6) {
+            var d = badgeDescOf(el, t);
+            if (outInfo.indexOf(d) < 0) outInfo.push(d);
+          }
+          var kind = badgeKindOf(t);
+          if (kind === 'live') {
+            _badgeDesc = '标题旁标签:' + badgeDescOf(el, t);
+            return 'live';                       // 在播优先，找到即返回
+          }
+          if (kind === 'prelive' && !preFound) {
+            preFound = kind;
+            _badgeDesc = '标题旁标签:' + badgeDescOf(el, t);
+          }
+        }
+        scope = scope.parentElement;
+      }
+      if (preFound) return preFound;
     }
     return null;
   }
 
   /**
+   * 中控台页头的状态徽标：
+   *   ① 新版 `status-*` 类名徽标（`preparationHeader-*` 里的 `status-*` span，2026-12-29）；
+   *   ② 经典版标题旁的「直播中」标签（不限类名，靠标题锚点 + 邻近几何判定，2027-01-02）。
+   *
+   * @return {'prelive'|'live'|null}
+   */
+  function statusBadge() {
+    var els;
+    try { els = document.querySelectorAll('[class*="status-"]'); } catch (e) { els = []; }
+    for (var i = 0; i < els.length; i++) {
+      var el = els[i];
+      /* 徽标里可能嵌圆点 <i> 或计时 <span> 子节点，不要求纯叶子；
+       * 但类名 token 必须是 status-*、文本完全匹配、元素可见且在扩展子树之外。 */
+      if (insideExt(el) || !visible(el)) continue;
+      var cls = typeof el.className === 'string' ? el.className : '';
+      if (!/(^|\s)status[-_]/.test(cls)) continue;
+      var t = norm(el.textContent);
+      var kind = badgeKindOf(t);
+      if (kind) {
+        _badgeDesc = 'status类:' + badgeDescOf(el, t);
+        return kind;
+      }
+    }
+    return headerTagBadge(null);
+  }
+
+  /**
    * 判一次直播状态（单次采样，可能返回 'unknown'，**不推进防抖计数**）。
-   * 优先级：在播信号 > 新版页头状态徽标 > 未开播文案 / 横幅 > unknown。
+   * 优先级：在播信号 > 页头状态徽标 > 未开播文案 / 横幅 > unknown。
    */
   function once() {
+    _lastBadge = null;
+    _badgeDesc = '';
     if (hasLiveButton()) return 'live';
     if (timerTrend() === 'up') return 'live';
     if (hasLecturingProduct()) return 'live';
     var badge = statusBadge();
+    _lastBadge = badge;
     if (badge === 'live') return 'live';
     if (badge === 'prelive') return 'prelive';
     if (hasOffText()) return 'prelive';
@@ -363,7 +462,10 @@
      * 比「直播中被判成未开播」安全，可接受。
      * ★ 2026-12-29 二改：新版页头状态徽标明确写着「未直播」时例外 —— 它是权威状态，
      *   下播后 SPA 不刷新页面也能解除锁、让自动刷新恢复（老界面没有这个徽标，锁不放宽）。 */
-    if (j === 'prelive' && everLive && statusBadge() !== 'prelive') j = 'unknown';
+    if (j === 'prelive' && everLive) {
+      var sb = statusBadge();
+      if (sb !== 'prelive') j = 'unknown';
+    }
 
     if (j === 'unknown') {
       streak++;
@@ -387,6 +489,8 @@
     _timerEl = null;
     _bannerHit = null;
     _bannerAt = 0;
+    _lastBadge = null;
+    _badgeDesc = '';
   }
 
   /** 只清缓存、不动结论（页面重渲染后想立刻重判一次时用） */
@@ -408,8 +512,18 @@
       banner: _bannerHit,
       timerEl: !!_timerEl,
       lastTimerVal: lastTimerVal,
-      lastJudgeAt: lastJudgeAt
+      lastJudgeAt: lastJudgeAt,
+      badge: _lastBadge,
+      badgeEl: _badgeDesc || null,
+      titleTagNear: _lastBadge ? null : headerTagBadgeCandidates()
     };
+  }
+
+  /** 诊断专用：未认出徽标时列出标题旁可见短文本候选，报告里直接看真实类名与写法 */
+  function headerTagBadgeCandidates() {
+    var out = [];
+    try { headerTagBadge(out); } catch (e) {}
+    return out;
   }
 
   /** 自测用：改节流窗口（真实运行不要动） */

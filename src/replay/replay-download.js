@@ -1313,18 +1313,23 @@
     // 只有「TS + H.264」才值得转封装：换来 Windows 双击能播的标准 MP4。
     var isFmp4 = !!plan.map;
     var passthrough = isFmp4 || !!plan.passthrough;
-    var stream;
-    try {
-      stream = passthrough ? W.createMp4Stream(sink) : W.createTsStream(sink);
-    } catch (e) {
-      return Promise.reject(e);
-    }
+    var stream = null;
+    /* 只在 TS 转封装前确保 mux.min.js 已注入（直通流零加载）；后续 writeLoop 全部挂在 initP.then 之后 */
+    var initP = ensureMuxForDownload(passthrough).then(function () {
+      try {
+        stream = passthrough ? W.createMp4Stream(sink) : W.createTsStream(sink);
+      } catch (e) {
+        return Promise.reject(e);
+      }
 
-    var initP = Promise.resolve();
-    if (isFmp4 && plan.map) {
-      initP = fetchSegment({ url: plan.map.url, byterange: plan.map.byterange, seq: -1 }, plan, ctl)
-        .then(function (buf) { return waitReady(ctl).then(function () { return stream.init(buf); }); });
-    }
+      var innerP = Promise.resolve();
+      if (isFmp4 && plan.map) {
+        innerP = fetchSegment({ url: plan.map.url, byterange: plan.map.byterange, seq: -1 }, plan, ctl)
+          .then(function (buf) { return waitReady(ctl).then(function () { return stream.init(buf); }); });
+      }
+
+      return innerP;
+    });
 
     var n = plan.segments.length;
     var inflight = Object.create(null);
@@ -2001,5 +2006,37 @@
       pickBest: pickBest,
       choosePlayable: choosePlayable
     };
+  }
+
+  /* 按需加载 mux.min.js：已在场直接通过；并发请求共用 Promise；失败清缓存允许重试，
+   * 返回 false 后由 createTsStream 抛原有明确报错（不静默）。 */
+  var muxLoadPromise = null;
+  function hasMuxVendor() {
+    try { return !!(window.muxjs && window.muxjs.mp4 && window.muxjs.mp4.Transmuxer); }
+    catch (e) { return false; }
+  }
+  function ensureMuxJs() {
+    if (hasMuxVendor()) return Promise.resolve(true);
+    if (muxLoadPromise) return muxLoadPromise;
+    muxLoadPromise = new Promise(function (resolve) {
+      var settled = false;
+      function finish() { if (settled) return; settled = true; resolve(hasMuxVendor()); }
+      var timer = setTimeout(finish, 10000);
+      try {
+        chrome.runtime.sendMessage({ type: 'dyc:ensureMuxJs' }, function () {
+          try { void chrome.runtime.lastError; } catch (e0) {}
+          clearTimeout(timer);
+          finish();
+        });
+      } catch (e) { clearTimeout(timer); finish(); }
+    }).then(function (ok) {
+      if (!ok) muxLoadPromise = null;
+      return ok;
+    });
+    return muxLoadPromise;
+  }
+  function ensureMuxForDownload(passthrough) {
+    if (passthrough || hasMuxVendor()) return Promise.resolve();
+    return ensureMuxJs().then(function () {});
   }
 })();

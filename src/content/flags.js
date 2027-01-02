@@ -32,6 +32,17 @@
  *   这里刻意用 var + function 声明而非 let/const,
  *   确保绑定落在全局对象上,后续脚本才能取到。
  */
+/* 整文件幂等（2027-01-02 性能优化）：多个 content_scripts 条目各自带 flags.js，
+ * Chrome 会在同一页重复执行。首次执行在下方 IIFE 内声明并导出全部接口；
+ * 后续重复注入在此直接返回，不再二次编译函数体、重建元数据表。 */
+(function () {
+  var __g = (typeof globalThis !== 'undefined' && globalThis) ? globalThis : window;
+  var __w = (typeof window !== 'undefined' && window && window !== __g) ? window : null;
+  if (__g.__DYC_FLAGS_CORE_LOADED__) return;
+  function __setDebug(v) {
+    __g.DYC_DEBUG_ON = !!v;
+    if (__w) __w.DYC_DEBUG_ON = !!v;
+  }
 
 /* ==========================================================
  * 零、内容脚本构建号(2026-11-17)
@@ -45,7 +56,7 @@
  *   （格式：版本+r序号，序号 = 本版本的第几轮内容脚本改动）。
  *   自测 scripts/自测-素材页商品名与货号.js 会断言它存在且格式正确。
  * ========================================================== */
-var DYC_BUILD_TAG = '27.01.02.1+r90';
+var DYC_BUILD_TAG = '27.01.02.2+r91';
 try { window.__DYC_BUILD__ = DYC_BUILD_TAG; } catch (e) { /* 非 window 环境忽略 */ }
 
 /* ==========================================================
@@ -2553,7 +2564,7 @@ function dycWatchOmniMode(cb) {
  * ========================================================== */
 
 /** 调试开关的本地镜像(storage 是异步的,同步判定需要一个镜像值) */
-var DYC_DEBUG_ON = !!DYC_DEBUG_ON; // 回放页再次加载开关定义时保留调试状态。
+__g.DYC_DEBUG_ON = !!__g.DYC_DEBUG_ON; // 回放页再次加载开关定义时保留调试状态。
 
 try {
   // 防重复注入守卫（2026-11-01 体检 P1）：本文件其余部分全是幂等的
@@ -2563,18 +2574,18 @@ try {
     window.__DYC_FLAGS_WATCH__ = true;
     chrome.storage.local.get('dybDebug', function (r) {
       if (chrome.runtime.lastError) return;
-      DYC_DEBUG_ON = !!(r && r.dybDebug);
+      __setDebug(r && r.dybDebug);
     });
     chrome.storage.onChanged.addListener(function (changes, area) {
       if (area !== 'local' || !changes || !changes.dybDebug) return;
-      DYC_DEBUG_ON = !!changes.dybDebug.newValue;
+      __setDebug(changes.dybDebug.newValue);
     });
   }
 } catch (e) { /* storage 不可用时退回纯 URL 判定 */ }
 
 /** 调试态判定(URL 或开关任一为真),供各页面脚本共用 */
 function dycIsDebugMode() {
-  return DYC_DEBUG_ON || /[?&]dyb_debug=1/.test(location.href);
+  return !!(__g.DYC_DEBUG_ON || (__w && __w.DYC_DEBUG_ON)) || /[?&]dyb_debug=1/.test(location.href);
 }
 
 /* ==========================================================
@@ -2620,3 +2631,66 @@ var DYC_DIAG_WIDGET_NAMES = {
   '#dyc-xhs-locate': '序号定位控件',
   '#dyc-xhs-locate-glow': '序号定位高亮层'
 };
+
+  /* 导出全部原顶层声明到全局对象（等价于旧版顶层 var/function 落在 window 上） */
+  __g.DYC_BUILD_TAG = DYC_BUILD_TAG;
+  __g.DYC_PAGE_PATTERNS = DYC_PAGE_PATTERNS;
+  __g.DYC_FLAG_GROUPS = DYC_FLAG_GROUPS;
+  __g.DYC_PLATFORM_ENTRIES = DYC_PLATFORM_ENTRIES;
+  __g.DYC_PLAT_DY_URL_RE = DYC_PLAT_DY_URL_RE;
+  __g.DYC_PLATFORMS = DYC_PLATFORMS;
+  __g.DYC_FLAGS_META = DYC_FLAGS_META;
+  __g.DYC_FLAGS_STORE_KEY = DYC_FLAGS_STORE_KEY;
+  __g.DYC_DEBUG_STORE_KEY = DYC_DEBUG_STORE_KEY;
+  __g.DYC_FLAGS_DEFAULTS = DYC_FLAGS_DEFAULTS;
+  __g.DYC_HIDE_LIST_KEY = DYC_HIDE_LIST_KEY;
+  __g.DYC_HIDE_SEEN_KEY = DYC_HIDE_SEEN_KEY;
+  __g.DYC_HIDE_TARGETS = DYC_HIDE_TARGETS;
+  __g.DYC_SHADE_MODE_KEY = DYC_SHADE_MODE_KEY;
+  __g.DYC_SHADE_MODES = DYC_SHADE_MODES;
+  __g.DYC_OMNI_MODE_KEY = DYC_OMNI_MODE_KEY;
+  __g.DYC_OMNI_MODES = DYC_OMNI_MODES;
+  __g.DYC_DIAG_WIDGET_NAMES = DYC_DIAG_WIDGET_NAMES;
+  __g.dycDetectPlatform = dycDetectPlatform;
+  __g.dycMatchPagePattern = dycMatchPagePattern;
+  __g.dycIsSupportedPage = dycIsSupportedPage;
+  __g.dycPlatformGroups = dycPlatformGroups;
+  __g.dycFlagMeta = dycFlagMeta;
+  __g.dycStorageGet = dycStorageGet;
+  __g.dycStorageCallP = dycStorageCallP;
+  __g.dycSettingError = dycSettingError;
+  __g.dycStorageGetP = dycStorageGetP;
+  __g.dycNormalizeFlags = dycNormalizeFlags;
+  __g.dycReadFlags = dycReadFlags;
+  __g.dycReadAllFlags = dycReadAllFlags;
+  __g.dycWriteFlag = dycWriteFlag;
+  __g.dycWatchFlags = dycWatchFlags;
+  __g.dycIsLiveControl = dycIsLiveControl;
+  __g.dycPageScopeMatch = dycPageScopeMatch;
+  __g.dycWatchPageScope = dycWatchPageScope;
+  __g.dycWatchLiveScope = dycWatchLiveScope;
+  __g.dycHideTargetMeta = dycHideTargetMeta;
+  __g.dycDefaultHideList = dycDefaultHideList;
+  __g.dycSanitizeHideList = dycSanitizeHideList;
+  __g.dycReadHideList = dycReadHideList;
+  __g.markSeen = markSeen;
+  __g.dycWriteHideList = dycWriteHideList;
+  __g.dycWatchHideList = dycWatchHideList;
+  __g.dycReadShadeMode = dycReadShadeMode;
+  __g.dycWriteShadeMode = dycWriteShadeMode;
+  __g.dycWatchShadeMode = dycWatchShadeMode;
+  __g.dycReadOmniMode = dycReadOmniMode;
+  __g.dycWriteOmniMode = dycWriteOmniMode;
+  __g.dycWatchOmniMode = dycWatchOmniMode;
+  __g.dycIsDebugMode = dycIsDebugMode;
+  __g.__DYC_FLAGS_CORE_EXPORTED__ = 50;
+  /* 非浏览器沙箱若 window 与全局对象分离（如测试 vm 上下文），同步补挂一份到 window */
+  if (__w) {
+    for (var __k in __g) {
+      if (Object.prototype.hasOwnProperty.call(__g, __k) && __k !== '__DYC_FLAGS_CORE_LOADED__' && __k !== '__DYC_FLAGS_CORE_EXPORTED__') {
+        if (typeof __g[__k] === 'function' || /^DYC_/.test(__k)) __w[__k] = __g[__k];
+      }
+    }
+  }
+  __g.__DYC_FLAGS_CORE_LOADED__ = true;
+})();

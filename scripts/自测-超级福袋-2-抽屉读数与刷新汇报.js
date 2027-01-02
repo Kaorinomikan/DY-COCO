@@ -44,11 +44,15 @@ const {
   /* ㊫①②③④ 阶梯自查四步（2026-11-08 改口径）
    * 时间线：复核失败 → retryFail 第 1 档 → halted（等待期内 tick 不点）
    *        → 到点补发 → 补发再失败 → 第 2 档 → …… → 阶梯用完进兜底，仍 halted。
-   * 用例把阶梯压成 [40, 120] + 兜底 400ms，整组几秒跑完。 */
+   * 用例把阶梯压成 [250, 200] + 兜底 600ms。
+   * 注意：档位时长必须显著大于 waitBag 的 50ms 轮询间隔 —— 曾用首档 40ms，
+   * 并行跑自测机器一忙，窗口在 waitBag 进断言前就过完（剩 6ms 甚至已到期），
+   * 下一行 tick 被当成「等待期内补发」误红。断言语义（等期不点/到点补/计数）不变。 */
   env = await boot({ watch: true, auto: true, onStartClick: 'nothing' });
+  env.api.passGapForTest();   // 首轮点击不被最小 1 分钟 fresh-gap 拦（本组测停机阶梯）
   env.api.setTimingForTest({
     verify: 30, reverify: 40, reverifyRetry: 40, scanMs: 40,
-    retryLadder: [40, 120], retryFallback: 400
+    retryLadder: [250, 200], retryFallback: 600
   });
   env.tick();                          // 第 1 次点击（没反应）
   ok(await waitBag(function () {
@@ -165,6 +169,7 @@ const {
   /* ㊬① 防双开闸：进行中 + 待开始并存 → 待开始的不点 */
   env = await boot({ watch: true, auto: true });
   env.api.setTimingForTest({ afterDrawLag: 0, resumeQuiet: 0 });   // ㊬② 要验「清零后下一拍就点」，冷却与结束证据归 ㊴/㋅⑭
+  env.api.passGapForTest();   // 间隔已过（最小 1 分钟档下测防双开与续点）
   const tbA = env.doc.querySelector('#dlg tbody');
   tbA.insertAdjacentHTML('beforeend',
     '<tr id="r0"><td>10元店铺红包 ID0</td><td>本次奖品数：1</td>' +
@@ -202,6 +207,7 @@ const {
 
   /* ㊬⑤ 校验期衔接：点完开始的校验通过拍只计 1 拍，下一拍才收 */
   env = await boot({ watch: true, auto: true, onStartClick: 'running' });
+  env.api.passGapForTest();   // 间隔已过（本组测校验收窗，非间隔）
   let esc5 = 0;
   env.doc.addEventListener('keydown', function (e) { if (e.key === 'Escape') esc5++; });
   env.tick();                                               // 点 s1 → 行变进行中

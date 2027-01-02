@@ -116,6 +116,10 @@
   var ROOT_SCAN_MS = 1000;
   var observedRoots = [];
   var lastRootScan = 0;
+  /* roots 短缓存：与 ROOT_SCAN_MS 同寿。observeRoots 按自身节流重算并刷新本缓存，
+   * collectPanels 每轮直接复用 —— 不再每轮浮层缓存失效都全页 querySelectorAll('*') 找 shadowRoot。 */
+  var rootsCache = null;
+  var rootsCacheAt = 0;
   var evaluateTimer = null;
   /* 最近一次「让位隐藏」是哪一层干的 —— 控制台/诊断报告排查「控件隐身」用 */
   var lastCover = null;
@@ -152,6 +156,14 @@
   function isPanel(el, strict) {
     if (!el || el.nodeType !== 1) return false;
     if (isOurNode(el)) return false;
+    /* 抖音中控台福袋隐形子树一律不算挡道（2027-01-02 用户拍板 A：只对隐形抽屉不做窗口避让）。
+     * 为什么不能只看 cs.opacity：① wrap 穿透外壳本身只有 pointer-events:none、opacity 仍为 1；
+     * ② CSS opacity 不继承——panel 祖先组透明为 0 时，内部下拉框/弹窗子层自身计算 opacity 仍是 1。
+     * data-dyc-bag-ghost 只由抖音中控台 lucky-bag.js 写入，微信/小红书等其他平台页面无此属性，零影响。
+     * 内联在 isPanel 内（不抽外部函数）：各 jsdom 抠函数自测按函数名切片可直接覆盖。 */
+    for (var gp = el, gi = 0; gp && gi < 30; gp = gp.parentElement, gi++) {
+      try { if (gp.getAttribute && gp.getAttribute('data-dyc-bag-ghost')) return false; } catch (eG) { break; }
+    }
     /* 2A：平台隐藏态常驻浮层（xxx-hidden）即使在 jsdom 无样式表也算不可见 */
     if (/(?:^|\s)[^\s]*-(?:hidden|hide)(?:\s|$)/.test(classStr(el))) return false;
     var cs = null;
@@ -184,7 +196,9 @@
   }
 
   /** 顶层 document + open shadowRoot + 同源 iframe； closed 影子根不猜。 */
-  function collectRoots() {
+  function collectRoots(force) {
+    var nowAt = Date.now();
+    if (!force && rootsCache && (nowAt - rootsCacheAt) < ROOT_SCAN_MS) return rootsCache;
     var out = [document];
     var scanned = 0;
     for (var i = 0; i < out.length && out.length < 24; i++) {
@@ -201,6 +215,8 @@
         } catch (e2) { /* 跨源 iframe 不进入 */ }
       }
     }
+    rootsCache = out;
+    rootsCacheAt = nowAt;
     return out;
   }
 
@@ -217,21 +233,39 @@
     return out;
   }
 
-  /** 扫一组选择器并把通过的窗口量成矩形 */
+  /** 扫一组选择器并把通过的窗口量成矩形（一次联合查询 + 恢复原选择器优先级顺序） */
   function scan(root, sels, strict, token, out) {
-    for (var i = 0; i < sels.length; i++) {
-      var els;
-      try { els = root.querySelectorAll(sels[i]); } catch (e) { continue; }
-      for (var k = 0; k < els.length; k++) {
-        var el = els[k];
-        if (el.__dycOvSeen === token) continue;
-        el.__dycOvSeen = token;
-        if (!isPanel(el, strict)) continue;
-        var r = clipRect(el);
-        if (!r) continue;
-        r.el = el;
-        out.push(r);
+    if (!sels || !sels.length) return;
+    var cand = null;
+    try { cand = root.querySelectorAll(sels.join(',')); } catch (e) { cand = null; }
+    if (!cand || !cand.length) return;
+    /* querySelectorAll('a,b') 返回的是文档序而非选择器顺序；covering() 取首个满足
+     * 重叠面积的元素，goods-image-paste 还按它判断「自己就在抽屉里」，因此顺序必须
+     * 与旧版逐个选择器扫描完全一致：按首个命中的选择器下标稳定排序。
+     * matches 只作用于已筛出的少数候选且命中即 break，不再反复遍历全文档。 */
+    var order = [];
+    for (var i = 0; i < cand.length; i++) {
+      var el = cand[i];
+      var rank = sels.length;
+      if (el && typeof el.matches === 'function') {
+        for (var j = 0; j < sels.length; j++) {
+          var hit = false;
+          try { hit = el.matches(sels[j]); } catch (e0) { hit = false; }
+          if (hit) { rank = j; break; }
+        }
       }
+      order.push({ el: el, rank: rank, ord: i });
+    }
+    order.sort(function (a, b) { return (a.rank - b.rank) || (a.ord - b.ord); });
+    for (var k = 0; k < order.length; k++) {
+      var node = order[k].el;
+      if (!node || node.__dycOvSeen === token) continue;
+      node.__dycOvSeen = token;
+      if (!isPanel(node, strict)) continue;
+      var r = clipRect(node);
+      if (!r) continue;
+      r.el = node;
+      out.push(r);
     }
   }
 
@@ -244,10 +278,16 @@
     return rectCache;
   }
 
-  /** 立刻作废缓存（浮层刚开 / 刚关时别拿旧矩形判断） */
-  function invalidate() {
+  function invalidateRects() {
     rectCache = null;
     rectAt = 0;
+  }
+
+  /** 立刻作废缓存（外部/DOM 真实变更时矩形与 roots 一并作废） */
+  function invalidate() {
+    invalidateRects();
+    rootsCache = null;
+    rootsCacheAt = 0;
   }
 
   /* ==========================================================
@@ -313,11 +353,12 @@
   }
 
   /** 正文滚动区：滚得动的内容容器天然在控件下面，永远不算遮挡层 */
-  function isFlowScroller(el) {
+  function isFlowScroller(el, cs) {
     if (!el || el.nodeType !== 1) return false;
     try {
       if (el.scrollHeight - el.clientHeight <= 4) return false;
-      var oy = window.getComputedStyle(el).overflowY;
+      var styleObj = cs || window.getComputedStyle(el);
+      var oy = styleObj.overflowY;
       return oy === 'auto' || oy === 'scroll' || oy === 'overlay';
     } catch (e) { return false; }
   }
@@ -353,7 +394,7 @@
       var floating = modal || cs.position === 'fixed' || cs.position === 'absolute' ||
         (depth === 0 && z >= 10);
       if (!floating) continue;
-      if (isFlowScroller(node)) continue;
+      if (isFlowScroller(node, cs)) continue;
       /* 祖先兜底只认真浮层的量级：页面里 position + z-index:10 的操作列、吸顶条太常见，
        * 拿它当遮挡层等于让控件随机消失。栈顶元素本身不受这条限制（真浮层的命中点常在它身上）。 */
       if (depth > 0 && !modal && !(z >= 100)) continue;
@@ -618,7 +659,7 @@
     var now = Date.now();
     if (!force && now - lastRootScan < ROOT_SCAN_MS) return;
     lastRootScan = now;
-    var roots = collectRoots();
+    var roots = collectRoots(true);
     if (!force && roots.length === observedRoots.length) {
       var same = true;
       for (var i = 0; i < roots.length; i++) if (roots[i] !== observedRoots[i]) { same = false; break; }
@@ -640,7 +681,6 @@
   function ensureObserver() {
     if (!observer && typeof MutationObserver === 'function') {
       observer = new MutationObserver(function (mutations) {
-        invalidate();
         var relevant = false;
         for (var i = 0; i < mutations.length; i++) {
           var m = mutations[i];
@@ -650,13 +690,14 @@
             break;
           }
         }
-        if (relevant) scheduleEvaluation();
+        /* 只有平台侧真实变更才作废缓存并评估：扩展自身节点的 class/style 变化不再清缓存重扫 */
+        if (relevant) { invalidate(); scheduleEvaluation(); }
       });
     }
     observeRoots(true);
     if (!eventsBound && window.addEventListener) {
       eventsBound = true;
-      window.addEventListener('scroll', invalidate, true);
+      window.addEventListener('scroll', invalidateRects, true);
       window.addEventListener('resize', scheduleEvaluation);
       window.addEventListener('popstate', scheduleEvaluation);
       window.addEventListener('hashchange', scheduleEvaluation);

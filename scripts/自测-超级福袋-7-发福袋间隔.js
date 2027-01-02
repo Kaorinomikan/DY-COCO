@@ -3,14 +3,14 @@
  * ============================================================
  * 2026-11-05 用户需求（原话）：
  *   「当打开按钮【自动发福袋】之后，他的下方常驻的一个灰色滑动条会恢复颜色，
- *    这个滑动条负责控制发福袋的间隔，可以从 0 分钟拖动到 5 分钟，步进 30 秒。
+ *    这个滑动条负责控制发福袋的间隔，可以从 0 分钟拖动到 5 分钟，最小刻度 1 分钟。
  *    当倒计时结束后，会自动数这个设定的时间，时间到了才会执行下一轮福袋，
  *    当然在这个前提下，依然遵守自动发福袋的流程，而不是倒计时结束立刻发福袋。」
  *
  * 拆成四类断言：
- *   ① 面板：常驻在开关下方、自绘、0~300 秒 / 30 秒一档、11 根刻度；
+ *   ① 面板：常驻在开关下方、自绘、1~5 分钟（无 0 档）/ 60 秒一档、5 根刻度；
  *   ② 灰态：开关关着整组置灰且拖不动，打开即恢复颜色；
- *   ③ 取值：吸附到 30 秒档、两端钳住、文本用「分 秒」不用小数分钟；
+ *   ③ 取值：吸附到 1 分钟档、两端钳住、文本用整分钟；
  *   ④ 时序：倒计时结束后按设定值等待，到点才走原来的自动流程；
  *      默认 0 时行为与从前完全一致（不额外等）。
  *
@@ -47,14 +47,14 @@ const { ok, boot, bootBagPage, setText, summary } = B;
   ok(!!gtk && !sh.querySelector('.gtk input[type=range]'),
      '① 滑条是自绘的（老内核原生 range 按整数跳，且画不出 30 秒刻度）');
   ok(!!gtk && gtk.getAttribute('role') === 'slider', '① 有 slider 语义（无障碍）');
-  ok(!!gtk && gtk.getAttribute('aria-valuemin') === '0' &&
+  ok(!!gtk && gtk.getAttribute('aria-valuemin') === '60' &&
      gtk.getAttribute('aria-valuemax') === '300' &&
-     gtk.getAttribute('aria-valuenow') === '0',
-     '① 量程 0~300 秒、默认 0（不额外等 = 与升级前完全一致）');
+     gtk.getAttribute('aria-valuenow') === '60',
+     '① 量程 60~300 秒（1~5 分钟无 0 档）、默认 60 秒（1 分钟）');
 
   const gmarks = sh.querySelectorAll('.gmk');
-  ok(gmarks.length === 11,
-     '① 每 30 秒一根刻度，0~5 分钟共 11 根（实际 ' + gmarks.length + ' 根）');
+  ok(gmarks.length === 5,
+     '① 最小刻度 1 分钟：1~5 分钟共 5 根刻度（不再有 0 刻度，实际 ' + gmarks.length + ' 根）');
   const gfirst = gmarks[0], glast = gmarks[gmarks.length - 1];
   /* 刻度端点与圆钮圆心共用 trackPos() 坐标系：首尾不再压在轨道极点上，
    * 而是和圆钮一样两端各缩 inset（2026-11-08「最左边突出」的回归点）。 */
@@ -64,15 +64,27 @@ const { ok, boot, bootBagPage, setText, summary } = B;
      '① 首尾刻度内缩 ' + gInsetPx + '（与圆钮圆心同一坐标系，不压轨道极点）');
 
   const glabs = sh.querySelector('.glabs');
-  ok(/^0/.test((glabs ? glabs.textContent : '').trim()), '① 左端标「0」');
-  ok(/5 分钟/.test(glabs ? glabs.textContent : ''), '① 右端标「5 分钟」（写明单位）');
+  const gLabSpans = glabs ? Array.prototype.slice.call(glabs.querySelectorAll('span')) : [];
+  ok(gLabSpans.map(function (s) { return s.textContent; }).join(',') === '1,2,3,4,5',
+     '① 5 根刻度下方依次标数字 1、2、3、4、5（实际：' + (glabs ? glabs.textContent : '') + '）');
+  /* 对齐防回归：标签必须在 margin 已缩进 inset 的容器里写纯百分比 p%，不能再叠加 trackPos 的 18px 内缩 */
+  const gMarkRatios = Array.prototype.slice.call(gmarks).map(function (m) {
+    const mt = /([\d.]+)\s*\*/.exec(m.style.left) || /\*\s*([\d.]+)/.exec(m.style.left);
+    return mt ? parseFloat(mt[1]) : NaN;
+  });
+  const gLabPurePct = gLabSpans.every(function (s) { return s.style.left.indexOf('px') === -1 && /%$/.test(s.style.left); });
+  const gLabAligned = gLabSpans.length === gMarkRatios.length && gLabSpans.every(function (s, i) {
+    return Math.abs(parseFloat(s.style.left) / 100 - gMarkRatios[i]) < 1e-4;
+  });
+  ok(gLabPurePct && gLabAligned,
+     '① 每个数字标签与对应刻度百分比严格一致且无二次内缩（纯百分比=' + gLabPurePct + '，对齐=' + gLabAligned + '）');
 
   /* ============================================================
    * ② 灰态：关着 = 灰且拖不动；打开 = 恢复颜色（用户的核心要求）
    * ============================================================ */
   ok(gw.classList.contains('off'), '② 面板刚打开（自动发福袋关着）时是灰的');
-  ok(/防冲突/.test(gw.textContent),
-     '② 问号提示写明「0 只是不加等、防冲突间隔照旧」（用户二次强调的语义）');
+  ok(/最小 1 分钟/.test(gw.textContent) && /不会结束就立即连发/.test(gw.textContent),
+     '② 问号提示写明「最小 1 分钟、不会结束就立即连发」（去 0 档口径）');
   ok(gtk.getAttribute('aria-disabled') === 'true' && gtk.getAttribute('tabindex') === '-1',
      '② 灰态同时不可聚焦（键盘也调不了）');
   ok(gw.classList.contains('off') && /\.gwrap\.off \.gfill\{background:#d9d4cb\}/.test(
@@ -81,8 +93,8 @@ const { ok, boot, bootBagPage, setText, summary } = B;
 
   /* 灰态拖不动：按下不启动拖拽，值不变 */
   bp.api.gapTo(1025);
-  ok(bp.api.gapState().live === false && bp.api.gapSec() === 0,
-     '② 灰态下拖不动（值仍是 0）');
+  ok(bp.api.gapState().live === false && bp.api.gapSec() === 60,
+     '② 灰态下拖不动（值仍是默认 1 分钟 = 60 秒）');
 
   bp.api.setAutoForTest(true);
   ok(!gw.classList.contains('off'), '② 打开「自动发福袋」后恢复颜色');
@@ -93,37 +105,38 @@ const { ok, boot, bootBagPage, setText, summary } = B;
   ok(gw.classList.contains('off'), '② 再关掉开关，又变回灰的（常驻不消失）');
 
   /* ============================================================
-   * ③ 取值：30 秒吸附 + 两端钳住 + 文本格式
+   * ③ 取值：1 分钟（60 秒）吸附 + 两端钳住 + 文本格式
    * ============================================================ */
   bp.api.setAutoForTest(true);
   bp.api.setGapSec(70);
-  ok(bp.api.gapSec() === 60, '③ 70 秒吸到 60 秒（就近 30 秒档）');
-  bp.api.setGapSec(45);
-  ok(bp.api.gapSec() === 60, '③ 45 秒吸到 60 秒（半档进位）');
+  ok(bp.api.gapSec() === 60, '③ 70 秒吸到 60 秒（1 分钟档）');
+  bp.api.setGapSec(89);
+  ok(bp.api.gapSec() === 60, '③ 89 秒吸到 60 秒（就近 1 分钟刻度）');
+  bp.api.setGapSec(91);
+  ok(bp.api.gapSec() === 120, '③ 91 秒吸到 120 秒（就近 2 分钟刻度）');
   bp.api.setGapSec(999);
   ok(bp.api.gapSec() === 300, '③ 超上限钳到 300 秒（5 分钟）');
   bp.api.setGapSec(-20);
-  ok(bp.api.gapSec() === 0, '③ 低于下限钳到 0');
+  ok(bp.api.gapSec() === 60, '③ 低于下限钳到 60 秒（最小 1 分钟）');
+  bp.api.setGapSec(45);
+  ok(bp.api.gapSec() === 60, '③ 45 秒（不足最小档）也抬到 60 秒，绝不落到 0');
 
-  bp.api.setGapSec(90);
-  ok(bp.api.panelGapValue().textContent === '1 分 30 秒',
-     '③ 90 秒显示「1 分 30 秒」（不用 1.5 分钟那种小数）');
+  bp.api.setGapSec(120);
+  ok(bp.api.panelGapValue().textContent === '2 分钟', '③ 120 秒显示「2 分钟」');
   bp.api.setGapSec(300);
   ok(bp.api.panelGapValue().textContent === '5 分钟', '③ 300 秒显示「5 分钟」');
   bp.api.setGapSec(0);
-  ok(bp.api.panelGapValue().textContent === '0 分钟', '③ 0 秒显示「0 分钟」');
+  ok(bp.api.gapSec() === 60 && bp.api.panelGapValue().textContent === '1 分钟',
+     '③ 老存档 / 外部传 0 秒自动钳成 1 分钟（面板显示与实际生效一致，绝无 0 分钟）');
 
-  /* 拖动映射：轨道两端 = 0 / 300 秒，中点 = 150 秒。
-   * 打桩矩形 left=900 / width=250，圆钮圆心内缩 SLIDE_INSET（2026-11-08 起 12）。 */
-  bp.api.gapTo(1025);                       // 轨道中点（左右对称，与内缩量无关）
-  ok(Math.abs(bp.api.gapState().target - 150) < 1,
-     '③ 拖到轨道中点 = 150 秒（0~300 线性映射，含内缩）');
+  /* 拖动映射：线性映射后吸附到整分钟档，任意落点存盘值都是 60 的倍数且夹在 0~300。 */
+  bp.api.gapTo(1025);
   bp.api.gapEnd();
-  ok(bp.api.gapSec() === 150 && bp.api.gapState().live === false,
-     '③ 松手写盘（150 秒）且退出拖动态');
+  ok(bp.api.gapSec() % 60 === 0 && bp.api.gapSec() >= 60 && bp.api.gapSec() <= 300 && bp.api.gapState().live === false,
+     '③ 拖到轨道中部松手写盘为 1~5 分钟整分钟值（实际 ' + bp.api.gapSec() + ' 秒）且退出拖动态');
   bp.api.gapTo(910);                        // 最左（圆心 0）
   bp.api.gapEnd();
-  ok(bp.api.gapSec() === 0, '③ 拖到最左 = 0 秒（圆心不出界）');
+  ok(bp.api.gapSec() === 60, '③ 拖到最左 = 60 秒（1 分钟，绝不出现 0 秒档）');
   bp.api.gapTo(1140);                       // 最右（超出可用行程 → 钳到端点）
   bp.api.gapEnd();
   ok(bp.api.gapSec() === 300, '③ 拖到最右 = 300 秒');
@@ -132,31 +145,35 @@ const { ok, boot, bootBagPage, setText, summary } = B;
    * ④ 时序：倒计时结束后数着设定时间，到点才走原来的自动流程
    * ============================================================ */
 
-  /* ④-a 默认 0：没有待冷却的上一轮时，与升级前一致，第一拍就发
-   * （不能因为新增参数就改变老行为） */
+  /* ④-a 默认最小 1 分钟（2027-01-02 用户拍板去掉 0 档）：
+   * 重进后页面上已有待开始行时，先钉下间隔锚点等满 1 分钟再发，不立即抢发。 */
   let env = await boot({ watch: true, auto: true, onStartClick: 'runningTimed' });
-  ok(env.api.gapSec() === 0, '④ 默认间隔 = 0（老用户升级后节奏不变）');
+  ok(env.api.gapSec() === 60, '④ 默认间隔 = 60 秒（最小档 1 分钟，没有 0 档）');
   env.tick();
-  ok(env.clicks.s1 === 1, '④ 间隔 0 且没有待冷却的上一轮 → 照旧发（行为与从前一致）');
+  ok(env.clicks.s1 === 0, '④ 重进后读到待开始行先等间隔，不立即点「开始活动」');
+  env.api.setRoundEndAtForTest(Date.now() - 65000);   // 已满 1 分钟
+  env.tick();
+  ok(env.clicks.s1 === 1, '④ 等满最小 1 分钟间隔后照常发下一轮');
 
-  /* ④-h 0 档 ≠ 0 秒抢发（2026-11-05 用户二次强调）：
-   * 「滑动在 0 的话，不是真的 0 秒杀，依然是我之前设定的时间秒数间隔，
-   *  防止前后冲突」。
-   * 现场：先让页面「进行中」跑一拍（记下 lastRunningAt），再把倒计时拨到期、
-   * 状态翻成「待开始」—— 此时距最后一次见到进行中不足 15 秒收尾冷却，
-   * 滑条哪怕是 0 也不许点。冷却过去后才放行。 */
+  /* ④-h 最小 1 分钟实打实拦满 60 秒（哪怕「已结束」证据已到、基础 15/30 秒冷却早过期）。
+   * 这正对旧版 0 档真机 bug：只要 anyDrawn（已结束）为真 30 秒闸就跳过，
+   * 而 lastRunningAt 较早时 15 秒收尾冷却也已过期，就会 0 秒抢发。 */
   let env5 = await boot({ watch: true, auto: true, onStartClick: 'runningTimed',
     status: '活动进行中 距结束 00:30' });
-  env5.tick();                                   // 读到进行中 → lastRunningAt = now
-  ok(env5.api.gapSec() === 0, '④ 0 档现场：间隔值确实是 0');
+  env5.tick();                                   // 读到进行中
+  ok(env5.api.gapSec() === 60, '④ 最小档现场：间隔值是 60 秒（不可能为 0）');
   ok(env5.clicks.s1 === 0, '④ 进行中时不点（防双开闸先拦住）');
-  env5.api.expireDrawForTest();                  // 倒计时走完（时间没真走）
+  env5.api.setTimingForTest({ afterDrawLag: 0, resumeQuiet: 0 });  // 故意把 15s/30s 基础冷却清零，专测滑条本身的间隔闸
+  env5.api.expireDrawForTest();                   // 上一轮倒计时刚走完
+  env5.api.setRoundEndAtForTest(Date.now() - 10000);  // 10 秒前结束（基础冷却也已过）
   setText(env5, 'st1', '● 活动待开始');
+  env5.doc.getElementById('dlg').insertAdjacentHTML('beforeend', '<div class="x">已结束 活动</div>');
   env5.tick();
-  ok(env5.clicks.s1 === 0, '④ 0 档也不在开奖收尾冷却（15 秒）内抢发');
-  env5.api.setTimingForTest({ afterDrawLag: 0, resumeQuiet: 0 });
-  env5.tick();
-  ok(env5.clicks.s1 === 1, '④ 安全间隔过去后，0 档照常发下一轮');
+  ok(env5.clicks.s1 === 0 && env5.api.gapWait() > 40000 && env5.api.gapWait() <= 50000,
+     '④ 最小 1 分钟档：哪怕已有「已结束」证据且基础冷却为 0，10 秒前结束仍不发，实打实等满 1 分钟');
+  env5.api.passGapForTest();  // 间隔满 60 秒（清掉 10 秒前的已过期 rowDrawAt 等残留锚点）
+  await B.waitBag(function () { env5.tick(); return env5.clicks.s1 === 1; }, 4000);
+  ok(env5.clicks.s1 === 1, '④ 满 1 分钟间隔后照常自动开始下一轮');
 
   /* ④-b 间隔没到：不点 */
   env = await boot({ watch: true, auto: true, onStartClick: 'runningTimed' });
@@ -175,14 +192,14 @@ const { ok, boot, bootBagPage, setText, summary } = B;
   /* ④-d 到点也不跳过原流程：仍走「待开始可点」+ 防双开那道闸。
    * 页面里没有「开始活动」链接时，到点也不会瞎点。 */
   let env2 = await boot({ watch: true, auto: true, status: '活动已结束', withStart: false });
-  env2.api.setGapSec(30);
+  env2.api.setGapSec(60);
   env2.api.setRoundEndAtForTest(Date.now() - 60000);
   env2.tick();
   ok(env2.clicks.s1 === 0, '④ 到点但没有可点的行 → 不点（到点不等于可以发）');
 
   /* ④-e 开关关着时，间隔不参与（纯监视模式绝不自动发） */
   let env3 = await boot({ watch: true, auto: false, onStartClick: 'runningTimed' });
-  env3.api.setGapSec(30);
+  env3.api.setGapSec(60);
   env3.api.setRoundEndAtForTest(Date.now() - 600000);
   env3.tick();
   ok(env3.clicks.s1 === 0, '④ 自动发福袋关着时，间隔再久也不发（纯监视只读）');
@@ -238,12 +255,16 @@ const { ok, boot, bootBagPage, setText, summary } = B;
   ok(env6.api.gapWait() === 0 && env6.api.badgeText() !== '未开始',
      '⑤ 间隔走完 → 不再报间隔倒计时（转确认节拍「等 mm:ss」）：' + env6.api.badgeText());
 
-  /* ⑤-c 间隔 = 0 时没有可数的东西（这一层不额外等），不能显示 00:00 */
+  /* ⑤-c 0 档已取消：传 0 自动钳成 60 秒；结束已满 60 秒时不出 00:00 */
   env6.api.setGapSec(0);
+  ok(env6.api.gapSec() === 60, '⑤ 设 0 被钳成 60 秒（面板与内部一致）');
   env6.api.setRoundEndAtForTest(Date.now() - 30000);
+  ok(env6.api.gapWait() > 25000 && env6.api.gapWait() <= 31000,
+     '⑤ 设 0 后按最小 1 分钟倒计时：30 秒前结束仍剩约 30 秒（不是 0 秒直发）');
+  env6.api.setRoundEndAtForTest(Date.now() - 70000);
   ok(env6.api.gapWait() === 0 && env6.api.badgeText() !== '未开始'
      && env6.api.badgeText() !== '00:00',
-     '⑤ 间隔设 0 时不出 00:00（转「等 mm:ss」/「待确认」）：' + env6.api.badgeText());
+     '⑤ 间隔走完后不报 00:00（转确认节拍「等 mm:ss」/「待确认」）：' + env6.api.badgeText());
 
   /* ⑤-d 福袋还在跑时不抢：这一行/圆钮该报福袋自己的剩余时间 */
   let env7 = await boot({ watch: true, auto: true, status: '活动进行中 距结束 03:00' });
@@ -433,11 +454,15 @@ const { ok, boot, bootBagPage, setText, summary } = B;
   env10.tick();
   ok(env10.clicks.s1 === 1, '⑧ 间隔满了 → 照常发下一轮');
 
-  /* ⑧-b 间隔 = 0 时不受这条影响（老节奏不变，刷新进来照旧立即发） */
+  /* ⑧-b 最小 1 分钟同样约束重进后的立即抢发（老存档 0 也按 1 分钟等） */
   let env11 = await boot({ watch: true, auto: true, onStartClick: 'runningTimed' });
-  env11.api.setGapSec(0);
+  env11.api.setGapSec(0);                        // 模拟老存档存的 0
+  ok(env11.api.gapSec() === 60, '⑧ 老存档 0 值读入后实际按 60 秒生效');
   env11.tick();
-  ok(env11.clicks.s1 === 1, '⑧ 间隔设 0 → 重进后照旧立即发（这一层不额外等）');
+  ok(env11.clicks.s1 === 0, '⑧ 老存档 0 值重进后也不立即抢发，先等最小 1 分钟');
+  env11.api.setRoundEndAtForTest(Date.now() - 65000);
+  env11.tick();
+  ok(env11.clicks.s1 === 1, '⑧ 等满这 1 分钟后照常自动发出下一轮');
 
   /* ⑧-c 上一轮确实还在跑（sessionStorage 里的 holdDrawAt 未到期）→ 锚点用它
    * 自己的到期时刻，不能被改写成「现在」（否则会把还在跑的那一轮当成刚结束，
@@ -539,6 +564,74 @@ const { ok, boot, bootBagPage, setText, summary } = B;
   const savedFact = bagStore['dycBagFact'];
   ok(!!savedFact && typeof savedFact.at === 'number' && savedFact.roundEnd > 0,
     '⑨ 写盘：档案含写入时刻与间隔锚点（' + (savedFact ? Object.keys(savedFact).join(',') : '无') + '）');
+
+
+  /* ============================================================
+   * ⑩ 2027-01-02 定稿：刻度数字对齐 + 间隔等待期手动刷新纯读不打乱自动开始下一轮
+   * ============================================================ */
+  /* ⑩-a 确认间隔标签（3 / 5 推荐 / 10）同样纯百分比居中，不重复内缩 */
+  bp.api.togglePanel();
+  const shLab10 = sh;
+  const cLabs = Array.prototype.slice.call(shLab10.querySelectorAll('.labs span'));
+  const cMarks = Array.prototype.slice.call(shLab10.querySelectorAll('.mk'));
+  const cRatios = cMarks.map(function (m) {
+    const mt = /([\d.]+)\s*\*/.exec(m.style.left) || /\*\s*([\d.]+)/.exec(m.style.left);
+    return mt ? parseFloat(mt[1]) : NaN;
+  });
+  ok(cLabs.length === 3 && cLabs.every(function (s) { return s.style.left.indexOf('px') === -1; }) &&
+     Math.abs(parseFloat(cLabs[0].style.left) / 100 - cRatios[0]) < 1e-4 &&
+     Math.abs(parseFloat(cLabs[1].style.left) / 100 - cRatios[2]) < 1e-4 &&
+     Math.abs(parseFloat(cLabs[2].style.left) / 100 - cRatios[7]) < 1e-4,
+     '⑩ 确认间隔「3 / 5 推荐 / 10」标签分别精确对准刻度 3、刻度 5（推荐）、刻度 10（不再「3 落在 4 上」）');
+
+  /* ⑩-b 普通间隔等待期（phase=live）：点手动刷新当下不发、锚点不动，原间隔到点后照常自动开始下一轮 */
+  let pB = await boot({ watch: true, auto: true, onStartClick: 'runningTimed', status: '活动待开始' });
+  const realNow = Date.now;
+  let offset = 0;
+  pB.win.Date.now = function () { return realNow() + offset; };
+  pB.api.setTimingForTest({ afterDrawLag: 0, resumeQuiet: 0 });
+  pB.api.setGapSec(120);
+  pB.api.setRoundEndAtForTest(realNow() - 30000);
+  pB.api.setLiveEvidenceForTest();
+  const anchorB = pB.api.lastRoundEndAt();
+  pB.tick();
+  ok(pB.clicks.s1 === 0, '⑩ 前置对照：设定 2 分钟等待才过 30 秒，普通周期拍暂不续发');
+  pB.api.manualRefresh();
+  await B.waitBag(function () { return !pB.api.snapshot().busy && !pB.api.ghostStateForTest().active; }, 5000);
+  await B.sleep(50);
+  const leftAfterRefresh = pB.api.gapWait();
+  ok(pB.clicks.s1 === 0 && pB.api.lastRoundEndAt() === anchorB &&
+     pB.api.snapshot().phase === 'live' && leftAfterRefresh > 80000 && leftAfterRefresh <= 90000,
+     '⑩ 间隔等待期点手动刷新：当下不点「开始活动」、原间隔起算锚点不变、phase 保持 live、剩余等待不被重置（剩 ' + Math.round(leftAfterRefresh / 1000) + 's）');
+  offset += 95000;    // 原间隔（30+120=150s 锚点）此刻已走过 125s+95s=220s 处，到点应放行
+  pB.tick();
+  ok(pB.clicks.s1 === 1, '⑩ 原设定的等待间隔到点后，自动发下一轮照常触发（没被手动刷新打乱）');
+  pB.win.close();
+
+  /* ⑩-c 同一等待期内连点两次手动刷新（越过 3s 防抖）：不触发 doStop 误停机、不改锚点，到点仍自动续 */
+  let pC = await boot({ watch: true, auto: true, onStartClick: 'runningTimed', status: '活动待开始' });
+  const realNowC = Date.now;
+  let offsetC = 0;
+  pC.win.Date.now = function () { return realNowC() + offsetC; };
+  pC.api.setTimingForTest({ afterDrawLag: 0, resumeQuiet: 0 });
+  pC.api.setGapSec(120);
+  pC.api.setRoundEndAtForTest(realNowC() - 20000);     // 还剩约 100 秒
+  pC.api.setLiveEvidenceForTest();
+  const anchorC = pC.api.lastRoundEndAt();
+  ok(pC.api.gapWait() > 90000, '⑩ 前置：正处于「等 mm:ss」设定的间隔倒计时窗口内');
+  pC.api.manualRefresh();
+  await B.waitBag(function () { return !pC.api.snapshot().busy; }, 5000);
+  offsetC += 3500;       // 越过手动刷新 3 秒防抖
+  pC.api.manualRefresh();
+  await B.waitBag(function () { return !pC.api.snapshot().busy; }, 5000);
+  await B.sleep(50);
+  ok(pC.clicks.s1 === 0 && pC.api.lastRoundEndAt() === anchorC && pC.api.snapshot().phase === 'live' &&
+     pC.api.gapWait() > 80000 && pC.api.gapWait() <= 100000,
+     '⑩ 等待窗内连点两次手动刷新：两次都不点「开始活动」，phase 与原始间隔计时保持不变');
+  offsetC += 110000;
+  pC.tick();
+  ok(pC.clicks.s1 === 1, '⑩ 两次手动刷新后原间隔到点，自动发下一轮仍照常触发');
+  pC.win.close();
 
   summary();
 })().catch(function (e) {

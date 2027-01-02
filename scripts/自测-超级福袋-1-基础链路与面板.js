@@ -23,6 +23,15 @@ const {
   bootDrawer, drawerHtml, bootBagPage, cardHtml, waitBag,
 } = B;
 
+/* 非间隔主题辅助：最小间隔改为 1 分钟（无 0 档）后，把「上一轮早已结束（1 天前）、
+ * 间隔早已等完」的台账摆好，让续发/冷却/复核用例只测各自主题（间隔本身由第 7 组专测）。
+ * 用 24 小时前是为了大于 rowDrawAt 里测试拨出的「10 秒前」，不被单调递增锚点规则推高。 */
+async function bootPastGap(opts) {
+  const e = await boot(opts);
+  e.api.passGapForTest();
+  return e;
+}
+
 (async function main() {
   console.log('===== 超级福袋 · 第 1 组（基础链路与面板） =====');
 
@@ -53,7 +62,8 @@ const {
   ok(env.api.probe().detail[0].kind === 'pending', '③ 只监视也能认出「待开始」');
 
   /* ---------- ④ 自动开始下一轮：点一次，事件序列完整 ---------- */
-  env = await boot({ watch: true, auto: true, onStartClick: 'runningTimed' });
+  env = await bootPastGap({ watch: true, auto: true, onStartClick: 'runningTimed' });
+  env.api.passGapForTest();   // 本组测续发机制：上一轮 2 分钟前已结束（最小 1 分钟间隔已过）
   // boot 落地的那一拍时，面板开关（autoOn）还没预置 —— 真机上存储读回也是
   // 异步的，第一拍天然不点；这里手动补一拍验「开关开着就会点」。
   env.tick();
@@ -94,6 +104,7 @@ const {
    *   保持「开奖后立即开始下一轮」的原始用例意图。） */
   env.api.setTimingForTest({ afterDrawLag: 0, resumeQuiet: 0 });   // 结束证据归 ㋅⑭ 专验
   env.api.expireDrawForTest();      // 时间没真走：把上一轮的读数拨到期，开始下一轮才放行
+  env.api.passGapForTest(); // 间隔亦已过（本组不测间隔）
   setText(env, 'st1', '● 活动待开始');
   const td = env.doc.querySelector('#r1 td:last-child');
   if (td) {
@@ -119,7 +130,8 @@ const {
   /* ---------- ⑨ 点了没反应 → 先走复核，两轮仍没读到才停（补发走冷却） ----------
    * 2026-11-04 改口径：自动这一路也交给复核（与手动发福袋同一套），
    * 不再「3 秒没变进行中就判死」—— 真发出去的福袋常常晚一两秒才渲染。 */
-  env = await boot({ watch: true, auto: true, onStartClick: 'nothing' });
+  env = await bootPastGap({ watch: true, auto: true, onStartClick: 'nothing' });
+  env.api.passGapForTest();   // 间隔已过（本组测点击后复核，非间隔）
   env.api.setTimingForTest({ verify: 30, reverify: 60, reverifyRetry: 60, scanMs: 60 });
   env.tick();
   await sleep(80);
@@ -171,7 +183,7 @@ const {
   ok(env.clicks.s1 === 0, '⑪ 「开始活动后不可修改」不被当成可点按钮');
 
   /* ---------- ⑫ 弹窗被关掉 → 静默等待，不停机不报警 ---------- */
-  env = await boot({ watch: true, auto: true, onStartClick: 'running' });
+  env = await bootPastGap({ watch: true, auto: true, onStartClick: 'running' });
   env.tick();
   await sleep(50);
   env.tick();
@@ -194,7 +206,7 @@ const {
   ok(env.api.snapshot().phase === 'live', '⑬ 保持在扫描态，等表格渲染出来');
 
   /* ---------- ⑭ 后台标签页不动作 ---------- */
-  env = await boot({ watch: false, auto: true, onStartClick: 'running' });
+  env = await bootPastGap({ watch: false, auto: true, onStartClick: 'running' });
   Object.defineProperty(env.doc, 'hidden', { value: true, configurable: true });
   env.watch({ luckyBag: true });                            // 拨开即触发一拍，但被 hidden 拦下
   ok(env.clicks.s1 === 0, '⑭ 页面不可见时不点击');
@@ -203,12 +215,12 @@ const {
   ok(env.clicks.s1 === 1, '⑭ 恢复可见后立刻补一拍');
 
   /* ---------- ⑮ 同一拍连续 tick 5 次 → 仍只点 1 次 ---------- */
-  env = await boot({ watch: true, auto: true, onStartClick: 'nothing' });
+  env = await bootPastGap({ watch: true, auto: true, onStartClick: 'nothing' });
   for (let i = 0; i < 5; i++) env.tick();
   ok(env.clicks.s1 === 1, '⑮ 同一拍连点 5 次仍只点一次（幂等闸生效）');
 
   /* ---------- ⑯ 关掉开关后，再推也不点 ---------- */
-  env = await boot({ watch: false, auto: true, onStartClick: 'running' });
+  env = await bootPastGap({ watch: false, auto: true, onStartClick: 'running' });
   env.watch({ luckyBag: true });                            // 开 → 点一次
   const beforeOff = env.clicks.s1;
   ok(beforeOff === 1, '⑯ 开着时确实会点（对照组）');
@@ -274,7 +286,7 @@ const {
   /* ---------- ㉑ 点成功后：行内没给倒计时就只说「进行中」 ----------
    * 2026-11-04 口径：确认发出但没读到倒计时 **不算成功** ——
    * 不播绿色成功消息，改排「只读追读」，30 秒后再看一次（真没有才报失败）。 */
-  env = await boot({ watch: true, auto: true, onStartClick: 'running' });
+  env = await bootPastGap({ watch: true, auto: true, onStartClick: 'running' });
   env.tick();                       // 点击拍（面板开关预置后的第一拍）
   await sleep(60);
   env.messages.length = 0;
@@ -751,21 +763,20 @@ const {
   ok(marks.length === 8, '㊦① 3~10 每格一根刻度线（共 ' + marks.length + ' 根）');
   ok(sh.querySelectorAll('.mk.rec').length === 1, '㊦① 推荐值那根刻度单独标出（rec）');
   ok(/5 推荐/.test(sh.querySelector('.labs').textContent), '㊦① 刻度标出「5 推荐」');
-  /* 三个标签必须落在**真实位置**：3=0 端、5=2/7、10=1 端。
-   * 旧版用 space-between 排，5 被摆到正中间，看着像在指 6.5 分钟。
-   * 2026-11-08 起标签与刻度/圆钮共用 trackPos() 的 calc 式子，
-   * 不再是 `0% / 28.57% / 100%` —— 所以认「乘数（档位）」而不是字符串长相。 */
+  /* 三个标签中心必须精确落在对应刻度线上（3=0 端、5=2/7、10=1 端）：
+   * 2027-01-02 修重复内缩：容器 .labs 已有 margin:0 SLIDE_INSET，标签 left 写纯 p%，
+   * 绝对位置 = inset + (W−2*inset)*p 与刻度 trackPos 完全一致，且统一 translateX(-50%) 居中。
+   * 旧版把 trackPos 写进已缩进的容器（多加一次 18px），导致「3」右偏压到刻度 4 上。 */
   const labs = Array.prototype.slice.call(sh.querySelectorAll('.labs span'));
   const labL = labs.map(function (e) { return e.style.left; });
-  /* cssstyle 会把 `(100% - 36px) * 0.285714` 规范成 `0.285714 * (100% - 36px)`，
-   * 乘数前后缀都可能出现，只认数字本身。 */
   const ratioOf = function (s) {
     const m = /([\d.]+)\s*\*\s*\(/.exec(s) || /\*\s*([\d.]+)/.exec(s);
     return m ? parseFloat(m[1]) : NaN;
   };
-  const kr = labL.map(ratioOf);
-  ok(kr[0] === 0 && Math.abs(kr[1] - 2 / 7) < 1e-5 && kr[2] === 1,
-    '㊦① 标签按真实档位落位（0 / 2/7 / 1）：' + labL.join(' / '));
+  const kp = labL.map(function (s) { return parseFloat(s) / 100; });
+  ok(labL.every(function (s) { return s.indexOf('px') === -1 && /%$/.test(s); }) &&
+     Math.abs(kp[0] - 0) < 1e-5 && Math.abs(kp[1] - 2 / 7) < 1e-5 && Math.abs(kp[2] - 1) < 1e-5,
+    '㊦① 标签纯百分比落在真实档位（0% / 28.5714% / 100%），不再重复内缩：' + labL.join(' / '));
   /* ㊦① 尺寸与层级（用户 05:26「按钮又觉得做的太大了，刻度线你放在上面」） */
   const cssText = sh.querySelector('style').textContent;
   /* 2026-11-08：两条滑条的样式定义合并成 `.rail,.grail{...}` 这类成对选择器，
@@ -818,12 +829,17 @@ const {
     '㊦① 轨道两端各缩 ' + geom1.edge + 'px，端头与滑块外沿（半径 ' +
     (geom1.thumbGrow / 2) + 'px）重合：' + inset + ' − ' + geom1.edge + ' = ' +
     (inset - geom1.edge));
-  /* 圆钮圆心与「5 推荐」标签必须落在同一个坐标上：
-   * 旧版靠「.in 内缩 + left:百分比」，真机上一头缩一头不缩就错位了；
-   * 现在两者都由 trackPos() 给，字符串应该完全相同。 */
+  /* 圆钮圆心与「5 推荐」标签在面板里的真实像素坐标必须重合（父容器不同、写法不同但坐标同值）：
+   * 圆钮 x = inset + r_thumb*(W−2*inset)；标签容器 margin-left = inset、宽 W−2*inset，
+   * 标签文字中心 x = inset + labelFrac*(W−2*inset)（已统一 translateX(-50%) 居中）。 */
   const thumbLeft = tin.querySelector('.thumb').style.left;
-  ok(thumbLeft && thumbLeft.indexOf('calc(') === 0 && thumbLeft === labs[1].style.left,
-    '㊦① 圆钮圆心与「5 推荐」标签同一坐标（' + thumbLeft + '）');
+  const labsCssM = /\.labs,\.glabs\{[^}]*margin:2px\s+(\d+)px\s+0/.exec(cssText);
+  const marginInset = labsCssM ? Number(labsCssM[1]) : -1;
+  const WTest = 250;
+  const xThumb = inset + ratioOf(thumbLeft) * (WTest - 2 * inset);
+  const xLabel = marginInset + parseFloat(labs[1].style.left) / 100 * (WTest - 2 * marginInset);
+  ok(marginInset === inset && Math.abs(xThumb - xLabel) < 0.01,
+    '㊦① 圆钮圆心与「5 推荐」标签文字中心在同一像素坐标（W=250 时 x=' + xThumb.toFixed(2) + '）');
 
   /* ㊦① 问号说明（用户：确认间隔 + 问号 → 每隔设定的时间自动打开抽屉检查一次福袋状态。）
    * 2026-11-26 追加限制句：关掉「自动发福袋」后不再自动开抽屉 —— 前半句
@@ -1027,7 +1043,7 @@ const {
    *    「自动发福袋的功能放进浮动框按钮里面的点击弹出来的框框，
    *      按钮默认关闭」
    * ============================================================ */
-  env = await boot({ watch: true });
+  env = await bootPastGap({ watch: true });
   ok(env.api.autoOn() === false, '㊬ 面板开关默认关闭');
   ok(env.api.snapshot().flags.auto === false, '㊬ 默认关 → 不会自动开始下一轮');
   env.api.togglePanel();
@@ -1059,7 +1075,7 @@ const {
    *    「10元店铺红包」——名字当键 = 8 行互相踩：clicked 一记，
    *    其余 7 行永远进不了候选。行身份 = 行容器自己的 uid。
    * ============================================================ */
-  env = await boot({ watch: true, auto: true, onStartClick: 'runningTimed' });
+  env = await bootPastGap({ watch: true, auto: true, onStartClick: 'runningTimed' });
   env.api.setTimingForTest({ afterDrawLag: 0 });   // 专验「框键不踩」的排队开始下一轮，冷却时机归 ㊴
   const tr2 = env.doc.createElement('tr');
   tr2.id = 'r2';
@@ -1082,6 +1098,7 @@ const {
   env.doc.getElementById('st1').textContent = '● 活动已结束';   // 第 1 行结束
   /* 测试里时间没真走：不把读数拨到期，第 2 行会被「上一轮还活着」的守卫拦住。 */
   env.api.expireDrawForTest();
+  env.api.passGapForTest();                      // 间隔也等完（本组测同名行排队，非间隔）
   env.tick();                                   // 进行中清零 → 第 2 行正常续点
   ok(s2clicks === 1, '㊭ 第 1 行结束后 → 第 2 行续点（键不踩，排队开始下一轮保留）');
 
@@ -1247,6 +1264,7 @@ const {
   });
   bp.openDrawer();
   bp.api.setAutoForTest(true);
+  bp.api.passGapForTest();   // 间隔已过（本组非间隔主题）
   bp.api.setTimingForTest({ tick: 999999, userGuard: 400 });
   bp.api.userOpenedForTest();                  // 真人刚点开抽屉
   bp.api.tick();
@@ -1281,7 +1299,7 @@ const {
   ok(bp.clicks.esc >= 1 && !bp.doc.getElementById('drawer'), '㊴ ③ 读完自动关抽屉');
 
   /* ㊴④⑤ 续福袋侧：开奖后冷却内不点「开始活动」，冷却过后恢复 */
-  env = await boot({ watch: true, auto: true, status: '活动进行中 · 距开奖 01:00' });
+  env = await bootPastGap({ watch: true, auto: true, status: '活动进行中 · 距开奖 01:00' });
   env.api.setTimingForTest({ afterDrawLag: 300, resumeQuiet: 0 });   // 结束证据归 ㋅⑭ 专验
   env.tick();                                  // running：冷却锚点刷新
   env.api.expireDrawForTest();                 // 开奖
@@ -1297,6 +1315,7 @@ const {
   ok(env.clicks.s1 === 0, '㊴ ④ 开奖后冷却内不急着点「开始活动」');
   ok(env.api.snapshot().phase === 'live', '㊴ ④ 冷却内不误判停机');
   await sleep(350);
+  env.api.passGapForTest();                      // 间隔已过（expireDrawForTest 写的 10 秒前 rowDrawAt 已清）
   env.tick();
   ok(env.clicks.s1 === 1, '㊴ ⑤ 冷却过后恢复开始下一轮');
 
