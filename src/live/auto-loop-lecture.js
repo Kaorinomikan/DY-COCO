@@ -2491,9 +2491,12 @@
      * p=0 / p=100 时滑钮外沿正好与轨道端点相切。 */
     '.in{position:absolute;left:10px;right:10px;top:0;bottom:0}',
     '.fill{position:absolute;left:0;top:9px;height:6px;border-radius:3px;background:linear-gradient(90deg,#6aa1ff,#165dff);box-shadow:inset 0 1px 0 rgba(255,255,255,.35)}',
-    '.tick{position:absolute;top:4px;width:1px;height:16px;background:#d3d7de;transform:translateX(-50%)}',
-    '.tick.rec{width:2px;height:18px;top:3px;background:#00b42a}',
-    '.thumb{position:absolute;top:3px;width:18px;height:18px;margin-left:-9px;border-radius:50%;',
+    /* 刻度贴轨道内缩（轨道 top:9 height:6、圆心 y=12），且显式压在滑钮下层：
+       旧写法 marks 后插进 .in 且无刻度/滑钮 z-index，滑到 1/3/8 等刻度位时竖线会画在白钮上面。 */
+    '.marks{position:absolute;left:0;right:0;top:0;bottom:0;pointer-events:none;z-index:1}',
+    '.tick{position:absolute;top:8px;width:1px;height:8px;background:#d3d7de;transform:translateX(-50%);pointer-events:none}',
+    '.tick.rec{width:2px;height:12px;top:6px;background:#00b42a}',
+    '.thumb{position:absolute;top:3px;z-index:2;width:18px;height:18px;margin-left:-9px;border-radius:50%;',
     '  background:#fff;border:2.5px solid #165dff;box-shadow:0 2px 6px rgba(22,93,255,.35),0 0 0 3px rgba(22,93,255,.1)}',
     '.thumb::after{content:"";position:absolute;left:50%;top:50%;width:6px;height:6px;margin:-3px 0 0 -3px;border-radius:50%;background:#165dff}',
     '.track:active .thumb{box-shadow:0 2px 8px rgba(22,93,255,.45),0 0 0 5px rgba(22,93,255,.14)}',
@@ -2701,7 +2704,7 @@
     var host = refs.track.querySelector('.in') || refs.track;
     var old = host.querySelector('.marks');
     if (old) old.remove();
-    host.appendChild(marks);
+    host.insertBefore(marks, refs.thumb || host.firstChild);
   }
 
   /* ---------- 滑条:阻尼 + 吸附（只服务分钟档） ---------- */

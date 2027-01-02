@@ -95,6 +95,22 @@ function setup(store = {}, extraHook = '') {
   f.api.setGroup('min');await flush();
   check(f.api.state.group==='min'&&f.api.state.minutes===8.5&&f.api.state.seconds===15,'切组互斥且分别保留各自间隔');
   check([...f.ui('.track').querySelectorAll('.tick.rec')].some(e=>e.style.left==='50%'),'8 分钟推荐刻度保持50%位置');
+  {
+    const thumbZ = parseFloat(f.w.getComputedStyle(f.ui('.thumb')).zIndex);
+    const marksEl = f.ui('.marks');
+    const marksZ = parseFloat(f.w.getComputedStyle(marksEl).zIndex);
+    const tick = f.ui('.tick'), rec = f.ui('.tick.rec');
+    const tickTop = parseFloat(f.w.getComputedStyle(tick).top), tickH = parseFloat(f.w.getComputedStyle(tick).height);
+    const recTop = parseFloat(f.w.getComputedStyle(rec).top), recH = parseFloat(f.w.getComputedStyle(rec).height);
+    check(thumbZ > marksZ && (parseFloat(f.w.getComputedStyle(tick).zIndex) || 0) < thumbZ,
+      '滑钮层级高于刻度层，刻度不会压在滑钮上面');
+    check(!!marksEl && marksEl.nextElementSibling === f.ui('.thumb'),
+      '刻度容器在 DOM 中排在滑钮之前');
+    check(tickTop >= 8 && tickTop + tickH <= 16 && recTop >= 6 && recTop + recH <= 18,
+      '刻度紧贴轨道（圆心 y=12）不向上下过度伸出');
+    check(f.w.getComputedStyle(marksEl).pointerEvents === 'none' && f.w.getComputedStyle(tick).pointerEvents === 'none',
+      '刻度层不拦截滑钮与轨道指针事件');
+  }
   check(!/讲解回放|自动切片/.test(f.ui('.readout').textContent),'下方提示没有平台效果假设');
   f.api.setGroup('sec');f.api.setOn(true,true);await flush();
   f.mount(false);
